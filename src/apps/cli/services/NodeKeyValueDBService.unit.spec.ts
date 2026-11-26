@@ -7,7 +7,7 @@ import { NodeKeyValueDBService } from "./NodeKeyValueDBService";
 describe("NodeKeyValueDBService.openSimpleStore", () => {
     it("creates a namespaced store handle before the backing database is initialised", () => {
         const dependencies = {
-            appLifecycle: { onSettingLoaded: { addHandler: vi.fn() } },
+            appLifecycle: { onSettingLoaded: { addHandler: vi.fn() }, onUnload: { addHandler: vi.fn() } },
             databaseEvents: {
                 onResetDatabase: { addHandler: vi.fn() },
                 onDatabaseInitialisation: { addHandler: vi.fn() },
@@ -27,7 +27,7 @@ describe("NodeKeyValueDBService.openSimpleStore", () => {
 
     it("fails store operations promptly instead of waiting for lifecycle initialisation", async () => {
         const dependencies = {
-            appLifecycle: { onSettingLoaded: { addHandler: vi.fn() } },
+            appLifecycle: { onSettingLoaded: { addHandler: vi.fn() }, onUnload: { addHandler: vi.fn() } },
             databaseEvents: {
                 onResetDatabase: { addHandler: vi.fn() },
                 onDatabaseInitialisation: { addHandler: vi.fn() },
@@ -63,7 +63,7 @@ describe("NodeKeyValueDBService persistence", () => {
             },
         });
         const dependencies = {
-            appLifecycle: { onSettingLoaded: event("load") },
+            appLifecycle: { onSettingLoaded: event("load"), onUnload: event("appUnload") },
             databaseEvents: {
                 onResetDatabase: event("reset"),
                 onDatabaseInitialisation: event("initialise"),
@@ -102,21 +102,100 @@ describe("NodeKeyValueDBService persistence", () => {
         await first.service.kvDB.set("queued-files", ["unique-edit.md"]);
         await second.handlers.close();
         await first.handlers.close();
-        expect(JSON.parse(fs.readFileSync(filePath, "utf-8"))["queued-files"]).toEqual(["unique-edit.md"]);
+        const third = compose(filePath);
+        await third.handlers.load();
+        expect(await third.service.kvDB.get("queued-files")).toEqual(["unique-edit.md"]);
     });
 
-    it("batches writes, and a new handle on the same file sees them", async () => {
-        const filePath = path.join(directory, "batched.json");
+    it("stores entries in SQLite beside the JSON path, visible to a new handle at once", async () => {
+        const filePath = path.join(directory, "state.json");
         const first = compose(filePath);
         await first.handlers.load();
         for (let i = 0; i < 100; i++) await first.service.kvDB.set(`key-${i}`, i);
         expect(fs.existsSync(filePath)).toBe(false);
+        expect(fs.existsSync(path.join(directory, "state.sqlite"))).toBe(true);
         const second = compose(filePath);
         await second.handlers.load();
         expect(await second.service.kvDB.get("key-99")).toBe(99);
-        await first.service.kvDB.set("later", "value");
-        await first.handlers.close();
-        expect(JSON.parse(fs.readFileSync(filePath, "utf-8")).later).toBe("value");
+    });
+
+    it("releases its store when the app unloads, and reopens it if used again", async () => {
+        const filePath = path.join(directory, "state.json");
+        const sqlitePath = path.join(directory, "state.sqlite");
+        const first = compose(filePath);
+        await first.handlers.load();
+        await first.service.kvDB.set("key", "stored");
+        expect(await first.handlers.appUnload()).toBe(true);
+        expect(await first.service.kvDB.get("key")).toBe("stored");
+        await first.handlers.appUnload();
+        // The store shares one connection per file across the process: an unreleased handle would keep it open, and
+        // a later handle would read the removed database through it.
+        for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(sqlitePath + suffix, { force: true });
+        const second = compose(filePath);
+        await second.handlers.load();
+        expect(await second.service.kvDB.get("key")).toBeUndefined();
+    });
+
+    it("imports an existing JSON file once, keeping its value encoding", async () => {
+        const filePath = path.join(directory, "keyvalue-db.json");
+        fs.writeFileSync(
+            filePath,
+            JSON.stringify({
+                "os-checkpoint": { __nodeKvType: "Set", values: ["a.md", "b.md"] },
+                bytes: { __nodeKvType: "Uint8Array", values: [1, 2, 3] },
+                buffer: { __nodeKvType: "ArrayBuffer", values: [4, 5] },
+                plain: { nested: [1, "two", null] },
+            })
+        );
+        const first = compose(filePath);
+        expect(await first.handlers.load()).toBe(true);
+        expect(await first.service.kvDB.get("os-checkpoint")).toEqual(new Set(["a.md", "b.md"]));
+        expect(await first.service.kvDB.get("bytes")).toEqual(Uint8Array.from([1, 2, 3]));
+        expect(new Uint8Array(await first.service.kvDB.get<ArrayBuffer>("buffer"))).toEqual(Uint8Array.from([4, 5]));
+        expect(await first.service.kvDB.get("plain")).toEqual({ nested: [1, "two", null] });
+        expect(fs.existsSync(filePath)).toBe(false);
+        expect(fs.existsSync(`${filePath}.imported`)).toBe(true);
+
+        // A JSON file appearing later is not imported over the database
+        await first.service.kvDB.set("plain", "changed");
+        fs.writeFileSync(filePath, JSON.stringify({ plain: "stale" }));
+        const second = compose(filePath);
+        expect(await second.handlers.load()).toBe(true);
+        expect(await second.service.kvDB.get("plain")).toBe("changed");
+    });
+
+    it("resets to an empty store, removing a JSON file not imported yet", async () => {
+        const filePath = path.join(directory, "keyvalue-db.json");
+        const { service, handlers } = compose(filePath);
+        await handlers.load();
+        await service.kvDB.set("key", "value");
+        fs.writeFileSync(filePath, JSON.stringify({ key: "stale" }));
+        expect(await handlers.reset()).toBe(true);
+        expect(await service.kvDB.get("key")).toBeUndefined();
+        expect(fs.existsSync(filePath)).toBe(false);
+    });
+
+    it("applies operations in call order, and stores undefined as a deletion", async () => {
+        const { service, handlers } = compose(path.join(directory, "state.json"));
+        await handlers.load();
+        const db = service.kvDB;
+        void db.set("key", "first");
+        void db.set("key", "second");
+        expect(await db.get("key")).toBe("second");
+        await db.set("key", undefined);
+        expect(await db.keys()).toEqual([]);
+    });
+
+    it("lists a SimpleStore's keys within its prefix and range, counting after the range", async () => {
+        const { service, handlers } = compose(path.join(directory, "state.json"));
+        await handlers.load();
+        const other = service.openSimpleStore("aa");
+        const store = service.openSimpleStore("journal");
+        for (const key of ["c", "a", "b"]) await other.set(key, 1);
+        for (const key of ["c", "a", "b", "d"]) await store.set(key, 1);
+        expect(await store.keys(undefined, undefined)).toEqual(["a", "b", "c", "d"]);
+        expect(await store.keys("b", "c")).toEqual(["b", "c"]);
+        expect(await store.keys(undefined, undefined, 2)).toEqual(["a", "b"]);
     });
 
     it.each(["{", "null", "[]"])("refuses corrupt state %s without replacing it", async (contents) => {
@@ -126,5 +205,6 @@ describe("NodeKeyValueDBService persistence", () => {
         expect(await handlers.load()).toBe(false);
         expect(() => service.kvDB).toThrow("not initialized");
         expect(fs.readFileSync(filePath, "utf-8")).toBe(contents);
+        expect(fs.existsSync(path.join(directory, "state.sqlite"))).toBe(false);
     });
 });

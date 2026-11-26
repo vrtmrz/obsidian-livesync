@@ -9,7 +9,9 @@ import type { IVaultService } from "@vrtmrz/livesync-commonlib/compat/services/b
 import type { SimpleStore } from "octagonal-wheels/databases/SimpleStoreBase";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
 import { fs as nodeFs, path as nodePath } from "@vrtmrz/livesync-commonlib/node";
-import { readOptionalFile, writeFileAtomically } from "@/apps/cli/runtimeState";
+import { readOptionalFile } from "@/apps/cli/runtimeState";
+import type { ValueBatchOperation } from "@vrtmrz/value-store";
+import { createSqliteFileValueStore, type SqliteValueStore } from "@vrtmrz/value-store/node-sqlite";
 
 const NODE_KV_TYPED_KEY = "__nodeKvType";
 const NODE_KV_VALUES_KEY = "values";
@@ -94,95 +96,103 @@ function asKeyString(key: unknown): string {
     return serialised;
 }
 
-// The file holds every key, so writing it costs time proportional to the whole store. In a Vault of 22,000 notes it
-// reaches 34 MB, and writing it on every change made processing replicated files write about twice a second. Changes
-// therefore reach the file at most once per FLUSH_DELAY_MS, on close, and on exit. Each write remains atomic, so a
-// crash loses only the most recent moments of state.
-const FLUSH_DELAY_MS = 2000;
-// A handle opened on a file must see what other handles have written to it, so it writes their pending changes first.
-// The service releases a handle when it replaces or destroys it.
-const openHandles = new Set<NodeFileKeyValueDatabase>();
-process.on("exit", () => {
-    for (const handle of openHandles) handle.flushNow();
-});
+// Entries live in a SQLite database beside the old JSON file, one row per key, so a change writes that entry rather
+// than the whole store. The JSON file held every key and was rewritten on every change; in a Vault of 22,000 notes it
+// reached 34 MB, and processing replicated files wrote it about twice a second. Values keep the JSON file's encoding
+// (serializeForNodeKV), and an existing JSON file is imported once when the SQLite database does not exist yet.
+const SQLITE_NAMESPACE = "keyvalue-db";
+const IMPORTED_SUFFIX = ".imported";
 
-class NodeFileKeyValueDatabase implements KeyValueDatabase {
-    private filePath: string;
-    private data = new Map<string, unknown>();
-    private dirty = false;
-    private flushTimer: ReturnType<typeof setTimeout> | undefined;
+function sqlitePathFor(jsonPath: string): string {
+    return jsonPath.replace(/\.json$/, "") + ".sqlite";
+}
 
-    constructor(filePath: string) {
-        this.filePath = filePath;
-        for (const other of openHandles) if (other.filePath === filePath) other.flushNow();
-        this.load();
-        openHandles.add(this);
+function encodeValue(value: unknown): string | undefined {
+    // JSON.stringify returns undefined for undefined (and functions): the JSON file dropped such entries when it was
+    // written, so they are deleted here.
+    const encoded: string | undefined = JSON.stringify(serializeForNodeKV(value));
+    return encoded;
+}
+
+class NodeSqliteKeyValueDatabase implements KeyValueDatabase {
+    private readonly jsonPath: string;
+    private readonly sqlitePath: string;
+    // Created on first use, so a handle released at unload reopens its store if it is used again.
+    private storeInstance: SqliteValueStore | undefined;
+    // The store gives no ordering between concurrent calls, while callers here may set a key without awaiting and read
+    // it straight after (as the in-memory Map allowed). Operations therefore run one at a time, in call order.
+    private queue: Promise<unknown> = Promise.resolve();
+    private readonly ready: Promise<void>;
+
+    constructor(jsonPath: string) {
+        this.jsonPath = jsonPath;
+        this.sqlitePath = sqlitePathFor(jsonPath);
+        nodeFs.mkdirSync(nodePath.dirname(this.sqlitePath), { recursive: true });
+        this.ready = this.importLegacyJson();
+        // Operations report a failed import; this only stops it being reported as unhandled when none follow.
+        this.ready.catch(() => undefined);
     }
 
-    release() {
-        this.flushNow();
-        openHandles.delete(this);
+    private get store(): SqliteValueStore {
+        this.storeInstance ??= createSqliteFileValueStore({
+            filePath: this.sqlitePath,
+            prefix: "",
+            namespace: SQLITE_NAMESPACE,
+        });
+        return this.storeInstance;
     }
 
-    private load() {
-        const contents = readOptionalFile(this.filePath);
+    // Imports keyvalue-db.json in one transaction when no SQLite database exists yet, then renames it so it is not
+    // imported again. A failed import leaves the JSON file in place and fails the store's operations.
+    private async importLegacyJson(): Promise<void> {
+        if (nodeFs.existsSync(this.sqlitePath)) return;
+        const contents = readOptionalFile(this.jsonPath);
         if (contents === undefined) return;
         const loaded: unknown = JSON.parse(contents);
         if (!isRecord(loaded) || Array.isArray(loaded)) throw new Error("Invalid Node key-value database");
-        this.data = new Map(Object.entries(loaded).map(([key, value]) => [key, deserializeFromNodeKV(value)]));
+        // The file already holds encoded values, so they are stored as they are.
+        const operations: ValueBatchOperation[] = [];
+        for (const [key, value] of Object.entries(loaded)) {
+            const encoded = JSON.stringify(value) as string | undefined;
+            if (encoded !== undefined) operations.push({ type: "setValue", key, value: encoded });
+        }
+        await this.store.writeBatch(operations);
+        nodeFs.renameSync(this.jsonPath, this.jsonPath + IMPORTED_SUFFIX);
     }
 
-    private flush() {
-        this.dirty = true;
-        if (this.flushTimer) return;
-        this.flushTimer = setTimeout(() => {
-            this.flushTimer = undefined;
-            try {
-                this.flushNow();
-            } catch (error) {
-                console.error(`[NodeKeyValueDB] Failed to write ${this.filePath}, retrying:`, error);
-                this.flush();
-            }
-        }, FLUSH_DELAY_MS);
+    // Resolves once an existing JSON file has been imported; rejects, leaving that file untouched, when it can't be.
+    async whenReady(): Promise<void> {
+        await this.ready;
     }
 
-    flushNow() {
-        if (this.flushTimer) {
-            clearTimeout(this.flushTimer);
-            this.flushTimer = undefined;
-        }
-        if (!this.dirty) return;
-        this.dirty = false;
-        try {
-            nodeFs.mkdirSync(nodePath.dirname(this.filePath), { recursive: true });
-            const serializable = Object.fromEntries(
-                [...this.data.entries()].map(([key, value]) => [key, serializeForNodeKV(value)])
-            );
-            writeFileAtomically(this.filePath, JSON.stringify(serializable, null, 2));
-        } catch (error) {
-            this.dirty = true;
-            throw error;
-        }
+    private run<R>(operation: () => Promise<R>): Promise<R> {
+        const result = this.queue.then(() => this.ready).then(operation);
+        this.queue = result.catch(() => undefined);
+        return result;
     }
 
     async get<T>(key: IDBValidKey): Promise<T> {
-        return this.data.get(asKeyString(key)) as T;
+        return this.run(async () => {
+            const stored = await this.store.getValue(asKeyString(key));
+            return (stored === null ? undefined : deserializeFromNodeKV(JSON.parse(stored))) as T;
+        });
     }
 
     async set<T>(key: IDBValidKey, value: T): Promise<IDBValidKey> {
-        this.data.set(asKeyString(key), value);
-        this.flush();
-        return key;
+        return this.run(async () => {
+            const encoded = encodeValue(value);
+            if (encoded === undefined) await this.store.delete(asKeyString(key));
+            else await this.store.setValue(asKeyString(key), encoded);
+            return key;
+        });
     }
 
     async del(key: IDBValidKey): Promise<void> {
-        this.data.delete(asKeyString(key));
-        this.flush();
+        return this.run(() => this.store.delete(asKeyString(key)));
     }
 
     async clear(): Promise<void> {
-        this.data.clear();
-        this.flush();
+        return this.run(() => this.store.clear());
     }
 
     private isIDBKeyRangeLike(value: unknown): value is { lower?: IDBValidKey; upper?: IDBValidKey } {
@@ -190,36 +200,46 @@ class NodeFileKeyValueDatabase implements KeyValueDatabase {
     }
 
     async keys(query?: IDBValidKey | IDBKeyRange, count?: number): Promise<IDBValidKey[]> {
-        const allKeys = [...this.data.keys()];
-        let filtered = allKeys;
-        if (typeof query !== "undefined") {
-            if (this.isIDBKeyRangeLike(query)) {
-                const lower = query.lower === undefined ? "" : String(query.lower);
-                const upper = query.upper === undefined ? "\uffff" : String(query.upper);
-                filtered = filtered.filter((key) => key >= lower && key <= upper);
-            } else {
+        return this.run(async () => {
+            if (typeof query !== "undefined" && !this.isIDBKeyRangeLike(query)) {
                 const exactValue: unknown = query;
                 const exact = String(exactValue);
-                filtered = filtered.filter((key) => key === exact);
+                return (await this.store.getValue(exact)) === null || count === 0 ? [] : [exact];
             }
-        }
-        if (typeof count === "number") {
-            filtered = filtered.slice(0, count);
-        }
-        return filtered;
+            return await this.store.listKeys({
+                ...(query?.lower !== undefined ? { lower: String(query.lower) } : {}),
+                ...(query?.upper !== undefined ? { upper: String(query.upper) } : {}),
+                ...(typeof count === "number" ? { limit: count } : {}),
+            });
+        });
     }
 
+    // Every write is committed when it resolves, so closing only waits for the queued operations. The store closes its
+    // connection itself when idle, and later operations reopen it.
     async close(): Promise<void> {
-        this.flushNow();
+        await this.run(async () => undefined).catch(() => undefined);
     }
 
+    // Disposes the store after the queued operations. The store shares one connection per file across the process
+    // and keeps it while any store for that file is undisposed, so a handle that is never released keeps reading a
+    // database file that has since been removed.
+    async release(): Promise<void> {
+        // Queued without waiting for the import, so a handle whose import failed is still disposed.
+        const disposed = this.queue.then(async () => {
+            const store = this.storeInstance;
+            this.storeInstance = undefined;
+            await store?.dispose();
+        });
+        this.queue = disposed.catch(() => undefined);
+        await this.queue;
+    }
+
+    // Removes the database and any JSON file not imported yet, so the handle the service opens next starts empty.
     async destroy(): Promise<void> {
-        if (this.flushTimer) clearTimeout(this.flushTimer);
-        this.flushTimer = undefined;
-        this.dirty = false;
-        openHandles.delete(this);
-        this.data.clear();
-        nodeFs.rmSync(this.filePath, { force: true });
+        await this.release();
+        for (const filePath of [this.sqlitePath, `${this.sqlitePath}-wal`, `${this.sqlitePath}-shm`, this.jsonPath]) {
+            nodeFs.rmSync(filePath, { force: true });
+        }
     }
 }
 
@@ -233,7 +253,7 @@ export class NodeKeyValueDBService<T extends ServiceContext = ServiceContext>
     extends ServiceBase<T>
     implements IKeyValueDBService
 {
-    private _kvDB: NodeFileKeyValueDatabase | undefined;
+    private _kvDB: NodeSqliteKeyValueDatabase | undefined;
     private _simpleStore: SimpleStore<unknown> | undefined;
     private filePath: string | (() => string);
     private openedFilePath: string | undefined;
@@ -259,6 +279,7 @@ export class NodeKeyValueDBService<T extends ServiceContext = ServiceContext>
 
         dependencies.databaseEvents.onResetDatabase.addHandler(this._everyOnResetDatabase.bind(this));
         dependencies.appLifecycle.onSettingLoaded.addHandler(this._everyOnloadAfterLoadSettings.bind(this));
+        dependencies.appLifecycle.onUnload.addHandler(this._onUnload.bind(this));
         dependencies.databaseEvents.onDatabaseInitialisation.addHandler(this._everyOnInitializeDatabase.bind(this));
         dependencies.databaseEvents.onUnloadDatabase.addHandler(this._onOtherDatabaseUnload.bind(this));
         dependencies.databaseEvents.onCloseDatabase.addHandler(this._onOtherDatabaseClose.bind(this));
@@ -268,11 +289,17 @@ export class NodeKeyValueDBService<T extends ServiceContext = ServiceContext>
         try {
             const filePath = typeof this.filePath === "string" ? this.filePath : this.filePath();
             if (this._kvDB && this.openedFilePath === filePath) return true;
-            await this._kvDB?.close();
-            this._kvDB?.release();
+            await this._kvDB?.release();
             this._kvDB = undefined;
             this.openedFilePath = undefined;
-            this._kvDB = new NodeFileKeyValueDatabase(filePath);
+            const database = new NodeSqliteKeyValueDatabase(filePath);
+            try {
+                await database.whenReady();
+            } catch (ex) {
+                await database.release();
+                throw ex;
+            }
+            this._kvDB = database;
             this.openedFilePath = filePath;
             return true;
         } catch (ex) {
@@ -294,6 +321,11 @@ export class NodeKeyValueDBService<T extends ServiceContext = ServiceContext>
             this._log(ex, LOG_LEVEL_VERBOSE);
             return false;
         }
+    }
+
+    private async _onUnload(): Promise<boolean> {
+        await this._kvDB?.release();
+        return true;
     }
 
     private async _onOtherDatabaseUnload(): Promise<boolean> {
@@ -345,20 +377,17 @@ export class NodeKeyValueDBService<T extends ServiceContext = ServiceContext>
                 await getDB().del(`${prefix}${key}`);
             },
             keys: async (from: string | undefined, to: string | undefined, count?: number): Promise<string[]> => {
-                const rawKeys: unknown = await getDB().keys(undefined, count);
+                const rawKeys: unknown = await getDB().keys(
+                    { lower: `${prefix}${from ?? ""}`, upper: `${prefix}${to ?? "\uffff"}` } as IDBKeyRange,
+                    count
+                );
                 if (!Array.isArray(rawKeys)) {
                     throw new TypeError("The key-value database returned an invalid key list");
                 }
                 const keyList: unknown[] = rawKeys;
-                const allKeys: string[] = [];
-                for (const key of keyList) {
-                    allKeys.push(String(key));
-                }
-                const lower = `${prefix}${from ?? ""}`;
-                const upper = `${prefix}${to ?? "\uffff"}`;
-                return allKeys
+                return keyList
+                    .map((key) => String(key))
                     .filter((key) => key.startsWith(prefix))
-                    .filter((key) => key >= lower && key <= upper)
                     .map((key) => key.substring(prefix.length));
             },
             get db() {

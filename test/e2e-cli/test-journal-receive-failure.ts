@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { createSqliteFileValueStore } from "@vrtmrz/value-store/node-sqlite";
 import { dirname, join } from "node:path";
 import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import assert from "node:assert/strict";
@@ -88,16 +89,26 @@ async function withCorruptedJournals(
 async function readReceivedJournalKeys(databasePath: string): Promise<Set<string>> {
     const scopeRoot = join(databasePath, ".livesync", "runtime", "scopes");
     const files = await readdir(scopeRoot, { recursive: true });
-    for (const relativePath of files.filter((file) => file.endsWith("keyvalue-db.json"))) {
-        const stored: unknown = JSON.parse(await readFile(join(scopeRoot, relativePath), "utf8"));
-        if (!isJsonObject(stored)) continue;
-        const entry = Object.entries(stored).find(([key]) => key.includes("bucketsync-checkpoint-"));
-        if (!entry || !isJsonObject(entry[1])) continue;
-        const receivedFiles = entry[1]["receivedFiles"];
-        if (!isJsonObject(receivedFiles)) continue;
-        const values = receivedFiles["values"];
-        if (receivedFiles["__nodeKvType"] !== "Set" || !Array.isArray(values)) continue;
-        return new Set(values.filter((value): value is string => typeof value === "string"));
+    for (const relativePath of files.filter((file) => file.endsWith("keyvalue-db.sqlite"))) {
+        const store = createSqliteFileValueStore({
+            filePath: join(scopeRoot, relativePath),
+            prefix: "",
+            namespace: "keyvalue-db",
+        });
+        try {
+            const key = (await store.listKeys()).find((candidate) => candidate.includes("bucketsync-checkpoint-"));
+            const encoded = key === undefined ? null : await store.getValue(key);
+            if (encoded === null) continue;
+            const checkpoint: unknown = JSON.parse(encoded);
+            if (!isJsonObject(checkpoint)) continue;
+            const receivedFiles = checkpoint["receivedFiles"];
+            if (!isJsonObject(receivedFiles)) continue;
+            const values = receivedFiles["values"];
+            if (receivedFiles["__nodeKvType"] !== "Set" || !Array.isArray(values)) continue;
+            return new Set(values.filter((value): value is string => typeof value === "string"));
+        } finally {
+            await store.dispose();
+        }
     }
     throw new Error(`Journal receive checkpoint was not found under ${scopeRoot}`);
 }
