@@ -9,7 +9,7 @@ import { createConflictResolutionOperations } from "./operations";
 import { EVENT_PLUGIN_UNLOADED } from "@vrtmrz/livesync-commonlib/compat/events/coreEvents";
 
 export type ConflictResolutionHost = NecessaryServices<
-    "appLifecycle" | "conflict" | "database" | "replication" | "setting" | "vault",
+    "appLifecycle" | "conflict" | "database" | "path" | "replication" | "setting" | "vault",
     "databaseFileAccess" | "fileHandler" | "storageAccess",
     InjectableServiceHub
 > & {
@@ -24,6 +24,7 @@ export const useConflictResolutionFeature = createServiceFeature((host: Conflict
         events: services.context.events,
         databaseFileAccess: serviceModules.databaseFileAccess,
         fileHandler: serviceModules.fileHandler,
+        path: services.path,
         localDatabase: () => services.database.localDatabase,
         conflict: services.conflict,
         replication: services.replication,

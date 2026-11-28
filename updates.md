@@ -12,6 +12,11 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Fixed
+
+- When a filename changes case while synchronisation is stopped and its origin cannot be confirmed, the conflict dialogue shows each spelling beside its revision. Choose a revision to keep its filename and content together. If both versions contain different text, **Concat both as…** opens a menu to choose the filename for the combined text. If the chosen name now refers to a different file, both versions remain available for review.
+- Automatic merges and **Concat both** keep the combined text in the original file when an older spelling now refers to a different file.
+
 ### Improved
 
 - Fewer repeated writes while many local file changes are waiting to synchronise in Obsidian. If a group of changes cannot be queued, LiveSync reports it and later changes can still synchronise. ([#1380](https://github.com/vrtmrz/obsidian-livesync/issues/1380))

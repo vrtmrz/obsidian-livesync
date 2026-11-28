@@ -9,6 +9,7 @@ import {
     LOG_LEVEL_VERBOSE,
     MISSING_OR_ERROR,
     NOT_CONFLICTED,
+    type DocumentID,
     type FilePath,
     type FilePathWithPrefix,
     type MetaEntry,
@@ -29,6 +30,7 @@ import type { ConflictResolutionOperationsDependencies } from "./operations";
 
 type ConflictLeaf = {
     rev: string;
+    path?: FilePathWithPrefix;
     data: string;
     ctime: number;
     mtime: number;
@@ -49,8 +51,11 @@ function createHarness(options: HarnessOptions = {}) {
     const settings = { ...DEFAULT_SETTINGS, ...options.settings };
     const tryAutoMerge = vi.fn();
     const databaseFileAccess = {
-        fetchEntryMeta: vi.fn(),
+        fetchEntryMeta: vi.fn(
+            async (path: FilePathWithPrefix): Promise<MetaEntry | false> => metadata(path, "2-current", 1000)
+        ),
         getConflictedRevs: vi.fn(async () => [] as string[]),
+        readRevisionPath: vi.fn(async (): Promise<string | undefined> => undefined),
         storeContent: vi.fn(async () => true),
     };
     const fileHandler = {
@@ -77,6 +82,7 @@ function createHarness(options: HarnessOptions = {}) {
         conflict,
         context,
         database: { localDatabase: { tryAutoMerge } },
+        path: { path2id: vi.fn(async () => "doc-id") },
         replication: { replicateUnattendedByEvent: vi.fn(async () => ({ status: "completed" as const })) },
         setting: { currentSettings: vi.fn(() => settings) },
         vault: { getActiveFilePath: activeFile },
@@ -115,8 +121,8 @@ function deferred<T>() {
     return { promise, resolve, reject };
 }
 
-function leaf(rev: string, data: string, mtime: number): ConflictLeaf {
-    return { rev, data, mtime, ctime: mtime, deleted: false };
+function leaf(rev: string, data: string, mtime: number, path?: FilePathWithPrefix): ConflictLeaf {
+    return { rev, data, mtime, ctime: mtime, deleted: false, ...(path ? { path } : {}) };
 }
 
 function metadata(path: FilePathWithPrefix, rev: string, mtime: number): MetaEntry {
@@ -137,8 +143,11 @@ function createOperationsHarness() {
     const events = { emitEvent: vi.fn() };
     const tryAutoMerge = vi.fn();
     const databaseFileAccess = {
-        fetchEntryMeta: vi.fn(),
+        fetchEntryMeta: vi.fn(
+            async (path: FilePathWithPrefix): Promise<MetaEntry | false> => metadata(path, "2-current", 1000)
+        ),
         getConflictedRevs: vi.fn(async () => [] as string[]),
+        readRevisionPath: vi.fn(async (): Promise<string | undefined> => undefined),
         storeContent: vi.fn(async () => true),
     };
     const fileHandler = {
@@ -154,6 +163,7 @@ function createOperationsHarness() {
         databaseFileAccess,
         fileHandler,
         localDatabase: () => ({ tryAutoMerge }),
+        path: { path2id: vi.fn(async () => "doc-id") },
         conflict: { queueCheckFor, resolveByDeletingRevision, resolveByUserInteraction },
         replication: { replicateUnattendedByEvent },
         appLifecycle: { isSuspended: vi.fn(() => false) },
@@ -186,7 +196,7 @@ function createOperationsHarness() {
 describe("conflict resolution serviceFeature", () => {
     it("declares a borrowed logger and only the services used by conflict resolution", () => {
         expectTypeOf<keyof ConflictResolutionHost["services"]>().toEqualTypeOf<
-            "context" | "appLifecycle" | "conflict" | "database" | "replication" | "setting" | "vault"
+            "context" | "appLifecycle" | "conflict" | "database" | "path" | "replication" | "setting" | "vault"
         >();
         expectTypeOf<ConflictResolutionHost["log"]>().toEqualTypeOf<LogFunction>();
     });
@@ -303,8 +313,8 @@ describe("conflict resolution serviceFeature", () => {
     it("keeps resolver operations on narrow collaborators and extension seams", async () => {
         const harness = createOperationsHarness();
         const path = "same.md" as FilePathWithPrefix;
-        const leftLeaf = leaf("1-left", "Same content\n", 1000);
-        const rightLeaf = leaf("1-right", "Same content\n", 2000);
+        const leftLeaf = leaf("1-left", "Same content\n", 1000, path);
+        const rightLeaf = leaf("1-right", "Same content\n", 2000, path);
         harness.tryAutoMerge.mockResolvedValue({
             leftRev: leftLeaf.rev,
             rightRev: rightLeaf.rev,
@@ -322,8 +332,8 @@ describe("conflict resolution serviceFeature", () => {
     it("deletes the older conflict leaf when matching current content is newer", async () => {
         const harness = createOperationsHarness();
         const path = "same-newer-current.md" as FilePathWithPrefix;
-        const leftLeaf = leaf("2-left", "Same content\n", 3000);
-        const rightLeaf = leaf("1-right", "Same content\n", 2000);
+        const leftLeaf = leaf("2-left", "Same content\n", 3000, path);
+        const rightLeaf = leaf("1-right", "Same content\n", 2000, path);
         harness.tryAutoMerge.mockResolvedValue({
             leftRev: leftLeaf.rev,
             rightRev: rightLeaf.rev,
@@ -354,8 +364,8 @@ describe("conflict resolution serviceFeature", () => {
         "retains automatic resolution for $description",
         async ({ path, resolveConflictsByNewerFile, expectedSubtitle }) => {
             const harness = createOperationsHarness();
-            const leftLeaf = leaf("1-left", "Left content\n", 1000);
-            const rightLeaf = leaf("2-right", "Right content\n", 2000);
+            const leftLeaf = leaf("1-left", "Left content\n", 1000, path);
+            const rightLeaf = leaf("2-right", "Right content\n", 2000, path);
             harness.tryAutoMerge.mockResolvedValue({
                 leftRev: leftLeaf.rev,
                 rightRev: rightLeaf.rev,
@@ -378,6 +388,154 @@ describe("conflict resolution serviceFeature", () => {
             expect(harness.resolveByDeletingRevision).toHaveBeenCalledWith(path, "1-left", expectedSubtitle);
         }
     );
+
+    describe.each(["different", "unknown"] as const)("when the right filename is %s", (rightPath) => {
+        it.each([
+            { extension: "md", rightContent: "Shared contents", resolveConflictsByNewerFile: false },
+            { extension: "png", rightContent: "Different contents", resolveConflictsByNewerFile: false },
+            { extension: "md", rightContent: "Different contents", resolveConflictsByNewerFile: true },
+        ])(
+            "keeps both revisions despite the automatic resolution policy ($extension, $rightContent, $resolveConflictsByNewerFile)",
+            async ({ extension, rightContent, resolveConflictsByNewerFile }) => {
+                const harness = createOperationsHarness();
+                const path = `notes/Name.${extension}` as FilePathWithPrefix;
+                const leftLeaf = { ...leaf("2-left", "Shared contents", 1000), path };
+                const rightLeaf = {
+                    ...leaf("2-right", rightContent, 2000),
+                    path: rightPath === "different" ? (`notes/name.${extension}` as FilePathWithPrefix) : undefined,
+                };
+                harness.tryAutoMerge.mockResolvedValue({
+                    leftRev: leftLeaf.rev,
+                    rightRev: rightLeaf.rev,
+                    leftLeaf,
+                    rightLeaf,
+                });
+                const operations = createConflictResolutionOperations({
+                    ...harness.dependencies,
+                    currentSettings: () => ({
+                        ...harness.dependencies.currentSettings(),
+                        resolveConflictsByNewerFile,
+                    }),
+                });
+
+                await expect(operations.checkConflictAndPerformAutoMerge(path)).resolves.toMatchObject({
+                    left: leftLeaf,
+                    right: rightLeaf,
+                });
+                expect(harness.resolveByDeletingRevision).not.toHaveBeenCalled();
+            }
+        );
+    });
+
+    it.each([0, 1] as const)(
+        "uses path identity version %s before discarding a duplicate revision",
+        async (version) => {
+            const harness = createOperationsHarness();
+            const path = "K.md" as FilePathWithPrefix;
+            const leftLeaf = { ...leaf("2-left", "Same contents", 1000), path };
+            const rightLeaf = { ...leaf("2-right", "Same contents", 2000), path: "\u212a.md" as FilePathWithPrefix };
+            harness.tryAutoMerge.mockResolvedValue({
+                leftRev: leftLeaf.rev,
+                rightRev: rightLeaf.rev,
+                leftLeaf,
+                rightLeaf,
+            });
+            const operations = createConflictResolutionOperations({
+                ...harness.dependencies,
+                currentSettings: () => ({
+                    ...harness.dependencies.currentSettings(),
+                    pathNormalizationVersion: version,
+                }),
+            });
+
+            const result = await operations.checkConflictAndPerformAutoMerge(path);
+            if (version === 0) {
+                expect(result).toMatchObject({ left: leftLeaf, right: rightLeaf });
+                expect(harness.resolveByDeletingRevision).not.toHaveBeenCalled();
+            } else {
+                expect(result).toBe(AUTO_MERGED);
+                expect(harness.resolveByDeletingRevision).toHaveBeenCalledExactlyOnceWith(path, leftLeaf.rev, "same");
+            }
+        }
+    );
+
+    it("reflects the latest surviving revision using its stored spelling", async () => {
+        const harness = createOperationsHarness();
+        const path = "notes/Name.md" as FilePathWithPrefix;
+        const survivor = "notes/name.md" as FilePathWithPrefix;
+        harness.databaseFileAccess.fetchEntryMeta.mockResolvedValue(metadata(path, "2-survivor", 2000));
+        harness.databaseFileAccess.readRevisionPath.mockResolvedValue(survivor);
+
+        await expect(harness.operations.resolveByDeletingRevision(path, "2-removed", "UI Selected")).resolves.toBe(
+            AUTO_MERGED
+        );
+
+        expect(harness.fileHandler.deleteRevisionFromDB).toHaveBeenCalledExactlyOnceWith(path, "2-removed");
+        expect(harness.databaseFileAccess.fetchEntryMeta).toHaveBeenCalledExactlyOnceWith(path, undefined, true);
+        expect(harness.databaseFileAccess.readRevisionPath).toHaveBeenCalledExactlyOnceWith("doc-id", "2-survivor");
+        expect(harness.dependencies.path.path2id).toHaveBeenCalledExactlyOnceWith(survivor);
+        expect(harness.fileHandler.dbToStorage).toHaveBeenCalledExactlyOnceWith(survivor, survivor, true);
+    });
+
+    it("skips reflection when the stored filename now identifies a different document", async () => {
+        const harness = createHarness();
+        const lookup = "note.md" as FilePathWithPrefix;
+        const storedName = "Note.md" as FilePathWithPrefix;
+        harness.databaseFileAccess.fetchEntryMeta.mockResolvedValue({
+            ...metadata(lookup, "2-kept", 2000),
+            _id: "note.md" as DocumentID,
+        });
+        harness.databaseFileAccess.readRevisionPath.mockResolvedValue(storedName);
+        harness.services.path.path2id.mockResolvedValue("Note.md");
+
+        const result = await harness.conflict.resolveByDeletingRevision(lookup, "2-removed", "CLI");
+
+        expect(harness.fileHandler.deleteRevisionFromDB).toHaveBeenCalledExactlyOnceWith(lookup, "2-removed");
+        expect(harness.fileHandler.dbToStorage).not.toHaveBeenCalled();
+        expect(result).toBe(MISSING_OR_ERROR);
+    });
+
+    it("reflects the original lookup spelling without deriving its document ID again", async () => {
+        const harness = createOperationsHarness();
+        const path = "note.md" as FilePathWithPrefix;
+        harness.databaseFileAccess.readRevisionPath.mockResolvedValue(path);
+
+        const result = await harness.operations.resolveByDeletingRevision(path, "2-removed", "CLI");
+
+        expect(result).toBe(AUTO_MERGED);
+        expect(harness.dependencies.path.path2id).not.toHaveBeenCalled();
+        expect(harness.fileHandler.dbToStorage).toHaveBeenCalledExactlyOnceWith(path, path, true);
+    });
+
+    it("reflects a revision without a recorded filename at the effective path", async () => {
+        const harness = createOperationsHarness();
+        const lookup = "notes/Name.md" as FilePathWithPrefix;
+        const effective = "notes/name.md" as FilePathWithPrefix;
+        harness.databaseFileAccess.fetchEntryMeta.mockResolvedValue(metadata(effective, "2-survivor", 2000));
+
+        await expect(harness.operations.resolveByDeletingRevision(lookup, "2-removed", "UI Selected")).resolves.toBe(
+            AUTO_MERGED
+        );
+
+        expect(harness.fileHandler.dbToStorage).toHaveBeenCalledExactlyOnceWith(effective, effective, true);
+    });
+
+    it("honours the explicit bulk choice to keep the newest revision and its filename spelling", async () => {
+        const path = "Name.md" as FilePathWithPrefix;
+        const newestPath = "name.md" as FilePathWithPrefix;
+        const harness = createHarness({ files: [path] });
+        const newest = metadata(path, "2-newest", 2000);
+        harness.databaseFileAccess.readRevisionPath.mockResolvedValue(newestPath);
+        harness.databaseFileAccess.fetchEntryMeta
+            .mockResolvedValueOnce(metadata(path, "2-current", 1000))
+            .mockResolvedValue(newest);
+        harness.databaseFileAccess.getConflictedRevs.mockResolvedValueOnce(["2-newest"]).mockResolvedValue([]);
+
+        await harness.conflict.resolveAllConflictedFilesByNewerOnes();
+
+        expect(harness.fileHandler.deleteRevisionFromDB).toHaveBeenCalledExactlyOnceWith(path, "2-current");
+        expect(harness.fileHandler.dbToStorage).toHaveBeenCalledExactlyOnceWith(newestPath, newestPath, true);
+    });
 
     it("acquires the active local database for each resolution attempt", async () => {
         const harness = createOperationsHarness();
@@ -436,6 +594,21 @@ describe("conflict resolution serviceFeature", () => {
         expect(harness.resolveByDeletingRevision).toHaveBeenCalledWith(path, "2-right", "Sensible");
     });
 
+    it("stores merged content under the compared revisions' spelling even when queried through an alias", async () => {
+        const harness = createOperationsHarness();
+        const path = "Name.md" as FilePathWithPrefix;
+        const storedPath = "name.md" as FilePathWithPrefix;
+        harness.tryAutoMerge.mockResolvedValue({
+            result: "Merged content",
+            conflictedRev: "2-right",
+            path: storedPath,
+        });
+
+        await expect(harness.operations.checkConflictAndPerformAutoMerge(path)).resolves.toBe(AUTO_MERGED);
+
+        expect(harness.databaseFileAccess.storeContent).toHaveBeenCalledExactlyOnceWith(storedPath, "Merged content");
+    });
+
     it("keeps the conflict leaf when sensible merged content cannot be stored", async () => {
         const harness = createOperationsHarness();
         const path = "failed-sensible.md" as FilePathWithPrefix;
@@ -460,6 +633,18 @@ describe("conflict resolution serviceFeature", () => {
 
         expect(result).toBe(MISSING_OR_ERROR);
         expect(harness.events.emitEvent).not.toHaveBeenCalled();
+        expect(harness.fileHandler.dbToStorage).not.toHaveBeenCalled();
+    });
+
+    it("does not force reflection when the remaining revision cannot be read", async () => {
+        const harness = createOperationsHarness();
+        const path = "unknown-survivor.md" as FilePathWithPrefix;
+        harness.databaseFileAccess.fetchEntryMeta.mockResolvedValue(false);
+
+        await expect(harness.operations.resolveByDeletingRevision(path, "2-removed", "UI Selected")).resolves.toBe(
+            MISSING_OR_ERROR
+        );
+
         expect(harness.fileHandler.dbToStorage).not.toHaveBeenCalled();
     });
 
@@ -1413,8 +1598,8 @@ describe("conflict resolution serviceFeature", () => {
         harness.context.events.onEvent(EVENT_CONFLICT_CANCELLED, (filename) => {
             cancelled.push({ filename, checks: harness.tryAutoMerge.mock.calls.length });
         });
-        const leftLeaf = leaf("1-left", "Same content\n", 1000);
-        const rightLeaf = leaf("1-right", "Same content\n", 2000);
+        const leftLeaf = leaf("1-left", "Same content\n", 1000, path);
+        const rightLeaf = leaf("1-right", "Same content\n", 2000, path);
         harness.tryAutoMerge
             .mockResolvedValueOnce({
                 leftRev: leftLeaf.rev,

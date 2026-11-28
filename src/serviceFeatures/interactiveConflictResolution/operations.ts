@@ -10,6 +10,8 @@ import {
     type ObsidianLiveSyncSettings,
     type diff_result,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import { createTextBlob } from "@vrtmrz/livesync-commonlib/compat/common/utils";
+import { getPathNormalizationVersion, type PathIdentitySettings } from "@vrtmrz/livesync-commonlib/settings";
 import type { Confirm } from "@vrtmrz/livesync-commonlib/compat/interfaces/Confirm";
 import type { DatabaseFileAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/DatabaseFileAccess";
 import type {
@@ -25,31 +27,45 @@ import { fireAndForget } from "octagonal-wheels/promises";
 import { withLock } from "octagonal-wheels/concurrency/lock";
 import { withCancellation } from "octagonal-wheels/concurrency/cancellation";
 import { withScope } from "octagonal-wheels/resource/scope";
+import { haveMatchingRevisionPaths } from "@vrtmrz/livesync-commonlib/conflicts";
 import { NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
-import { displayRev } from "@vrtmrz/livesync-commonlib/compat/common/utils";
 import { EVENT_CONFLICT_CANCELLED, EVENT_ON_UNRESOLVED_ERROR } from "@/common/events.ts";
 import { $msg } from "@/common/translation.ts";
 import { stripAllPrefixes } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
 import type { LogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
 import {
     POSTPONED,
+    canConcatFilenameConflict,
+    type ConcatFilenameConflictResult,
     type ConflictResolveDialogue,
     type ConflictResolveDialogueFactory,
     type MergeDialogResult,
 } from "./types";
 
+function isConcatFilenameConflictResult(result: MergeDialogResult): result is ConcatFilenameConflictResult {
+    return (
+        typeof result === "object" &&
+        result !== null &&
+        "concatWithFilenameFrom" in result &&
+        typeof result.concatWithFilenameFrom === "string"
+    );
+}
+
 export interface InteractiveConflictResolutionOperationsDependencies {
     readonly events: Pick<LiveSyncEventHub, "emitEvent">;
     readonly signal: AbortSignal;
-    readonly databaseFileAccess: Pick<DatabaseFileAccess, "getConflictedRevs" | "storeContent">;
+    readonly databaseFileAccess: Pick<
+        DatabaseFileAccess,
+        "getConflictedRevs" | "storeContent" | "storeWithLiveBaseRevision"
+    >;
     readonly localDatabase: () => Pick<LiveSyncLocalDB, "getDBEntry" | "findAllDocs">;
     readonly confirm: Pick<Confirm, "askSelectString" | "askInPopup">;
-    readonly path: Pick<IPathService, "getPath">;
+    readonly path: Pick<IPathService, "getPath" | "path2id">;
     readonly vault: Pick<IVaultService, "getActiveFilePath">;
     readonly appLifecycle: Pick<IAppLifecycleService, "isSuspended">;
     readonly conflict: Pick<IConflictService, "queueCheckFor" | "ensureAllProcessed" | "resolveByDeletingRevision">;
     readonly replication: Pick<IReplicationService, "replicateUnattendedByEvent">;
-    readonly currentSettings: () => Pick<ObsidianLiveSyncSettings, "syncAfterMerge">;
+    readonly currentSettings: () => Pick<ObsidianLiveSyncSettings, "syncAfterMerge"> & Partial<PathIdentitySettings>;
     readonly createDialogue: ConflictResolveDialogueFactory;
     readonly log: LogFunction;
 }
@@ -245,50 +261,105 @@ export function createInteractiveConflictResolutionOperations(
                     await dependencies.conflict.queueCheckFor(filename);
                     return false;
                 }
-                const toDelete = selected;
-                // const toKeep = conflictCheckResult.left.rev != toDelete ? conflictCheckResult.left.rev : conflictCheckResult.right.rev;
-                if (toDelete === LEAVE_TO_SUBSEQUENT) {
-                    // Concatenate both conflicted revisions.
-                    // Create a new file by concatenating both conflicted revisions.
-                    const p = conflictCheckResult.diff.map((e) => e[1]).join("");
-                    const delRev = conflictCheckResult.right.rev;
-                    const contentStored = await dependencies.databaseFileAccess.storeContent(filename, p);
+                const namedConcat = isConcatFilenameConflictResult(selected) ? selected : undefined;
+                if (selected === LEAVE_TO_SUBSEQUENT || namedConcat) {
+                    const { left, right } = conflictCheckResult;
+                    const pathVersion = getPathNormalizationVersion(dependencies.currentSettings());
+                    let targetPath: FilePathWithPrefix;
+                    if (namedConcat) {
+                        if (!canConcatFilenameConflict(conflictCheckResult, pathVersion)) {
+                            dependencies.log(
+                                `Merge: Cannot concatenate this filename conflict for ${filename}`,
+                                LOG_LEVEL_NOTICE
+                            );
+                            return false;
+                        }
+                        if (namedConcat.concatWithFilenameFrom === left.rev && left.path) {
+                            targetPath = left.path;
+                        } else if (namedConcat.concatWithFilenameFrom === right.rev && right.path) {
+                            targetPath = right.path;
+                        } else {
+                            dependencies.log(
+                                `Merge: Choose a displayed revision to name the concatenated file for ${filename}`,
+                                LOG_LEVEL_NOTICE
+                            );
+                            return false;
+                        }
+                    } else {
+                        if (!left.path || !haveMatchingRevisionPaths(left.path, right.path, pathVersion)) {
+                            dependencies.log(
+                                `Merge: Concat both requires matching recorded filenames for ${filename}`,
+                                LOG_LEVEL_NOTICE
+                            );
+                            return false;
+                        }
+                        targetPath = left.path;
+                    }
+                    // A case-insensitive branch can record a spelling that identifies a different file in a case-sensitive vault.
+                    if (targetPath !== filename && (await dependencies.path.path2id(targetPath)) !== testDoc._id) {
+                        if (namedConcat) {
+                            dependencies.log(
+                                `Saving as '${targetPath}' would write to a different file under the current settings. Both versions are still available for review.`,
+                                LOG_LEVEL_NOTICE
+                            );
+                            return false;
+                        }
+                        targetPath = filename;
+                    }
+                    // Keep common diff fragments once, then apply both revisions' differing fragments.
+                    const content = conflictCheckResult.diff.map(([, fragment]) => fragment).join("");
+                    let contentStored: boolean;
+                    if (namedConcat) {
+                        const body = createTextBlob(content);
+                        const now = Date.now();
+                        const revision = await dependencies.databaseFileAccess.storeWithLiveBaseRevision(
+                            {
+                                path: targetPath,
+                                name: targetPath.split("/").pop() ?? targetPath,
+                                stat: { ctime: now, mtime: now, size: body.size, type: "file" },
+                                body,
+                                isInternal: targetPath.startsWith(".") || undefined,
+                            },
+                            left.rev
+                        );
+                        contentStored = revision !== false;
+                    } else {
+                        contentStored = await dependencies.databaseFileAccess.storeContent(targetPath, content);
+                    }
                     if (!contentStored) {
                         dependencies.log(`Concatenated content cannot be stored:${filename}`, LOG_LEVEL_NOTICE);
                         return false;
                     }
-                    // 2. As usual, delete the conflicted revision and if there are no conflicts, write the resolved content to the storage.
+                    // Retire the reviewed leaf only after the combined content has been stored.
                     const deletionResult = await dependencies.conflict.resolveByDeletingRevision(
                         filename,
-                        delRev,
+                        right.rev,
                         "UI Concatenated"
                     );
                     if (deletionResult == MISSING_OR_ERROR) {
                         dependencies.log(
-                            `Concatenated saved, but cannot delete conflicted revisions: ${filename}, (${displayRev(delRev)})`,
+                            `The text was combined. However, '${targetPath}' may still show an earlier version. Please check the file and any remaining conflicts.`,
                             LOG_LEVEL_NOTICE
                         );
                         return false;
                     }
                 } else if (
-                    typeof toDelete === "string" &&
-                    (toDelete === conflictCheckResult.left.rev || toDelete === conflictCheckResult.right.rev)
+                    typeof selected === "string" &&
+                    (selected === conflictCheckResult.left.rev || selected === conflictCheckResult.right.rev)
                 ) {
-                    // Select one of the conflicted revision to delete.
+                    // A direct selection returns the revision to delete.
                     const deletionResult = await dependencies.conflict.resolveByDeletingRevision(
                         filename,
-                        toDelete,
+                        selected,
                         "UI Selected"
                     );
                     if (deletionResult == MISSING_OR_ERROR) {
-                        dependencies.log(`Merge: Something went wrong: ${filename}, (${toDelete})`, LOG_LEVEL_NOTICE);
+                        dependencies.log(`Merge: Something went wrong: ${filename}, (${selected})`, LOG_LEVEL_NOTICE);
                         return false;
                     }
                 } else {
-                    dependencies.log(
-                        `Merge: Something went wrong: ${filename}, (${String(toDelete)})`,
-                        LOG_LEVEL_NOTICE
-                    );
+                    const unexpected = typeof selected === "string" ? selected : typeof selected;
+                    dependencies.log(`Merge: Something went wrong: ${filename}, (${unexpected})`, LOG_LEVEL_NOTICE);
                     return false;
                 }
                 // In here, some merge has been processed.
