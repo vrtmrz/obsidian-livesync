@@ -3,7 +3,9 @@ import * as processSetting from "@vrtmrz/livesync-commonlib/compat/API/processSe
 import { ConnectionStringParser } from "@vrtmrz/livesync-commonlib/compat/common/ConnectionString";
 import { configURIBase } from "@vrtmrz/livesync-commonlib/compat/common/models/shared.const";
 import {
+    AUTO_MERGED,
     DEFAULT_SETTINGS,
+    MISSING_OR_ERROR,
     REMOTE_COUCHDB,
     REMOTE_MINIO,
     REMOTE_P2P,
@@ -283,6 +285,151 @@ describe("runCommand abnormal cases", () => {
 
     afterEach(() => {
         vi.restoreAllMocks();
+    });
+
+    describe("resolve command", () => {
+        const kept = "2-kept";
+        const other = "2-other";
+        const sole = { _rev: kept };
+        const conflicted = { ...sole, _conflicts: [other] };
+        type Revisions = { _rev: string; _conflicts?: readonly string[]; deleted?: boolean };
+
+        function setup(initial: Revisions, final: Revisions | Error = initial) {
+            const core = createCoreMock();
+            const fetchEntryMeta = vi.fn().mockResolvedValue({ _id: "plan.md", ...initial });
+            const getRaw = vi.fn().mockResolvedValueOnce(initial);
+            if (final instanceof Error) getRaw.mockRejectedValue(final);
+            else getRaw.mockResolvedValue(final);
+            core.serviceModules.databaseFileAccess.fetchEntryMeta = fetchEntryMeta;
+            core.serviceModules.databaseFileAccess.getConflictedRevs = vi
+                .fn()
+                .mockResolvedValue(initial._conflicts ?? []);
+            core.services.database = { localDatabase: { getRaw } };
+            const remove = vi.fn().mockResolvedValue(AUTO_MERGED);
+            core.services.conflict = { resolveByDeletingRevision: remove };
+            const resolve = () => runCommand(makeOptions("resolve", ["Plan.md", kept]), { ...context, core });
+            return { resolve, remove, getRaw, fetchEntryMeta, stderr: core.services.context.standardIo.writeStderr };
+        }
+
+        it.each([
+            ["a deletion failed", MISSING_OR_ERROR, conflicted, false],
+            ["only Vault reflection failed", MISSING_OR_ERROR, sole, true],
+            ["a new conflict arrived", AUTO_MERGED, { ...sole, _conflicts: ["3-new"] }, false],
+            ["another revision won", AUTO_MERGED, { _rev: "3-new" }, false],
+            ["the result could not be read", AUTO_MERGED, new Error("read failed"), false],
+        ] as const)("checks the remaining revisions when %s", async (_reason, result, final, expected) => {
+            const { resolve, remove, getRaw } = setup(conflicted, final);
+            remove.mockResolvedValue(result);
+            await expect(resolve()).resolves.toBe(expected);
+            expect(remove.mock.calls).toEqual([["Plan.md", other, "CLI"]]);
+            expect(getRaw).toHaveBeenCalledTimes(2);
+            expect(getRaw).toHaveBeenLastCalledWith("plan.md", { conflicts: true });
+        });
+
+        it("warns about Vault reflection while returning the confirmed database result", async () => {
+            const { resolve, remove, stderr } = setup(conflicted, sole);
+            remove.mockResolvedValue(MISSING_OR_ERROR);
+
+            await expect(resolve()).resolves.toBe(true);
+
+            expect(stderr).toHaveBeenCalledWith(
+                expect.stringContaining("The Vault file may still show an earlier version.")
+            );
+        });
+
+        it("stops retiring branches after a deletion fails", async () => {
+            const { resolve, remove } = setup({ ...sole, _conflicts: [other, "2-third"] });
+            remove.mockResolvedValue(MISSING_OR_ERROR);
+            await expect(resolve()).resolves.toBe(false);
+            expect(remove.mock.calls).toEqual([["Plan.md", other, "CLI"]]);
+        });
+
+        it("reports an exception after deletion and keeps the confirmed result", async () => {
+            const { resolve, remove, stderr } = setup({ _rev: other, _conflicts: [kept] }, sole);
+            remove.mockRejectedValue(new Error("Vault write failed"));
+            await expect(resolve()).resolves.toBe(true);
+            expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Vault write failed"));
+        });
+
+        it.each([sole, { ...sole, deleted: true }])(
+            "accepts an already resolved revision without writing",
+            async (initial) => {
+                const { resolve, remove, getRaw } = setup(initial);
+                await expect(resolve()).resolves.toBe(true);
+                expect(remove).not.toHaveBeenCalled();
+                expect(getRaw).toHaveBeenCalledTimes(1);
+            }
+        );
+
+        it("leaves revisions alone when the selection disappeared after the file lookup", async () => {
+            const { resolve, fetchEntryMeta, remove } = setup({ _rev: "3-new", _conflicts: [other] });
+            fetchEntryMeta.mockResolvedValue({ _id: "plan.md", ...conflicted });
+            await expect(resolve()).resolves.toBe(false);
+            expect(remove).not.toHaveBeenCalled();
+        });
+
+        it("honours the file filter before reading or changing revisions", async () => {
+            const { resolve, fetchEntryMeta, getRaw, remove } = setup(conflicted);
+            fetchEntryMeta.mockResolvedValue(false);
+            await expect(resolve()).resolves.toBe(false);
+            expect(getRaw).not.toHaveBeenCalled();
+            expect(remove).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("info command", () => {
+        it.each([true, false])("reports whether each revision has a stored path (%s)", async (withStoredPath) => {
+            const core = createCoreMock();
+            const id = "plain:CaseFolder/CaseFile.md";
+            const lookupPath = "CaseFolder/casefile.md";
+            const winnerPath = "CaseFolder/CaseFile.md";
+            const winner = {
+                _id: id,
+                _rev: "2-winner",
+                _conflicts: ["1-conflict"],
+                path: winnerPath,
+                size: 12,
+                children: ["chunk-id"],
+                ctime: 1,
+                mtime: 2,
+                _revs_info: [
+                    { rev: "2-winner", status: "available" },
+                    { rev: "1-ancestor", status: "available" },
+                ],
+            };
+            const fetchEntryMeta = vi.fn(async () => ({ ...winner, path: lookupPath }));
+            const readRevisionPath = vi.fn(async () => (withStoredPath ? lookupPath : undefined));
+            const getRaw = vi.fn(async () => winner);
+            core.serviceModules.databaseFileAccess.fetchEntryMeta = fetchEntryMeta;
+            Object.assign(core.serviceModules.databaseFileAccess, { readRevisionPath });
+            core.serviceModules.databaseFileAccess.getConflictedRevs = vi.fn(async () => ["1-conflict"]);
+            core.services.database = { localDatabase: { getRaw } };
+
+            const stdout = captureStdout(core);
+            await expect(
+                runCommand(makeOptions("info", ["CaseFolder/casefile.md"]), { ...context, core })
+            ).resolves.toBe(true);
+
+            const output = JSON.parse(stdout.spy.mock.calls.map(([chunk]: [string | Uint8Array]) => chunk).join(""));
+            expect(output).toMatchObject({
+                id: "plain:CaseFolder/CaseFile.md",
+                revision: "2-winner",
+                conflicts: "1-conflict",
+                filename: "CaseFile.md",
+                path: "CaseFolder/CaseFile.md",
+                size: 12,
+                revisions: ["1-ancestor"],
+                chunks: 1,
+                children: ["chunk-id"],
+                conflictCandidates: [
+                    { revision: "2-winner", path: "CaseFolder/CaseFile.md" },
+                    { revision: "1-conflict", path: withStoredPath ? "CaseFolder/casefile.md" : null },
+                ],
+            });
+            expect(fetchEntryMeta).toHaveBeenCalledExactlyOnceWith(lookupPath, undefined, true);
+            expect(getRaw).toHaveBeenCalledExactlyOnceWith(id, { conflicts: true, revs_info: true });
+            expect(readRevisionPath).toHaveBeenCalledExactlyOnceWith(id, "1-conflict");
+        });
     });
 
     it.each(["rebuild", "fetch"] as const)("requires --force before activating for %s", async (command) => {

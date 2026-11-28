@@ -230,7 +230,9 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
                 useRedFlagFeatures(core);
                 useCheckRemoteSize(core);
                 useInteractiveConflictResolutionFeature(core, (filename, conflictCheckResult) => {
-                    return new ConflictResolveModal(this.app, filename, conflictCheckResult);
+                    return new ConflictResolveModal(this.app, filename, conflictCheckResult, undefined, undefined, {
+                        pathNormalizationVersion: core.services.setting.currentSettings().pathNormalizationVersion,
+                    });
                 });
                 const compatibilityReview = useCompatibilityReview(
                     core,

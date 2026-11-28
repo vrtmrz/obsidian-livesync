@@ -18,6 +18,7 @@ import type { IFileHandler } from "@vrtmrz/livesync-commonlib/compat/interfaces/
 import type {
     IAppLifecycleService,
     IConflictService,
+    IPathService,
     IReplicationService,
     IVaultService,
 } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
@@ -26,6 +27,8 @@ import type { LogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib
 import type { LiveSyncEventHub } from "@vrtmrz/livesync-commonlib/context";
 import type { StorageAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/StorageAccess";
 import { EVENT_CONFLICT_CANCELLED } from "@vrtmrz/livesync-commonlib/compat/events/coreEvents";
+import { getPathNormalizationVersion, type PathIdentitySettings } from "@vrtmrz/livesync-commonlib/settings";
+import { haveMatchingRevisionPaths } from "@vrtmrz/livesync-commonlib/conflicts";
 import { NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
 import { parseDocumentPath, splitDocumentPath } from "@vrtmrz/livesync-commonlib/storage";
 import { isLockAcquired, withLock } from "octagonal-wheels/concurrency/lock";
@@ -35,12 +38,17 @@ import { isPlainText } from "@vrtmrz/livesync-commonlib/compat/string_and_binary
 export type ConflictResolutionSettings = Pick<
     ObsidianLiveSyncSettings,
     "disableMarkdownAutoMerge" | "resolveConflictsByNewerFile" | "syncAfterMerge" | "showMergeDialogOnlyOnActive"
->;
+> &
+    Partial<PathIdentitySettings>;
 
 export interface ConflictResolutionOperationsDependencies {
     readonly events: Pick<LiveSyncEventHub, "emitEvent">;
-    readonly databaseFileAccess: Pick<DatabaseFileAccess, "fetchEntryMeta" | "getConflictedRevs" | "storeContent">;
+    readonly databaseFileAccess: Pick<
+        DatabaseFileAccess,
+        "fetchEntryMeta" | "getConflictedRevs" | "readRevisionPath" | "storeContent"
+    >;
     readonly fileHandler: Pick<IFileHandler, "deleteRevisionFromDB" | "dbToStorage">;
+    readonly path: Pick<IPathService, "path2id">;
     readonly localDatabase: () => Pick<LiveSyncLocalDB, "tryAutoMerge">;
     readonly conflict: Pick<
         IConflictService,
@@ -109,8 +117,21 @@ export function createConflictResolutionOperations(
             dependencies.log(`${title} ${path} is a plugin metadata file, no need to write to storage`, LOG_LEVEL_INFO);
             return AUTO_MERGED;
         }
-        // If no conflicts were found, write the resolved content to the storage.
-        const documentPath = parseDocumentPath(path);
+        const remaining = await dependencies.databaseFileAccess.fetchEntryMeta(path, undefined, true);
+        if (remaining === false) {
+            dependencies.log(`Could not read the resolved revision of ${path}`, LOG_LEVEL_NOTICE);
+            return MISSING_OR_ERROR;
+        }
+        const storedPath = remaining._rev
+            ? await dependencies.databaseFileAccess.readRevisionPath?.(remaining._id, remaining._rev)
+            : undefined;
+        const documentPath = parseDocumentPath(storedPath || remaining.path || path);
+        // A revision created with case-insensitive IDs can store 'Note.md' under the ID 'note.md'.
+        // With case-sensitive IDs, writing to that name could overwrite an unrelated Vault file.
+        if (documentPath !== path && (await dependencies.path.path2id(documentPath)) !== remaining._id) {
+            dependencies.log(`Skipped writing '${documentPath}' because the document IDs differ.`, LOG_LEVEL_NOTICE);
+            return MISSING_OR_ERROR;
+        }
         const { path: filePath } = splitDocumentPath(documentPath);
         if (!(await dependencies.fileHandler.dbToStorage(documentPath, filePath, true))) {
             dependencies.log(`Could not write the resolved content to the storage: ${path}`, LOG_LEVEL_NOTICE);
@@ -132,7 +153,7 @@ export function createConflictResolutionOperations(
         if ("result" in ret) {
             const p = ret.result;
             // 1. Store the merged content to the storage.
-            if (!(await dependencies.databaseFileAccess.storeContent(path, p))) {
+            if (!(await dependencies.databaseFileAccess.storeContent(ret.path ?? path, p))) {
                 dependencies.log(`Merged content cannot be stored:${path}`, LOG_LEVEL_NOTICE);
                 return MISSING_OR_ERROR;
             }
@@ -157,8 +178,10 @@ export function createConflictResolutionOperations(
 
         const isSame = leftLeaf.data == rightLeaf.data && leftLeaf.deleted == rightLeaf.deleted;
         const isBinary = !isPlainText(path);
-        const alwaysNewer = dependencies.currentSettings().resolveConflictsByNewerFile;
-        if (isSame || isBinary || alwaysNewer) {
+        const settings = dependencies.currentSettings();
+        const version = getPathNormalizationVersion(settings);
+        const alwaysNewer = settings.resolveConflictsByNewerFile;
+        if ((isSame || isBinary || alwaysNewer) && haveMatchingRevisionPaths(leftLeaf.path, rightLeaf.path, version)) {
             const result = compareMTime(leftLeaf.mtime, rightLeaf.mtime);
             let loser = leftLeaf;
             // If lMtime > rMtime.

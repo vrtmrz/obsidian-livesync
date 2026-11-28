@@ -124,10 +124,73 @@ test("CLI legacy case-insensitive lookup over CouchDB", async (t) => {
         // Restore the supported parent spelling, leaving only a file-name case difference.
         await rename(actualDirectory, directoryRename);
         await rename(directoryRename, originalDirectory);
-        await mirrorTarget();
-        assert.deepEqual(await readdir(targetVault), ["CaseFolder"], "Update must not create a directory alias");
-        assert.deepEqual(await readdir(originalDirectory), ["CaseFile.md"], "Update must retain one canonical file");
-        assert.deepEqual(await readFile(originalFile), updatedBytes);
+
+        type Candidate = { revision: string; path: string };
+        const inspect = async (path: string) => {
+            const info = JSON.parse(await runCliOrFail(targetDatabase, "--settings", targetSettings, "info", path));
+            return info as { revision: string; conflictCandidates?: Candidate[] };
+        };
+        const comparePaths = (a: Candidate, b: Candidate) => a.path.localeCompare(b.path);
+        const checkAndResolve = async (
+            incomingPath: string,
+            localPath: string,
+            incoming: Buffer,
+            local: Buffer,
+            keep: string
+        ) => {
+            const vaultFile = (path: string) => workDir.join("target-vault", path);
+            const assertFile = async (path: string, bytes: Buffer) => {
+                assert.deepEqual(await readdir(targetVault), ["CaseFolder"]);
+                assert.deepEqual(await readdir(originalDirectory), [path.split("/").at(-1)]);
+                assert.deepEqual(await readFile(vaultFile(path)), bytes);
+            };
+            await mirrorTarget();
+            await assertFile(localPath, local);
+            const candidates = (await inspect(incomingPath)).conflictCandidates;
+            assert.ok(candidates);
+            assert.deepEqual(candidates.map((item) => item.path).sort(), [localPath, incomingPath].sort());
+            for (const candidate of candidates) {
+                const copy = workDir.join("candidate.md");
+                await runCliOrFail(
+                    targetDatabase,
+                    "--settings",
+                    targetSettings,
+                    "pull-rev",
+                    incomingPath,
+                    copy,
+                    candidate.revision
+                );
+                assert.deepEqual(await readFile(copy), candidate.path === localPath ? local : incoming);
+            }
+
+            await mirrorTarget();
+            await assertFile(localPath, local);
+            const repeated = (await inspect(incomingPath)).conflictCandidates;
+            assert.ok(repeated);
+            assert.deepEqual(repeated.sort(comparePaths), candidates.sort(comparePaths));
+
+            const selected = candidates.find((item) => item.path === keep);
+            assert.ok(selected);
+            const lookup = keep === localPath ? incomingPath : localPath;
+            await runCliOrFail(
+                targetDatabase,
+                "--settings",
+                targetSettings,
+                "--vault",
+                targetVault,
+                "resolve",
+                lookup,
+                selected.revision
+            );
+            const resolved = await inspect(lookup);
+            assert.equal(resolved.revision, selected.revision);
+            assert.equal(resolved.conflictCandidates?.length ?? 0, 0);
+            await assertFile(keep, keep === localPath ? local : incoming);
+            await mirrorTarget();
+            await assertFile(keep, keep === localPath ? local : incoming);
+        };
+
+        await checkAndResolve(remotePath, "CaseFolder/casefile.md", updatedBytes, initialBytes, remotePath);
 
         // The local file is already absent when the remote deletion arrives.
         await rm(originalFile);
@@ -139,6 +202,46 @@ test("CLI legacy case-insensitive lookup over CouchDB", async (t) => {
         await mirrorTarget();
         assert.deepEqual(await readdir(targetVault), ["CaseFolder"]);
         assert.deepEqual(await readdir(originalDirectory), [], "A remote deletion must not recreate an absent file");
+
+        const secondRemotePath = "CaseFolder/OtherCaseFile.md";
+        const secondPhysicalPath = "CaseFolder/othercasefile.md";
+        const secondInitialBytes = Buffer.from("second remote-only initial content\n", "utf8");
+        const secondUpdatedBytes = Buffer.from("second remote-only updated content\n", "utf8");
+        const secondInitialSource = workDir.join("second-initial-source.md");
+        const secondUpdatedSource = workDir.join("second-updated-source.md");
+        const secondOriginalFile = workDir.join("target-vault", secondRemotePath);
+        const secondActualFile = workDir.join("target-vault", secondPhysicalPath);
+        const secondRename = workDir.join("target-vault", "CaseFolder", ".second-case-file-renaming.md");
+        await writeFile(secondInitialSource, secondInitialBytes);
+        await runCliOrFail(sourceDatabase, "--settings", sourceSettings, "push", secondInitialSource, secondRemotePath);
+        await syncSource();
+        await syncTarget();
+        await mirrorTarget();
+        assert.deepEqual(await readFile(secondOriginalFile), secondInitialBytes);
+        await rename(secondOriginalFile, secondRename);
+        await rename(secondRename, secondActualFile);
+
+        await writeFile(secondUpdatedSource, secondUpdatedBytes);
+        await runCliOrFail(sourceDatabase, "--settings", sourceSettings, "push", secondUpdatedSource, secondRemotePath);
+        await syncSource();
+        await syncTarget();
+        // The local edit now has the same bytes as the peer, but the two spellings still require a choice.
+        await writeFile(secondActualFile, secondUpdatedBytes);
+        await checkAndResolve(
+            secondRemotePath,
+            secondPhysicalPath,
+            secondUpdatedBytes,
+            secondUpdatedBytes,
+            secondPhysicalPath
+        );
+
+        // Leave the original collision regression with an empty target database.
+        await rm(secondActualFile);
+        await runCliOrFail(sourceDatabase, "--settings", sourceSettings, "rm", secondRemotePath);
+        await syncSource();
+        await syncTarget();
+        await mirrorTarget();
+        assert.deepEqual(await readdir(originalDirectory), []);
 
         await t.test("rejects case-colliding physical files without changing their bytes", async (collisionTest) => {
             const collisionVault = workDir.join("collision-vault");

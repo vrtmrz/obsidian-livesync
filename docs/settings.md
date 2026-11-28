@@ -760,6 +760,8 @@ Conflict resolution preserves unknown local content and automatically merges onl
 Setting key: resolveConflictsByNewerFile
 Testing only. Resolve file conflicts by selecting the copy with the newer modification time. This can overwrite modified files and cannot establish which revision reflects the user's intent.
 
+A conflict between two filename spellings requires a choice in the dialogue, even when their contents match.
+
 #### Delay conflict resolution of inactive files
 
 Setting key: checkConflictOnlyOnOpen
