@@ -1,5 +1,6 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { displayRev } from "@vrtmrz/livesync-commonlib/compat/common/utils";
 import { DoctorRegulation } from "@vrtmrz/livesync-commonlib/compat/common/configForDoc";
 import { discoverObsidianCli, requireObsidianBinary } from "../runner/environment.ts";
 import { evalObsidianJson } from "../runner/cli.ts";
@@ -10,6 +11,7 @@ import {
 } from "../runner/liveSyncWorkflow.ts";
 import { startObsidianLiveSyncSession, type ObsidianLiveSyncSession } from "../runner/session.ts";
 import { captureObsidianElement, captureObsidianPage, withObsidianPage } from "../runner/ui.ts";
+import { setObsidianMobileTestMode } from "../runner/mobileUi.ts";
 import { createTemporaryVault } from "../runner/vault.ts";
 
 const path = "conflict-dialog-policy.md";
@@ -119,7 +121,7 @@ async function createManualConflict(
     cliBinary: string,
     env: NodeJS.ProcessEnv,
     baseRev: string,
-    contents: readonly string[],
+    versions: readonly (string | { path: string; content: string })[],
     targetPath = path
 ): Promise<ConflictFixture> {
     return await evalObsidianJson<ConflictFixture>(
@@ -128,14 +130,16 @@ async function createManualConflict(
             "(async()=>{",
             `const path=${JSON.stringify(targetPath)};`,
             `const baseRev=${JSON.stringify(baseRev)};`,
-            `const contents=${JSON.stringify(contents)};`,
+            `const versions=${JSON.stringify(versions)};`,
             "const core=app.plugins.plugins['obsidian-livesync'].core;",
             "const id=await core.services.path.path2id(path);",
-            "for(const [index,content] of contents.entries()){",
+            "for(const [index,version] of versions.entries()){",
+            "  const {path:storedPath,content}=typeof version==='string'?{path,content:version}:version;",
+            "  if(await core.services.path.path2id(storedPath)!==id) throw new Error(`Different document ID for ${storedPath}`);",
             "  const blob=new Blob([content],{type:'text/plain'});",
             "  const now=Date.now()+index;",
             "  const result=await core.localDatabase.putDBEntry({",
-            "    _id:id,path,data:blob,ctime:now,mtime:now,",
+            "    _id:id,path:storedPath,data:blob,ctime:now,mtime:now,",
             "    size:(await blob.arrayBuffer()).byteLength,children:[],",
             "    datatype:'plain',type:'plain',eden:{},",
             "  },false,baseRev);",
@@ -278,6 +282,264 @@ function conflictDialogue(page: Parameters<Parameters<typeof withObsidianPage>[1
         has: page.locator(".modal-title").filter({ hasText: "Conflicting changes" }),
     });
     return targetPath === undefined ? dialogues : dialogues.filter({ hasText: targetPath });
+}
+
+async function readStoredRevisionPaths(
+    cliBinary: string,
+    env: NodeJS.ProcessEnv,
+    targetPath: string,
+    revisions: string[]
+): Promise<Array<{ path: string; rev: string }>> {
+    return await evalObsidianJson(
+        cliBinary,
+        [
+            "(async()=>{",
+            `const path=${JSON.stringify(targetPath)};`,
+            `const revisions=${JSON.stringify(revisions)};`,
+            "const core=app.plugins.plugins['obsidian-livesync'].core;",
+            "const id=await core.services.path.path2id(path);",
+            "return JSON.stringify(await Promise.all(revisions.map(async (rev)=>({rev,path:(await core.localDatabase.getRaw(id,{rev})).path}))));",
+            "})()",
+        ].join(""),
+        env
+    );
+}
+
+async function verifyFilenameCaseSelection(
+    cliBinary: string,
+    session: ObsidianLiveSyncSession,
+    vaultPath: string,
+    action: "keep" | "concat-winner" | "concat-other" = "keep",
+    narrowScreen = false
+): Promise<void> {
+    const prefix = narrowScreen ? "release-notes-".repeat(12) : "conflict-dialog-";
+    const original = `${prefix}${action}-filename.md`;
+    const renamed = `${prefix}${action}-Filename.md`;
+    const originalText = "Before\nShared line\n";
+    const renamedText = "Shared line\nAfter\n";
+    await writeFile(join(vaultPath, original), baseContent, { flag: "wx" });
+    const base = await waitForLocalDatabaseEntry(cliBinary, session.cliEnv, original);
+    const fixture = await createManualConflict(
+        cliBinary,
+        session.cliEnv,
+        base.rev,
+        [
+            { path: original, content: originalText },
+            { path: renamed, content: renamedText },
+        ],
+        original
+    );
+    if (fixture.conflicts.length !== 1) {
+        throw new Error(`Expected exactly two filename-case versions: ${JSON.stringify(fixture)}`);
+    }
+    const candidates = await readStoredRevisionPaths(cliBinary, session.cliEnv, original, [
+        fixture.currentRev,
+        ...fixture.conflicts,
+    ]);
+    const renamedRevision = candidates.find(({ path }) => path === renamed);
+    if (!renamedRevision || !candidates.some(({ path }) => path === original)) {
+        throw new Error(`Could not seed both exact filename spellings: ${JSON.stringify(candidates)}`);
+    }
+    const selected = {
+        keep: renamedRevision,
+        "concat-winner": candidates[0],
+        "concat-other": candidates[1],
+    }[action];
+    await withObsidianPage(session.remoteDebuggingPort, async (page) => {
+        if (narrowScreen) {
+            await page.setViewportSize({ width: 320, height: 568 });
+        }
+        // Opening the seeded file schedules the ordinary conflict check.
+        await createAndOpenBaseFile(cliBinary, session.cliEnv, original);
+        const modal = conflictDialogue(page, original);
+        let selectedLabel = "";
+        const filenameLabels: string[] = [];
+        for (const candidate of candidates) {
+            const version = modal
+                .locator(".conflict-version-info")
+                .filter({ has: page.getByText(candidate.path, { exact: true }) });
+            const label = await version.locator(".conflict-dev-name").innerText({ timeout: uiTimeoutMs });
+            if (!label.startsWith(`Rev ${displayRev(candidate.rev)}`) || !candidate.rev.startsWith(label.slice(4))) {
+                throw new Error(`Unexpected label ${label} for revision ${candidate.rev}.`);
+            }
+            await modal.getByRole("button", { name: `Use ${label}`, exact: true }).waitFor({ timeout: uiTimeoutMs });
+            filenameLabels.push(`${label} ${basename(candidate.path)}`);
+            if (candidate.rev === selected.rev) {
+                selectedLabel = label;
+            }
+        }
+        if (narrowScreen) {
+            const diff = modal.locator(".op-scrollable");
+            const height = await diff.evaluate((element) => ({
+                visible: element.clientHeight,
+                line: element.querySelector(".added")?.getBoundingClientRect().height ?? 0,
+            }));
+            if (height.line === 0 || height.visible < Math.floor(height.line)) {
+                throw new Error(
+                    `The mobile filename comparison has no readable line of diff: ${JSON.stringify(height)}`
+                );
+            }
+            const overflows = await modal.locator(".modal-content").evaluate((el) => el.scrollWidth > el.clientWidth);
+            if (overflows) {
+                throw new Error("The mobile filename comparison requires horizontal scrolling.");
+            }
+            const versionRowsFit = await modal.locator(".conflict-version-info").evaluateAll((rows) =>
+                rows.every((row) => {
+                    const date = row.querySelector(".conflict-version-date")?.getBoundingClientRect();
+                    const path = row.querySelector(".conflict-version-path");
+                    const label = row.querySelector(".conflict-dev-name")?.getBoundingClientRect();
+                    if (!path || !date || !label) return false;
+                    const firstPathLine = path.getBoundingClientRect();
+                    const style = getComputedStyle(path);
+                    path.scrollLeft = path.scrollWidth;
+                    const scrolledToEnd =
+                        path.scrollLeft > 0 && path.scrollLeft + path.clientWidth >= path.scrollWidth - 1;
+                    const revAfterScroll = row.querySelector(".conflict-dev-name")!.getBoundingClientRect();
+                    const dateAfterScroll = row.querySelector(".conflict-version-date")!.getBoundingClientRect();
+                    path.scrollLeft = 0;
+                    const bounds = row.getBoundingClientRect();
+                    return (
+                        style.whiteSpace === "nowrap" &&
+                        ["auto", "scroll"].includes(style.overflowX) &&
+                        scrolledToEnd &&
+                        revAfterScroll.left === label.left &&
+                        dateAfterScroll.left === date.left &&
+                        Math.abs(label.top - firstPathLine.top) <= 2 &&
+                        firstPathLine.left >= label.right - 1 &&
+                        date.top >= path.getBoundingClientRect().bottom - 1 &&
+                        Math.abs(date.left - bounds.left) <= 1 &&
+                        Math.abs(date.width - bounds.width) <= 1
+                    );
+                })
+            );
+            if (!versionRowsFit) {
+                throw new Error(
+                    "Only the filename should scroll on mobile; its revision and modification time must stay in place."
+                );
+            }
+        }
+        if (!narrowScreen) {
+            const desktopPathWraps = await modal
+                .locator(".conflict-version-path")
+                .first()
+                .evaluate(
+                    (path) =>
+                        getComputedStyle(path).whiteSpace !== "nowrap" &&
+                        !["scroll", "auto"].includes(getComputedStyle(path).overflowX)
+                );
+            if (!desktopPathWraps) throw new Error("Desktop filenames must retain normal line wrapping.");
+        }
+        const concat = modal.getByRole("button", { name: "Concat both as…", exact: true });
+        await concat.waitFor({ timeout: uiTimeoutMs });
+        if (await modal.getByRole("button", { name: "Concat both", exact: true }).count()) {
+            throw new Error("A filename-case conflict offered concatenation without selecting a filename.");
+        }
+        const menu = page.locator(".menu:visible").last();
+        const filenameChoice = menu
+            .locator(".menu-item")
+            .filter({ has: page.getByText(`${selectedLabel} ${basename(selected.path)}`, { exact: true }) });
+        if (await filenameChoice.isVisible()) {
+            throw new Error("The filename choices must stay hidden until Concat both as… is opened.");
+        }
+        const diagnostics = process.env.E2E_OBSIDIAN_DIAGNOSTICS_DIR ?? "/tmp/obsidian-livesync-e2e";
+        await mkdir(diagnostics, { recursive: true });
+        const subject = action === "keep" ? "filename-case-conflict" : "filename-case-concat";
+        const imagePath = join(diagnostics, `${subject}${narrowScreen ? "-mobile" : ""}.png`);
+        const screenshotOptions = {
+            path: imagePath,
+            style: ".notice-container { visibility: hidden !important; }",
+        };
+        if (action !== "keep") {
+            await concat.focus();
+            await page.keyboard.press("Enter");
+            const choiceElement = await filenameChoice.elementHandle({ timeout: uiTimeoutMs });
+            if (!choiceElement) throw new Error("The selected filename is missing from the menu.");
+            await choiceElement.waitForElementState("stable", { timeout: uiTimeoutMs });
+            const menuItems = await menu.locator(".menu-item-title").allTextContents();
+            if (menuItems.length !== 2 || !filenameLabels.every((label) => menuItems.includes(label))) {
+                throw new Error(`Unexpected filenames or revisions in the menu: ${JSON.stringify(menuItems)}`);
+            }
+            if (narrowScreen) {
+                const titlesFit = await menu.locator(".menu-item-title").evaluateAll((titles) =>
+                    titles.every((title) => {
+                        const rev = title.querySelector(".conflict-filename-menu-revision");
+                        const name = title.querySelector(".conflict-filename-menu-basename");
+                        if (!rev || !name) return false;
+                        const text = document.createRange();
+                        text.selectNodeContents(rev);
+                        const box = title.getBoundingClientRect();
+                        const nameBox = name.getBoundingClientRect();
+                        return (
+                            box.left >= -1 &&
+                            box.right <= window.innerWidth + 1 &&
+                            box.top >= -1 &&
+                            box.bottom <= window.innerHeight + 1 &&
+                            Array.from(text.getClientRects()).every(
+                                (r) =>
+                                    r.left >= box.left - 1 &&
+                                    r.right <= nameBox.left + 1 &&
+                                    r.top >= box.top - 1 &&
+                                    r.bottom <= box.bottom + 1
+                            ) &&
+                            nameBox.width > 0 &&
+                            name.scrollWidth > name.clientWidth &&
+                            getComputedStyle(name).textOverflow === "ellipsis"
+                        );
+                    })
+                );
+                if (!titlesFit)
+                    throw new Error("The mobile menu must show the revision and abbreviate only the long filename.");
+            }
+            await page.screenshot(screenshotOptions);
+            await page.keyboard.press("Escape");
+            await menu.waitFor({ state: "hidden", timeout: uiTimeoutMs });
+            const open = await readConflictFixture(cliBinary, session.cliEnv, original);
+            if (
+                open.currentRev !== fixture.currentRev ||
+                open.conflicts.length !== 1 ||
+                open.conflicts[0] !== fixture.conflicts[0]
+            ) {
+                throw new Error("Opening the filename choices changed the revision tree.");
+            }
+        }
+        const names = await readdir(vaultPath);
+        if (
+            !names.includes(original) ||
+            names.includes(renamed) ||
+            (await readFile(join(vaultPath, original), "utf8")) !== baseContent
+        ) {
+            throw new Error("The Vault filename or body changed before a revision or filename was selected.");
+        }
+        if (action === "keep") {
+            await modal.locator(".modal").screenshot(screenshotOptions);
+            await modal
+                .getByRole("button", { name: `Use ${selectedLabel}`, exact: true })
+                .click({ timeout: uiTimeoutMs });
+        } else {
+            await concat.click({ timeout: uiTimeoutMs });
+            await filenameChoice.click({ timeout: uiTimeoutMs });
+        }
+    });
+
+    const resolved = await waitForConflictCount(cliBinary, session.cliEnv, 0, original);
+    await waitForConflictChecks(cliBinary, session.cliEnv);
+    const [stored] = await readStoredRevisionPaths(cliBinary, session.cliEnv, original, [resolved.currentRev]);
+    const correctRevision =
+        action === "keep" ? resolved.currentRev === selected.rev : resolved.currentParentRev === fixture.currentRev;
+    const expectedText = action === "keep" ? renamedText : "Before\nShared line\nAfter\n";
+    const names = await readdir(vaultPath);
+    if (
+        !correctRevision ||
+        stored.path !== selected.path ||
+        !names.includes(selected.path) ||
+        names.includes(selected.path === original ? renamed : original) ||
+        (await readFile(join(vaultPath, selected.path), "utf8")) !== expectedText
+    ) {
+        throw new Error(
+            `Unexpected revision, filename, or Vault content after ${action}: ${JSON.stringify({ selected, stored, resolved })}`
+        );
+    }
+    console.log(`Verified filename-case choice ${action}, stored filename, revision ancestry, and Vault content.`);
 }
 
 async function createTwoVersionConflict(
@@ -534,6 +796,8 @@ async function main(): Promise<void> {
             localStorageEntries: createE2eObsidianDeviceLocalState(vault.name),
         });
         await waitForLiveSyncCoreReady(cliBinary, session.cliEnv);
+        await verifyFilenameCaseSelection(cliBinary, session, vault.path);
+        await verifyFilenameCaseSelection(cliBinary, session, vault.path, "concat-winner");
         await createAndOpenBaseFile(cliBinary, session.cliEnv);
         const base = await waitForLocalDatabaseEntry(cliBinary, session.cliEnv, path);
         const fixture = await createManualConflict(cliBinary, session.cliEnv, base.rev, [
@@ -942,6 +1206,9 @@ async function main(): Promise<void> {
             await modal.waitFor({ state: "hidden", timeout: uiTimeoutMs });
         });
         await waitForConflictChecks(cliBinary, session.cliEnv);
+        await setObsidianMobileTestMode(session.remoteDebuggingPort, true, uiTimeoutMs);
+        await verifyFilenameCaseSelection(cliBinary, session, vault.path, "keep", true);
+        await verifyFilenameCaseSelection(cliBinary, session, vault.path, "concat-other", true);
 
         console.log(
             "Real Obsidian preserved pairwise conflict resolution and dialogue presentation; replaced only stale same-file dialogues; serialised different files; discarded externally resolved waiting requests; and reported cancellation while closing active and waiting requests across unload and reload."

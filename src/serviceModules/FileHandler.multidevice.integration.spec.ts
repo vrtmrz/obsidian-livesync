@@ -200,6 +200,7 @@ async function revisionContent(device: Device, rev: string, filePath = path) {
 async function resolveFromCLI(device: Device, keep: string) {
     const operations = createConflictResolutionOperations({
         events: device.services.events,
+        path: device.services.path,
         databaseFileAccess: device.access,
         fileHandler: device.handler,
         log: vi.fn(),
@@ -211,6 +212,7 @@ async function resolveFromCLI(device: Device, keep: string) {
             services: {
                 context: { standardIo: { writeStdout: vi.fn(), writeStderr: vi.fn() } },
                 control: { activated: Promise.resolve() },
+                database: device.services.database,
                 conflict: { resolveByDeletingRevision: operations.resolveByDeletingRevision },
             },
             serviceModules: { databaseFileAccess: device.access, fileHandler: device.handler },
