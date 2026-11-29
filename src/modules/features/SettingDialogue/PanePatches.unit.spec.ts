@@ -293,6 +293,36 @@ describe("panePatches", () => {
         expect(initialiseDatabase).not.toHaveBeenCalled();
     });
 
+    it("preserves a newer suffix when the earlier save fails", async () => {
+        const { tab, settings, saveSettingData, performRestart } = createSettingsTab();
+        const click = renderSuffixControl(tab);
+        vi.mocked(promptText).mockResolvedValueOnce("requested");
+        saveSettingData.mockImplementationOnce(() => {
+            settings.additionalSuffixOfDatabaseName = "newer";
+            return Promise.reject(new Error("settings could not be saved"));
+        });
+
+        await click();
+
+        expect(settings.additionalSuffixOfDatabaseName).toBe("newer");
+        expect(performRestart).not.toHaveBeenCalled();
+    });
+
+    it("keeps a saved suffix without restarting if the plug-in unloads during the save", async () => {
+        const { tab, settings, saveSettingData, performRestart, events } = createSettingsTab();
+        const click = renderSuffixControl(tab);
+        vi.mocked(promptText).mockResolvedValueOnce("new");
+        saveSettingData.mockImplementationOnce(() => {
+            events.emitEvent(EVENT_PLUGIN_UNLOADED);
+            return Promise.resolve(undefined);
+        });
+
+        await click();
+
+        expect(settings.additionalSuffixOfDatabaseName).toBe("new");
+        expect(performRestart).not.toHaveBeenCalled();
+    });
+
     it("dismisses a suffix prompt during plug-in unload", async () => {
         const { tab, events, saveSettingData, performRestart } = createSettingsTab();
         const click = renderSuffixControl(tab);

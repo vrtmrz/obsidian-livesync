@@ -6,8 +6,8 @@ import type {
     PendingStorageEventBuffer,
     PendingStorageEventStore,
 } from "@vrtmrz/livesync-commonlib/compat/managers/adapters";
+import { storageEventSnapshotKey } from "./storageEventSnapshot";
 
-const legacyKey = "storage-event-manager-snapshot";
 const bufferPrefix = "storageEventBuffer/";
 const timestampBufferPrefix = `${bufferPrefix}t`;
 const keyPartWidth = 16;
@@ -56,14 +56,14 @@ export class ObsidianPendingStorageEventStore implements PendingStorageEventStor
             const range = IDBKeyRange.bound(bufferPrefix, bufferPrefix + "\uffff", false, true);
             // An exact-key getAll distinguishes a missing record from a stored undefined.
             const [legacyRecords, keys, arrays]: [unknown[], IDBValidKey[], unknown[]] = await Promise.all([
-                store.getAll(legacyKey, 1),
+                store.getAll(storageEventSnapshotKey, 1),
                 store.getAllKeys(range),
                 store.getAll(range),
             ]);
             // Keep the old array as the first buffer. Recovery removes it once every event has settled.
             const [legacy] = legacyRecords;
             const result: PendingStorageEventBuffer[] = Array.isArray(legacy)
-                ? [{ key: legacyKey, events: legacy }]
+                ? [{ key: storageEventSnapshotKey, events: legacy }]
                 : [];
             let maxPendingTimestamp: number | undefined;
             for (const [index, key] of keys.entries()) {
@@ -89,9 +89,9 @@ export class ObsidianPendingStorageEventStore implements PendingStorageEventStor
             try {
                 await database.withStore("readwrite", async (store) => {
                     // A writer may have replaced the snapshot since the read-only transaction.
-                    const records: unknown[] = await store.getAll(legacyKey, 1);
+                    const records: unknown[] = await store.getAll(storageEventSnapshotKey, 1);
                     if (records.length > 0 && !Array.isArray(records[0])) {
-                        await store.delete(legacyKey);
+                        await store.delete(storageEventSnapshotKey);
                     }
                 });
             } catch {
@@ -137,7 +137,7 @@ export class ObsidianPendingStorageEventStore implements PendingStorageEventStor
     }
 
     async remove(key: string): Promise<void> {
-        if (key !== legacyKey && !key.startsWith(bufferPrefix)) {
+        if (key !== storageEventSnapshotKey && !key.startsWith(bufferPrefix)) {
             throw new Error("Invalid pending storage event buffer key");
         }
         await this.database().del(key);
