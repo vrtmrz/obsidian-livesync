@@ -191,6 +191,30 @@ async function makeDevice(
 
 type Device = Awaited<ReturnType<typeof makeDevice>>;
 
+function unexpectedMergeServiceCall(): never {
+    throw new Error("Unexpected host service call in the merge-save test");
+}
+
+function makeMergeSaveDependencies(device: Device) {
+    return {
+        events: device.services.events,
+        path: device.services.path,
+        databaseFileAccess: device.access,
+        localDatabase: () => device.localDatabase,
+        vault: { getActiveFilePath: () => undefined },
+        appLifecycle: { isSuspended: () => false },
+        replication: { replicateUnattendedByEvent: unexpectedMergeServiceCall },
+        conflict: {
+            queueCheckFor: device.conflict.queueCheckFor,
+            ensureAllProcessed: unexpectedMergeServiceCall,
+            resolveByUserInteraction: unexpectedMergeServiceCall,
+            resolveByDeletingRevision:
+                vi.fn<ConflictResolutionOperationsDependencies["conflict"]["resolveByDeletingRevision"]>(),
+        },
+        log: vi.fn<InteractiveConflictResolutionOperationsDependencies["log"]>(),
+    };
+}
+
 function requiredEnvironment(name: "hostname" | "username" | "password"): string {
     const value = process.env[name];
     if (!value) throw new Error(`Missing integration-test environment variable: ${name}`);
@@ -304,18 +328,14 @@ describe("file provenance across multiple devices and real CouchDB", () => {
         expect(await device.services.vault.isTargetFile(queryPath)).toBe(true);
         expect(await device.services.vault.isTargetFile(recordedPath)).toBe(!filtered);
 
-        const log = vi.fn<InteractiveConflictResolutionOperationsDependencies["log"]>();
-        const conflict = { ...device.conflict, resolveByDeletingRevision: vi.fn() };
+        const dependencies = makeMergeSaveDependencies(device);
+        const { conflict, log } = dependencies;
         const operations = createConflictResolutionOperations({
-            events: device.services.events,
-            path: device.services.path,
-            databaseFileAccess: device.access,
+            ...dependencies,
             fileHandler: device.handler,
-            localDatabase: () => device.localDatabase,
+            storageAccess: { getFileNames: unexpectedMergeServiceCall },
             currentSettings: () => ({ ...device.settings, disableMarkdownAutoMerge: method === "Concat both" }),
-            conflict,
-            log,
-        } as unknown as ConflictResolutionOperationsDependencies);
+        });
         conflict.resolveByDeletingRevision.mockImplementation(operations.resolveByDeletingRevision);
 
         const result = await operations.checkConflictAndPerformAutoMerge(queryPath);
@@ -327,16 +347,12 @@ describe("file provenance across multiple devices and real CouchDB", () => {
                 throw new Error("Could not prepare a conflict comparison");
             }
             const interactive = createInteractiveConflictResolutionOperations({
-                events: device.services.events,
+                ...dependencies,
                 signal: new AbortController().signal,
-                path: device.services.path,
-                databaseFileAccess: device.access,
-                localDatabase: () => device.localDatabase,
+                confirm: { askSelectString: unexpectedMergeServiceCall, askInPopup: unexpectedMergeServiceCall },
                 currentSettings: () => ({ ...device.settings, syncAfterMerge: false }),
                 createDialogue: () => ({ open: vi.fn(), waitForResult: () => Promise.resolve(LEAVE_TO_SUBSEQUENT) }),
-                conflict,
-                log,
-            } as unknown as InteractiveConflictResolutionOperationsDependencies);
+            });
             await interactive.resolveByUserInteraction(queryPath, result);
             mergedContent = result.diff.map(([, fragment]) => fragment).join("");
         }
