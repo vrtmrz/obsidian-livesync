@@ -115,11 +115,40 @@ const targetPluginMtime = new Date("2026-09-15T12:00:00.000Z");
 const matchingMtime = new Date("2026-09-15T12:00:00.000Z");
 const sourceDeviceName = "customisation-sync-a";
 const targetDeviceName = "customisation-sync-b";
-const visibilityFixtures = [
+const snippetVisibilityFixtures = [
     { path: identicalSnippetPath, source: identicalSnippetContent, target: identicalSnippetContent },
     { path: differentSnippetPath, source: sourceDifferentSnippetContent, target: targetDifferentSnippetContent },
     { path: emptyPeerSnippetPath, source: "", target: targetDifferentSnippetContent },
 ] as const;
+const themeName = "LiveSync E2E Theme";
+const themeFixtures = [
+    {
+        path: `.obsidian/themes/${themeName}/theme.css`,
+        source: sourceDifferentSnippetContent,
+        target: targetDifferentSnippetContent,
+    },
+    {
+        path: `.obsidian/themes/${themeName}/manifest.json`,
+        source: JSON.stringify({ name: themeName, version: "2.0.0" }),
+        target: JSON.stringify({ name: themeName, version: "1.0.0" }),
+    },
+] as const;
+const upgradeManifest = { id: "livesync-e2e-upgrade", name: "LiveSync E2E Upgrade", minAppVersion: "1.0.0" };
+const upgradeDir = `.obsidian/plugins/${upgradeManifest.id}`;
+const upgradeFixtures = [
+    {
+        path: `${upgradeDir}/main.js`,
+        source: "module.exports = class extends require('obsidian').Plugin { version = 2; };",
+        target: "module.exports = class extends require('obsidian').Plugin { version = 1; };",
+    },
+    {
+        path: `${upgradeDir}/manifest.json`,
+        source: JSON.stringify({ ...upgradeManifest, version: "2.0.0" }),
+        target: JSON.stringify({ ...upgradeManifest, version: "1.0.0" }),
+    },
+] as const;
+const localStylesheet = { path: `${upgradeDir}/styles.css`, content: ".livesync-e2e-upgrade { color: blue; }\n" };
+const visibilityFixtures = [...snippetVisibilityFixtures, ...themeFixtures, ...upgradeFixtures];
 const pluginFixtures = [
     { path: pluginManifestPath, source: pluginManifestContent, target: pluginManifestContent },
     { path: pluginMainPath, source: pluginMainContent, target: pluginMainContent },
@@ -222,6 +251,25 @@ async function checkSnippetSelection(page: Page, dialogue: Locator, vaultPath: s
     }
 }
 
+function getPluginMainRow(dialogue: Locator, displayName: string): Locator {
+    return dialogue.locator(`.labelrow:has-text("${displayName}") + .filerow`);
+}
+
+async function applySetAndCheckFiles(
+    row: Locator,
+    vaultPath: string,
+    files: readonly { path: string; source: string }[]
+): Promise<void> {
+    await row.locator("select").selectOption(sourceDeviceName);
+    const apply = row.getByRole("button", { name: "✓", exact: true });
+    await expect(apply).toBeEnabled();
+    await expect(row.getByRole("button", { name: /^(⮂|🗃️)$/ })).toHaveCount(0);
+    await apply.click();
+    for (const file of files) {
+        await expect.poll(() => readFile(join(vaultPath, file.path), "utf8")).toBe(file.source);
+    }
+}
+
 async function inspectCustomisationVisibility(session: ObsidianLiveSyncSession, vaultPath: string): Promise<void> {
     await withObsidianPage(session.remoteDebuggingPort, async (page) => {
         const opened = await page.evaluate(() =>
@@ -255,6 +303,13 @@ async function inspectCustomisationVisibility(session: ObsidianLiveSyncSession, 
         await identicalRow.waitFor({ state: "visible", timeout: 10000 });
         await assertSourceCandidate(identicalRow, sourceDeviceName, "identical item after unhiding");
         await checkSnippetSelection(page, dialogue, vaultPath);
+        const theme = dialogue.locator(".labelrow").filter({ hasText: themeName });
+        await applySetAndCheckFiles(theme, vaultPath, themeFixtures);
+        const css = join(vaultPath, localStylesheet.path);
+        const before = await stat(css);
+        await applySetAndCheckFiles(getPluginMainRow(dialogue, upgradeManifest.name), vaultPath, upgradeFixtures);
+        expect(await readFile(css, "utf8")).toBe(localStylesheet.content);
+        expect((await stat(css)).ctimeMs).toBe(before.ctimeMs);
         await page.keyboard.press("Escape");
         await dialogue.waitFor({ state: "hidden", timeout: 10000 });
     });
@@ -269,7 +324,7 @@ async function inspectPluginFreshnessAndNewestSelection(session: ObsidianLiveSyn
         );
         if (opened !== true) throw new Error("Could not open the Customisation Sync dialogue command.");
         const dialogue = await waitForVisibleObsidianDialogue(page, "Customization Sync (Beta3)");
-        const pluginMainRow = dialogue.locator(`.filerow:has(select option[value="${sourceDeviceName}"])`).first();
+        const pluginMainRow = getPluginMainRow(dialogue, pluginDisplayName);
         const sourceOption = pluginMainRow.locator(`select option[value="${sourceDeviceName}"]`);
         const sourceSelect = pluginMainRow.locator("select");
         const failures: string[] = [];
@@ -780,7 +835,7 @@ async function waitForCustomisationEntry(
 async function waitForCustomisationEntries(
     cliBinary: string,
     env: NodeJS.ProcessEnv,
-    category: "CONFIG" | "SNIPPET" | "PLUGIN_MAIN" | "PLUGIN_DATA",
+    category: "CONFIG" | "SNIPPET" | "PLUGIN_MAIN" | "PLUGIN_DATA" | "THEME",
     name: string,
     count: number,
     term?: string,
@@ -978,6 +1033,7 @@ async function runWorkflow(
                 await writeVaultFile(vaultB.path, fixture.path, fixture.target);
                 await setVaultFileMtime(vaultB.path, fixture.path, matchingMtime);
             }
+            await writeVaultFile(vaultB.path, localStylesheet.path, localStylesheet.content);
         }
         if (testMtime) {
             for (const fixture of pluginFixtures) {
@@ -1080,6 +1136,7 @@ async function runWorkflow(
             for (const fixture of visibilityFixtures) {
                 await storeCustomisationFile(context.cliBinary, session.cliEnv, fixture.path);
             }
+            await storeCustomisationFile(context.cliBinary, session.cliEnv, localStylesheet.path);
         }
         if (testMtime) {
             for (const fixture of pluginFixtures) {
@@ -1098,11 +1155,32 @@ async function runWorkflow(
             );
         }
         if (testVisibility) {
-            for (const fixture of visibilityFixtures) {
+            for (const fixture of snippetVisibilityFixtures) {
                 const name = fixture.path.split("/").pop() ?? fixture.path;
                 for (const term of [sourceDeviceName, targetDeviceName]) {
                     await waitForCustomisationEntry(context.cliBinary, session.cliEnv, "SNIPPET", name, term);
                 }
+            }
+            for (const term of [sourceDeviceName, targetDeviceName]) {
+                await waitForCustomisationEntries(
+                    context.cliBinary,
+                    session.cliEnv,
+                    "THEME",
+                    themeName,
+                    themeFixtures.length,
+                    term
+                );
+                const expectedMembers =
+                    term === sourceDeviceName ? ["main.js", "manifest.json"] : ["main.js", "manifest.json", "styles.css"];
+                const entries = await waitForCustomisationEntries(
+                    context.cliBinary,
+                    session.cliEnv,
+                    "PLUGIN_MAIN",
+                    upgradeManifest.id,
+                    expectedMembers.length,
+                    term
+                );
+                expect(entries.map((entry) => entry.path.split("%").pop()).sort()).toEqual(expectedMembers);
             }
         }
         if (testMtime) {

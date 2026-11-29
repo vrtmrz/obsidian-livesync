@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/deps.ts", () => ({
+const { openPicker, jsonResult } = vi.hoisted(() => ({
+    openPicker: vi.fn(),
+    jsonResult: vi.fn<() => string | undefined>(),
+}));
+
+vi.mock("@/deps.ts", async () => ({
     addIcon: vi.fn(),
-    diff_match_patch: class DiffMatchPatch {},
+    diff_match_patch: (await import("diff-match-patch")).default,
     normalizePath: vi.fn((path: string) => path),
     parseYaml: vi.fn(),
     Platform: {},
@@ -11,10 +16,25 @@ vi.mock("./PluginDialogModal.ts", () => ({
     PluginDialogModal: class PluginDialogModal {},
 }));
 vi.mock("@/features/HiddenFileCommon/JsonResolveModal.ts", () => ({
-    JsonResolveModal: class JsonResolveModal {},
+    JsonResolveModal: class {
+        constructor(
+            _app: unknown,
+            _path: string,
+            _docs: unknown,
+            private finish: (keep: undefined, result?: string) => void
+        ) {}
+        open() {
+            this.finish(undefined, jsonResult());
+        }
+    },
 }));
 vi.mock("@/modules/features/InteractiveConflictResolving/ConflictResolveModal.ts", () => ({
-    ConflictResolveModal: class ConflictResolveModal {},
+    ConflictResolveModal: class {
+        open = openPicker;
+        async waitForResult() {
+            return CANCELLED;
+        }
+    },
 }));
 vi.mock("@/features/LiveSyncCommands.ts", () => ({
     LiveSyncCommands: class LiveSyncCommands {
@@ -51,7 +71,13 @@ vi.mock("@/features/HiddenFileCommon/obsidianCommunityPlugins.ts", () => ({
     getObsidianCommunityPluginManager: vi.fn(),
 }));
 
-import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import {
+    CANCELLED,
+    LOG_LEVEL_NOTICE,
+    LOG_LEVEL_VERBOSE,
+    type FilePathWithPrefix,
+    type LoadedEntry,
+} from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { ConfigSync, type PluginDataExDisplayV2 } from "./CmdConfigSync";
 
 const BASE_DIR = ".obsidian";
@@ -94,6 +120,7 @@ function setup(file: ApplyFile, currentText = "before", currentBinary = new Arra
         writeHiddenFileAuto: vi.fn(
             async (_path: string, _content: string | ArrayBuffer, _stat?: { mtime: number; ctime: number }) => {
                 events.push("write");
+                return true;
             }
         ),
     };
@@ -108,6 +135,7 @@ function setup(file: ApplyFile, currentText = "before", currentBinary = new Arra
             services: {
                 API: { getSystemConfigDir: () => BASE_DIR },
                 setting: { getDeviceAndVaultName: () => DEVICE_NAME },
+                appLifecycle: { askRestart: vi.fn() },
             },
             storageAccess,
         },
@@ -120,6 +148,19 @@ function setup(file: ApplyFile, currentText = "before", currentBinary = new Arra
         files: [file],
     } as unknown as PluginDataExDisplayV2;
     return { configSync, data, events, log, path, storageAccess, storeCustomisationFileV2 };
+}
+
+async function displayItem(configSync: ConfigSync, path: FilePathWithPrefix, content: string) {
+    const display = configSync.createPluginDataFromV2(path);
+    const file = await configSync.createPluginDataExFileV2(path, {
+        path,
+        datatype: "plain",
+        data: [`header\u200b\n\u200c${btoa(content)}`],
+        mtime: 1,
+    } as LoadedEntry);
+    if (!display || !file) throw new Error("Missing member");
+    await display.setFile(file);
+    return display;
 }
 
 const changedInputs = [
@@ -150,7 +191,95 @@ const unchangedInputs = [
     },
 ] as const;
 
+describe("legacy Customisation Sync binders", () => {
+    it.each([undefined, "", '{"merged":true}'])(
+        "applies the JSON dialogue result %j for the single member",
+        async (result) => {
+            const fixture = setup(makeApplyFile("plain", []));
+            const item = (term: string) => ({
+                documentPath: `ix:${term}/CONFIG/app.json.md` as FilePathWithPrefix,
+                category: "CONFIG",
+                name: "app.json",
+                term,
+                mtime: 1,
+                files: [{ filename: "app.json", data: [btoa(JSON.stringify({ term }))], mtime: 1, size: 16 }],
+            });
+            const local = item("Local");
+            const peer = item("Peer");
+            Object.assign(fixture.configSync, {
+                localDatabase: {
+                    getDBEntry: vi.fn(async (path: string) => ({
+                        path,
+                        data: JSON.stringify(path === local.documentPath ? local : peer),
+                    })),
+                },
+                storeCustomizationFiles: vi.fn(),
+                updatePluginList: vi.fn(),
+            });
+            jsonResult.mockReset().mockReturnValue(result);
+            await expect(fixture.configSync.compareUsingDisplayData(local, peer)).resolves.toBe(result !== undefined);
+            expect(jsonResult).toHaveBeenCalledOnce();
+            const writes = fixture.storageAccess.writeHiddenFileAuto.mock.calls;
+            if (result === undefined) {
+                expect(writes).toHaveLength(0);
+            } else {
+                expect(writes).toHaveLength(1);
+                const [path, content] = writes[0];
+                expect(path).toBe(".obsidian/app.json");
+                expect(typeof content === "string" ? content : new TextDecoder().decode(content)).toBe(
+                    result || '{"term":"Local"}'
+                );
+            }
+        }
+    );
+});
+
 describe("ConfigSync V2 content application", () => {
+    it.each(["THEME", "PLUGIN_MAIN", "PLUGIN_ETC"])(
+        "keeps a %s item with only one visible member out of the file picker",
+        async (category) => {
+            const { configSync, storageAccess } = setup(makeApplyFile("plain", []));
+            const local = await displayItem(
+                configSync,
+                `ix:Local/${category}/example%styles.css` as FilePathWithPrefix,
+                "blue"
+            );
+            const peer = await displayItem(
+                configSync,
+                `ix:Peer/${category}/example%styles.css` as FilePathWithPrefix,
+                "orange"
+            );
+            openPicker.mockClear();
+            await expect(configSync.compareUsingDisplayData(local, peer)).resolves.toBe(false);
+            expect(openPicker).not.toHaveBeenCalled();
+            expect(storageAccess.writeHiddenFileAuto).not.toHaveBeenCalled();
+        }
+    );
+
+    it("finishes a cancelled snippet comparison without a storage write", async () => {
+        const { configSync, storageAccess } = setup(makeApplyFile("plain", []));
+        const local = await displayItem(
+            configSync,
+            "ix:Local/SNIPPET/theme.css%theme.css" as FilePathWithPrefix,
+            "blue"
+        );
+        const peer = await displayItem(
+            configSync,
+            "ix:Peer/SNIPPET/theme.css%theme.css" as FilePathWithPrefix,
+            "orange"
+        );
+        openPicker.mockClear();
+        await expect(configSync.compareUsingDisplayData(local, peer)).resolves.toBe(false);
+        expect(openPicker).toHaveBeenCalledOnce();
+        expect(storageAccess.writeHiddenFileAuto).not.toHaveBeenCalled();
+    });
+
+    it("reports a refused write without storing a successful application", async () => {
+        const fixture = setup(makeApplyFile("plain", ["peer"]));
+        fixture.storageAccess.writeHiddenFileAuto.mockResolvedValueOnce(false);
+        await expect(fixture.configSync.applyDataV2(fixture.data)).resolves.toBe(false);
+        expect(fixture.storeCustomisationFileV2).not.toHaveBeenCalled();
+    });
     it.each(changedInputs)("writes changed $kind content, then stores it", async (input) => {
         const fixture = setup(
             input.file,
@@ -250,6 +379,7 @@ describe("ConfigSync V2 content application", () => {
             signalWriteStarted();
             await writeGate;
             fixture.events.push("write-finished");
+            return true;
         });
 
         const applying = fixture.configSync.applyDataV2(fixture.data);

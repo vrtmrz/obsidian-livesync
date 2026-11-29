@@ -14,7 +14,8 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ### Fixed
 
-- When comparing a CSS snippet or another non-JSON file, Customisation Sync now saves the selected device's version to the local Vault.
+- When comparing a CSS snippet, Customisation Sync now saves the selected device's version, including an empty snippet.
+- Customisation Sync applies a theme, a plug-in's main files, or its other files as a set from the selected device. It preserves binary contents and keeps files found only on the receiving device. Individual JSON settings can still be compared and merged.
 
 ## 1.0.52
 
