@@ -12,6 +12,10 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Fixed
+
+- When comparing a CSS snippet or another non-JSON file, Customisation Sync now saves the selected device's version to the local Vault.
+
 ## 1.0.52
 
 22nd November, 2026

@@ -1,5 +1,5 @@
-import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import {
     MODE_AUTOMATIC,
     VERSIONING_DOCID,
@@ -35,6 +35,7 @@ import { startObsidianLiveSyncSession, type ObsidianLiveSyncSession } from "../r
 import { waitForVisibleObsidianDialogue, withObsidianPage } from "../runner/ui.ts";
 import { createTemporaryVault, type TemporaryVault } from "../runner/vault.ts";
 import type { Locator, Page } from "playwright";
+import { expect } from "playwright/test";
 
 process.env.E2E_OBSIDIAN_CLI_TIMEOUT_MS ??= "30000";
 process.env.E2E_OBSIDIAN_COUCHDB_TIMEOUT_MS ??= "20000";
@@ -83,6 +84,7 @@ const identicalSnippetContent = ".livesync-customisation-identical { color: #3d6
 const differentSnippetPath = ".obsidian/snippets/livesync-customisation-e2e-different.css";
 const sourceDifferentSnippetContent = ".livesync-customisation-different { color: #73548f; }\n";
 const targetDifferentSnippetContent = ".livesync-customisation-different { color: #3d6f54; }\n";
+const emptyPeerSnippetPath = ".obsidian/snippets/livesync-customisation-e2e-empty-peer.css";
 const pluginManifestContent =
     JSON.stringify(
         {
@@ -116,6 +118,7 @@ const targetDeviceName = "customisation-sync-b";
 const visibilityFixtures = [
     { path: identicalSnippetPath, source: identicalSnippetContent, target: identicalSnippetContent },
     { path: differentSnippetPath, source: sourceDifferentSnippetContent, target: targetDifferentSnippetContent },
+    { path: emptyPeerSnippetPath, source: "", target: targetDifferentSnippetContent },
 ] as const;
 const pluginFixtures = [
     { path: pluginManifestPath, source: pluginManifestContent, target: pluginManifestContent },
@@ -192,7 +195,34 @@ async function assertSourceCandidate(row: Locator, term: string, name: string): 
     }
 }
 
-async function inspectCustomisationVisibility(session: ObsidianLiveSyncSession): Promise<void> {
+async function checkSnippetSelection(page: Page, dialogue: Locator, vaultPath: string): Promise<void> {
+    for (const [path, button, expected] of [
+        [differentSnippetPath, "Cancel", targetDifferentSnippetContent],
+        [differentSnippetPath, "Use Local", targetDifferentSnippetContent],
+        [differentSnippetPath, `Use ${sourceDeviceName}`, sourceDifferentSnippetContent],
+        [emptyPeerSnippetPath, `Use ${sourceDeviceName}`, ""],
+    ] as const) {
+        const snippet = join(vaultPath, path);
+        const row = dialogue.locator(".labelrow").filter({ hasText: basename(path) });
+        await row.locator("select").selectOption(sourceDeviceName);
+        await row.getByRole("button", { name: "⮂", exact: true }).click();
+        const picker = await waitForVisibleObsidianDialogue(page, "Pick a version");
+        const before = await stat(snippet);
+        await picker.getByRole("button", { name: button, exact: true }).click();
+        await picker.waitFor({ state: "hidden" });
+        await expect
+            .poll(
+                async () => ({
+                    modified: (await stat(snippet)).ctimeMs !== before.ctimeMs,
+                    content: await readFile(snippet, "utf8"),
+                }),
+                { message: `${button} for ${path}` }
+            )
+            .toEqual({ modified: button !== "Cancel", content: expected });
+    }
+}
+
+async function inspectCustomisationVisibility(session: ObsidianLiveSyncSession, vaultPath: string): Promise<void> {
     await withObsidianPage(session.remoteDebuggingPort, async (page) => {
         const opened = await page.evaluate(() =>
             (globalThis as CustomisationSyncTestGlobal).app?.commands?.executeCommandById(
@@ -224,6 +254,7 @@ async function inspectCustomisationVisibility(session: ObsidianLiveSyncSession):
         await hideCheckbox.uncheck();
         await identicalRow.waitFor({ state: "visible", timeout: 10000 });
         await assertSourceCandidate(identicalRow, sourceDeviceName, "identical item after unhiding");
+        await checkSnippetSelection(page, dialogue, vaultPath);
         await page.keyboard.press("Escape");
         await dialogue.waitFor({ state: "hidden", timeout: 10000 });
     });
@@ -1093,7 +1124,7 @@ async function runWorkflow(
             );
         }
         try {
-            if (testVisibility) await inspectCustomisationVisibility(session);
+            if (testVisibility) await inspectCustomisationVisibility(session, vaultB.path);
             if (testMtime) await inspectPluginFreshnessAndNewestSelection(session);
             if (testAutomatic) {
                 await inspectAutomaticSyncSelection(context, session, vaultB, pluginName, initialAction);

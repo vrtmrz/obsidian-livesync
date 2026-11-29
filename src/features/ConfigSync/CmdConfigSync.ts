@@ -20,8 +20,6 @@ import type {
     diff_result,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import {
-    CANCELLED,
-    LEAVE_TO_SUBSEQUENT,
     LOG_LEVEL_DEBUG,
     LOG_LEVEL_INFO,
     LOG_LEVEL_NOTICE,
@@ -950,7 +948,7 @@ export class ConfigSync extends LiveSyncCommands {
                             async (keep, result) => {
                                 if (result == null) return res(false);
                                 try {
-                                    res(await this.applyData(dataA, result));
+                                    res(await this.applyData(dataA, result || undefined));
                                 } catch (ex) {
                                     this._log("Could not apply merged file");
                                     this._log(ex, LOG_LEVEL_VERBOSE);
@@ -983,19 +981,18 @@ export class ConfigSync extends LiveSyncCommands {
             dmp.diff_charsToLines_(diff, diffMap.lineArray);
             dmp.diff_cleanupSemantic(diff);
             const diffResult: diff_result = {
-                left: { rev: "A", ...fileA, data: docAData },
-                right: { rev: "B", ...fileB, data: docBData },
+                left: { ...fileA, rev: "A", data: docAData },
+                right: { ...fileB, rev: "B", data: docBData },
                 diff: diff,
             };
-            // console.dir(diffResult);
-            const d = new ConflictResolveModal(this.app, path, diffResult, true, dataB.term);
-            d.open();
-            const ret = await d.waitForResult();
-            if (ret === CANCELLED) return false;
-            if (ret === LEAVE_TO_SUBSEQUENT) return false;
-            const resultContent = ret == "A" ? docAData : ret == "B" ? docBData : undefined;
-            if (resultContent) {
-                return await this.applyData(dataA, resultContent);
+            const modal = new ConflictResolveModal(this.app, path, diffResult, true, dataB.term);
+            modal.open();
+            const discardedRev = await modal.waitForResult();
+            if (discardedRev === diffResult.right.rev) {
+                return await this.applyData(dataA, diffResult.left.data);
+            }
+            if (discardedRev === diffResult.left.rev) {
+                return await this.applyData(dataA, diffResult.right.data);
             }
             return false;
         }
@@ -1003,7 +1000,7 @@ export class ConfigSync extends LiveSyncCommands {
     async applyDataV2(data: PluginDataExDisplayV2, content?: string): Promise<boolean> {
         const baseDir = this.configDir;
         try {
-            if (content) {
+            if (content !== undefined) {
                 // const dt = createBlob(content);
                 const filename = data.files[0].filename;
                 this._log(`Applying ${filename} of ${data.displayName || data.name}..`);
@@ -1103,12 +1100,7 @@ export class ConfigSync extends LiveSyncCommands {
                     // console.dir(f);
                     const path = `${baseDir}/${f.filename}`;
                     await this.core.storageAccess.ensureDir(path);
-                    if (!content) {
-                        const dt = decodeBinary(f.data);
-                        await this.core.storageAccess.writeHiddenFileAuto(path, dt);
-                    } else {
-                        await this.core.storageAccess.writeHiddenFileAuto(path, content);
-                    }
+                    await this.core.storageAccess.writeHiddenFileAuto(path, content ?? decodeBinary(f.data));
                     this._log(`Applying ${f.filename} of ${data.displayName || data.name}.. Done`);
                 } catch (ex) {
                     this._log(`Applying ${f.filename} of ${data.displayName || data.name}.. Failed`);
