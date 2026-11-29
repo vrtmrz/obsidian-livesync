@@ -3,9 +3,21 @@ import PouchDB from "pouchdb-core";
 import MemoryAdapter from "pouchdb-adapter-memory";
 import HttpAdapter from "pouchdb-adapter-http";
 import replication from "pouchdb-replication";
-import type { EntryDoc, FilePathWithPrefix, UXFileInfo } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { DEFAULT_SETTINGS } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type {
+    EntryDoc,
+    FilePath,
+    FilePathWithPrefix,
+    UXFileInfo,
+    UXFileInfoStub,
+} from "@vrtmrz/livesync-commonlib/compat/common/types";
+import {
+    AUTO_MERGED,
+    DEFAULT_SETTINGS,
+    LEAVE_TO_SUBSEQUENT,
+    MISSING_OR_ERROR,
+} from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { compareMTime, createTextBlob, readContent } from "@vrtmrz/livesync-commonlib/compat/common/utils";
+import { getStoragePathComparisonKey } from "@vrtmrz/livesync-commonlib/storage";
 import { createLiveSyncEventHub } from "@vrtmrz/livesync-commonlib/context";
 import { LiveSyncLocalDB, type LiveSyncLocalDBEnv } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 import {
@@ -19,6 +31,10 @@ import {
     createConflictResolutionOperations,
     type ConflictResolutionOperationsDependencies,
 } from "@/serviceFeatures/conflictResolution/operations";
+import {
+    createInteractiveConflictResolutionOperations,
+    type InteractiveConflictResolutionOperationsDependencies,
+} from "@/serviceFeatures/interactiveConflictResolution/operations";
 import { runCommand } from "@/apps/cli/commands/runCommand";
 import type { CLICommandContext } from "@/apps/cli/commands/types";
 
@@ -28,23 +44,46 @@ const old = "Original content\n";
 const oldTime = 1_000_000;
 class TestHandler extends ServiceFileHandler {}
 
-function makeFile(body: string, mtime = oldTime): UXFileInfo {
+function makeFile(body: string, mtime = oldTime, filePath: UXFileInfo["path"] = path): UXFileInfo {
     return {
-        name: path,
-        path,
+        name: filePath,
+        path: filePath,
         stat: { type: "file", ctime: oldTime, mtime, size: new Blob([body]).size },
         body: createTextBlob(body),
     };
 }
 
-async function makeDevice(name: string) {
+async function makeDevice(
+    name: string,
+    {
+        handleFilenameCaseSensitive = true,
+        pathNormalizationVersion = 0,
+        initialFile = makeFile(old),
+    }: {
+        handleFilenameCaseSensitive?: boolean;
+        pathNormalizationVersion?: 0 | 1;
+        initialFile?: UXFileInfo | null;
+    } = {}
+) {
     const db = new PouchDB<EntryDoc>(name, { adapter: "memory" });
     const reflection = new Map<FilePathWithPrefix, FileReflectionProvenanceRecord>();
-    let storage = makeFile(old);
-    const settings = { ...DEFAULT_SETTINGS, useOnlyLocalChunk: true, writeDocumentsIfConflicted: false };
+    const storage = new Map<string, UXFileInfo>();
+    const fileKey = (value: string) =>
+        getStoragePathComparisonKey(value as FilePath, { handleFilenameCaseSensitive, pathNormalizationVersion });
+    const setStorage = (file: UXFileInfo) => storage.set(fileKey(file.path), file);
+    if (initialFile) {
+        setStorage(initialFile);
+    }
+    const settings = {
+        ...DEFAULT_SETTINGS,
+        handleFilenameCaseSensitive,
+        pathNormalizationVersion,
+        useOnlyLocalChunk: true,
+        writeDocumentsIfConflicted: false,
+    };
     const setting = { currentSettings: () => settings };
     const pathService = {
-        path2id: (value: string) => Promise.resolve(value),
+        path2id: (value: string) => Promise.resolve(fileKey(value)),
         id2path: (id: string, entry?: { path?: string }) => entry?.path ?? id,
         getPath: (entry: { path: FilePathWithPrefix }) => entry.path,
         compareFileFreshness: (file: UXFileInfo, entry: { mtime: number }) =>
@@ -70,16 +109,31 @@ async function makeDevice(name: string) {
         },
     } as unknown as LiveSyncLocalDBEnv);
     await expect(localDatabase.initializeDatabase()).resolves.toBe(true);
+    const getStub = (value: string): Promise<UXFileInfoStub | null> => {
+        const file = storage.get(fileKey(value));
+        return Promise.resolve(file ? { name: file.name, path: file.path, stat: file.stat } : null);
+    };
     const storageAccess = {
-        getStub: () => Promise.resolve(storage),
-        getFileStub: () => Promise.resolve(storage),
-        readStubContent: () => Promise.resolve(storage),
+        getStub,
+        getFileStub: getStub,
+        readStubContent: (file: UXFileInfoStub) => Promise.resolve(storage.get(fileKey(file.path)) ?? null),
         ensureDir: () => Promise.resolve(true),
-        writeFileAuto: vi.fn((_path: string, body: string, times: { mtime: number }) => {
-            storage = makeFile(body, times.mtime);
+        writeFileAuto: vi.fn((filePath: FilePathWithPrefix, body: string, times: { mtime: number }) => {
+            const existing = storage.get(fileKey(filePath));
+            setStorage(makeFile(body, times.mtime, existing?.path ?? filePath));
             return Promise.resolve(true);
         }),
-        stat: () => Promise.resolve(storage.stat),
+        renameFile: async (file: UXFileInfoStub, newPath: FilePathWithPrefix) => {
+            const current = storage.get(fileKey(file.path));
+            if (!current) {
+                return false;
+            }
+            storage.delete(fileKey(file.path));
+            setStorage({ ...current, name: newPath, path: newPath });
+            return await getStub(newPath);
+        },
+        deleteVaultItem: (value: string) => Promise.resolve(storage.delete(fileKey(value))),
+        stat: (value: string) => Promise.resolve(storage.get(fileKey(value))?.stat ?? null),
         touched: () => Promise.resolve(),
         triggerFileEvent: vi.fn(),
     };
@@ -120,10 +174,14 @@ async function makeDevice(name: string) {
         storageAccess,
         settings,
         services,
-        getStorage: () => storage,
-        setStorage: (file: UXFileInfo) => {
-            storage = file;
+        getStorage: (filePath = path) => {
+            const file = storage.get(fileKey(filePath));
+            if (!file) {
+                throw new Error(`Missing storage file: ${filePath}`);
+            }
+            return file;
         },
+        setStorage,
     };
 }
 
@@ -136,15 +194,15 @@ function requiredEnvironment(name: "hostname" | "username" | "password"): string
 }
 
 /** Read every non-deleted leaf, including branches which are not the winner. */
-async function leaves(db: PouchDB.Database<EntryDoc>) {
-    const docs = await db.get(path, { open_revs: "all", revs: true });
+async function leaves(db: PouchDB.Database<EntryDoc>, id: string = path) {
+    const docs = await db.get(id, { open_revs: "all", revs: true });
     return docs
         .flatMap((result) => ("ok" in result && !result.ok._deleted ? [result.ok] : []))
         .sort((left, right) => left._rev.localeCompare(right._rev));
 }
 
-async function revisionContent(device: Device, rev: string) {
-    const entry = await device.access.fetchEntry(path, rev, true);
+async function revisionContent(device: Device, rev: string, filePath = path) {
+    const entry = await device.access.fetchEntry(filePath, rev, true);
     if (!entry) throw new Error(`Missing content for ${rev}`);
     return readContent(entry);
 }
@@ -186,21 +244,134 @@ describe("file provenance across multiple devices and real CouchDB", () => {
         for (const result of results) if (result.status === "rejected") throw result.reason;
     });
 
-    /** Replication deliberately precedes file reflection, modelling a delayed storage event. */
-    async function conflictedDevices(count: number) {
-        const name = `livesync-provenance-${crypto.randomUUID()}`;
+    async function makeRemote(name: string) {
         const remote = new PouchDB<EntryDoc>(`${requiredEnvironment("hostname").replace(/\/+$/u, "")}/${name}`, {
             adapter: "http",
             auth: { username: requiredEnvironment("username"), password: requiredEnvironment("password") },
         });
         databases.push(remote);
         await remote.info();
+        return remote;
+    }
+
+    async function registerDevice(...args: Parameters<typeof makeDevice>) {
+        const device = await makeDevice(...args);
+        owners.push(device.localDatabase);
+        databases.push(device.db);
+        return device;
+    }
+
+    it.each([
+        { method: "Sensible merge", filter: "excluded" },
+        { method: "Concat both", filter: "excluded" },
+        { method: "Sensible merge", filter: "included" },
+        { method: "Concat both", filter: "included" },
+    ])("merge save with $method when the recorded filename is $filter", async ({ method, filter }) => {
+        const filtered = filter === "excluded";
+        const queryPath = "Cafe\u0301.md" as FilePathWithPrefix;
+        const recordedPath = "Café.md" as FilePathWithPrefix;
+        const device = await registerDevice(`merge-save-${crypto.randomUUID()}`, {
+            initialFile: null,
+            pathNormalizationVersion: 1,
+        });
+        const revisionContents = ["Title\nEdited left\nRight slot\n", "Title\nLeft slot\nEdited right\n"];
+        const root = await device.access.storeWithBaseRevision(
+            makeFile("Title\nLeft slot\nRight slot\n", oldTime, recordedPath),
+            undefined
+        );
+        if (root === false) throw new Error("Could not store the merge base");
+        const id = await device.services.path.path2id(queryPath);
+        expect(await device.services.path.path2id(recordedPath)).toBe(id);
+        for (const [i, content] of revisionContents.entries()) {
+            expect(
+                await device.access.storeWithBaseRevision(makeFile(content, oldTime + i + 1, recordedPath), root)
+            ).toEqual(expect.any(String));
+        }
+        const revisions = (await leaves(device.db, id)).map(({ _rev }) => _rev);
+        expect(revisions).toHaveLength(2);
+        const winner = await device.db.get(id);
+
+        if (filtered) {
+            device.settings.syncIgnoreRegEx = "^Café[.]md$" as typeof device.settings.syncIgnoreRegEx;
+        }
+        vi.spyOn(device.services.vault, "isTargetFile").mockImplementation((file) =>
+            Promise.resolve(device.localDatabase.isTargetFile(typeof file === "string" ? file : file.path))
+        );
+        expect(await device.services.vault.isTargetFile(queryPath)).toBe(true);
+        expect(await device.services.vault.isTargetFile(recordedPath)).toBe(!filtered);
+
+        const log = vi.fn<InteractiveConflictResolutionOperationsDependencies["log"]>();
+        const conflict = { ...device.conflict, resolveByDeletingRevision: vi.fn() };
+        const operations = createConflictResolutionOperations({
+            events: device.services.events,
+            path: device.services.path,
+            databaseFileAccess: device.access,
+            fileHandler: device.handler,
+            localDatabase: () => device.localDatabase,
+            currentSettings: () => ({ ...device.settings, disableMarkdownAutoMerge: method === "Concat both" }),
+            conflict,
+            log,
+        } as unknown as ConflictResolutionOperationsDependencies);
+        conflict.resolveByDeletingRevision.mockImplementation(operations.resolveByDeletingRevision);
+
+        const result = await operations.checkConflictAndPerformAutoMerge(queryPath);
+        let mergedContent = "Title\nEdited left\nEdited right\n";
+        if (method === "Sensible merge") {
+            expect(result).toBe(filtered ? MISSING_OR_ERROR : AUTO_MERGED);
+        } else {
+            if (typeof result !== "object") {
+                throw new Error("Could not prepare a conflict comparison");
+            }
+            const interactive = createInteractiveConflictResolutionOperations({
+                events: device.services.events,
+                signal: new AbortController().signal,
+                path: device.services.path,
+                databaseFileAccess: device.access,
+                localDatabase: () => device.localDatabase,
+                currentSettings: () => ({ ...device.settings, syncAfterMerge: false }),
+                createDialogue: () => ({ open: vi.fn(), waitForResult: () => Promise.resolve(LEAVE_TO_SUBSEQUENT) }),
+                conflict,
+                log,
+            } as unknown as InteractiveConflictResolutionOperationsDependencies);
+            await interactive.resolveByUserInteraction(queryPath, result);
+            mergedContent = result.diff.map(([, fragment]) => fragment).join("");
+        }
+
+        const currentLeaves = await leaves(device.db, id);
+        if (!filtered) {
+            expect(currentLeaves).toHaveLength(1);
+            const current = await device.db.get(id, { revs: true });
+            expect(current).toHaveProperty("path", recordedPath);
+            expect(current._revisions?.ids[1]).toBe(winner._rev.split("-")[1]);
+            expect(revisionContents).not.toContain(mergedContent);
+            expect(await revisionContent(device, current._rev, queryPath)).toBe(mergedContent);
+            expect(conflict.resolveByDeletingRevision).toHaveBeenCalledExactlyOnceWith(
+                queryPath,
+                revisions.find((revision) => revision !== winner._rev),
+                method === "Sensible merge" ? "Sensible" : "UI Concatenated"
+            );
+            return;
+        }
+        expect.soft(currentLeaves.map(({ _rev }) => _rev)).toEqual(revisions);
+        expect.soft(conflict.resolveByDeletingRevision).not.toHaveBeenCalled();
+        const messages = log.mock.calls.map(([message]) => message);
+        expect.soft(messages).toContainEqual(
+            `Could not save the ${method === "Sensible merge" ? "merged" : "combined"} text for '${recordedPath}'.`
+        );
+        expect
+            .soft(messages)
+            .not.toContainEqual(expect.stringMatching(/The text was combined|has been merged automatically/));
+        const currentContents = await Promise.all(revisions.map((rev) => revisionContent(device, rev, queryPath)));
+        expect(currentContents.sort()).toEqual(revisionContents.sort());
+    });
+
+    /** Replication deliberately precedes file reflection, modelling a delayed storage event. */
+    async function conflictedDevices(count: number) {
+        const name = `livesync-provenance-${crypto.randomUUID()}`;
+        const remote = await makeRemote(name);
         const devices: Device[] = [];
         for (let i = 0; i < count; i++) {
-            const device = await makeDevice(`${name}-${i}`);
-            devices.push(device);
-            owners.push(device.localDatabase);
-            databases.push(device.db);
+            devices.push(await registerDevice(`${name}-${i}`));
         }
         const root = await devices[0].access.storeWithBaseRevision(makeFile(old), undefined, true);
         if (!root) throw new Error("Could not create the shared original revision");
