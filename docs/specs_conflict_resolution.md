@@ -151,7 +151,7 @@ Filename and parent directory comparisons follow the selected Unicode path ident
 
 With matching known filenames, the usual conflict policy applies, including duplicate removal and conservative three-way merge.
 
-**Concat both as…** writes the combined text as a new child of the PouchDB winner shown in the dialogue, regardless of which filename is chosen. This works even when the two versions have no common ancestor. If the displayed parent has advanced, review the current versions before combining them. For matching filenames, the existing **Concat both** action saves on the winning branch. If the recorded spelling now identifies a different document, an automatic three-way merge or **Concat both** saves the result under the name used to open the conflict. After a successful save, LiveSync retires only the other revision shown in the dialogue. Any additional live revision remains available for the next comparison.
+**Concat both as…** writes the combined text as a new child of the PouchDB winner shown in the dialogue, regardless of which filename is chosen. This works even when the two versions have no common ancestor. If the displayed parent has advanced, review the current versions before combining them. For matching filenames, the existing **Concat both** action saves on the winning branch. If the recorded spelling now identifies a different document, an automatic three-way merge or **Concat both** saves the result under the name used to open the conflict. If the destination spelling is excluded from synchronisation, both revisions remain available. LiveSync retires the other revision shown in the dialogue only after the save returns the new revision ID. Any additional live revision remains available for the next comparison.
 
 Consequently, choosing **Not now** or closing Obsidian cannot undo a completed pair. After restart, LiveSync reconstructs the next pair from the current revision tree. If replication changes either revision while a dialogue is open, LiveSync discards the stale selection, refreshes the current-version count, and rechecks the path rather than deleting a revision which was not the one shown.
 
@@ -234,6 +234,8 @@ interval.
 - A cross-path rename stores the target document first, then writes a logical-deletion child on the displayed source branch.
 
 If an edit's base cannot be proved, LiveSync keeps the bytes as another manual-resolution branch instead of attaching them silently to the database winner. If a deletion's displayed branch cannot be proved after the file body has gone, LiveSync preserves every branch and requests conflict review. For an unproven cross-path rename, the new target remains stored and every source branch is preserved for review. These fallbacks can leave a temporary duplicate or unresolved source, but they do not discard an unproven branch.
+
+The CLI lists an unresolved deletion alongside the other candidates in `info`, even when the deletion is the database winner. The deletion candidate carries `deleted: true`. Pass the full revision ID to `resolve` to keep either the deletion or the edited file. Once only the deletion remains, ordinary `info` reports the file as missing.
 
 ## Interactive dialogue policy
 

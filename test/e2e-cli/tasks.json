@@ -56,6 +56,9 @@
     "test:mirror": {
         "test": ["test-mirror.ts"]
     },
+    "test:logical-deletion-conflict": {
+        "test": ["test-logical-deletion-conflict.ts"]
+    },
     "test:sync-two-local": {
         "test": ["test-sync-two-local-databases.ts"]
     },

@@ -351,6 +351,16 @@ describe("runCommand abnormal cases", () => {
             expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Vault write failed"));
         });
 
+        it.each([
+            ["the edit", { _rev: other, _conflicts: [kept], deleted: true }, sole],
+            ["the deletion", { ...conflicted, deleted: true }, { ...sole, deleted: true }],
+        ] as const)("keeps %s when a logical deletion wins an unresolved conflict", async (_choice, initial, final) => {
+            const { resolve, remove, getRaw } = setup(initial, final);
+            await expect(resolve()).resolves.toBe(true);
+            expect(remove.mock.calls).toEqual([["Plan.md", other, "CLI"]]);
+            expect(getRaw).toHaveBeenCalledTimes(2);
+        });
+
         it.each([sole, { ...sole, deleted: true }])(
             "accepts an already resolved revision without writing",
             async (initial) => {
@@ -378,57 +388,143 @@ describe("runCommand abnormal cases", () => {
     });
 
     describe("info command", () => {
-        it.each([true, false])("reports whether each revision has a stored path (%s)", async (withStoredPath) => {
+        it.each([true, false])(
+            "lists the logical deletion and the edit with their stored paths (deletion wins: %s)",
+            async (deletionWins) => {
+                const core = createCoreMock();
+                const id = "plain:plan.md";
+                const winner = {
+                    _id: id,
+                    _rev: "3-winner",
+                    _conflicts: ["2-other"],
+                    path: "Plan.md",
+                    deleted: deletionWins,
+                };
+                const other = { _id: id, _rev: "2-other", path: "plan.md", deleted: !deletionWins };
+                core.serviceModules.databaseFileAccess.fetchEntryMeta = vi.fn(async () => winner);
+                core.services.database = {
+                    localDatabase: {
+                        getRaw: vi.fn(async (_id: string, options: { rev?: string }) => (options.rev ? other : winner)),
+                    },
+                };
+                const stdout = captureStdout(core);
+
+                await expect(runCommand(makeOptions("info", ["plan.md"]), { ...context, core })).resolves.toBe(true);
+                const output = JSON.parse(stdout.lines().join("\n"));
+                expect(output.revision).toBe(winner._rev);
+                expect(output.conflicts).toBe(other._rev);
+                expect(output.conflictCandidates).toEqual(
+                    deletionWins
+                        ? [
+                              { revision: winner._rev, path: "Plan.md", deleted: true },
+                              { revision: other._rev, path: "plan.md" },
+                          ]
+                        : [
+                              { revision: winner._rev, path: "Plan.md" },
+                              { revision: other._rev, path: "plan.md", deleted: true },
+                          ]
+                );
+            }
+        );
+
+        it.each(["stored", "unrecorded", "unavailable"])(
+            "reports the exact candidate path when metadata is %s",
+            async (metadata) => {
+                const core = createCoreMock();
+                const id = "plain:CaseFolder/CaseFile.md";
+                const lookupPath = "CaseFolder/casefile.md";
+                const winnerPath = "CaseFolder/CaseFile.md";
+                const winner = {
+                    _id: id,
+                    _rev: "2-winner",
+                    _conflicts: ["1-conflict"],
+                    path: winnerPath,
+                    size: 12,
+                    children: ["chunk-id"],
+                    ctime: 1,
+                    mtime: 2,
+                    _revs_info: [
+                        { rev: "2-winner", status: "available" },
+                        { rev: "1-ancestor", status: "available" },
+                    ],
+                };
+                const fetchEntryMeta = vi.fn(async () => ({ ...winner, path: lookupPath }));
+                const getRaw = vi.fn().mockResolvedValueOnce(winner);
+                if (metadata === "unavailable") {
+                    getRaw.mockRejectedValueOnce({ status: 404 });
+                } else {
+                    getRaw.mockResolvedValueOnce({ path: metadata === "stored" ? lookupPath : undefined });
+                }
+                core.serviceModules.databaseFileAccess.fetchEntryMeta = fetchEntryMeta;
+                core.services.database = { localDatabase: { getRaw } };
+
+                const stdout = captureStdout(core);
+                await expect(
+                    runCommand(makeOptions("info", ["CaseFolder/casefile.md"]), { ...context, core })
+                ).resolves.toBe(true);
+
+                const output = JSON.parse(
+                    stdout.spy.mock.calls.map(([chunk]: [string | Uint8Array]) => chunk).join("")
+                );
+                expect(output).toMatchObject({
+                    id: "plain:CaseFolder/CaseFile.md",
+                    revision: "2-winner",
+                    conflicts: "1-conflict",
+                    filename: "CaseFile.md",
+                    path: "CaseFolder/CaseFile.md",
+                    size: 12,
+                    revisions: ["1-ancestor"],
+                    chunks: 1,
+                    children: ["chunk-id"],
+                    conflictCandidates: [
+                        { revision: "2-winner", path: "CaseFolder/CaseFile.md" },
+                        { revision: "1-conflict", path: metadata === "stored" ? lookupPath : null },
+                    ],
+                });
+                expect(fetchEntryMeta).toHaveBeenCalledExactlyOnceWith(lookupPath, undefined, true);
+                expect(getRaw.mock.calls).toEqual([
+                    [id, { conflicts: true, revs_info: true }],
+                    [id, { rev: "1-conflict" }],
+                ]);
+            }
+        );
+
+        it.each([{ deleted: true }, { _deleted: true }, { status: 404 }])(
+            "reports a file as absent when only a deletion remains (%j)",
+            async (deletion) => {
+                const core = createCoreMock();
+                const entry = { _id: "plan.md", path: "Plan.md", _rev: "3-deletion", deleted: true };
+                const getRaw = vi.fn();
+                if ("status" in deletion) {
+                    getRaw.mockRejectedValue(deletion);
+                } else {
+                    getRaw.mockResolvedValue({ ...entry, ...deletion });
+                }
+                core.serviceModules.databaseFileAccess.fetchEntryMeta = vi.fn(async () => entry);
+                core.services.database = { localDatabase: { getRaw } };
+
+                const output = captureStdout(core);
+                await expect(runCommand(makeOptions("info", ["Plan.md"]), { ...context, core })).resolves.toBe(false);
+                expect(output.spy).not.toHaveBeenCalled();
+                expect(core.services.context.standardIo.writeStderr).toHaveBeenCalledWith(
+                    "[Info] File not found: Plan.md\n"
+                );
+            }
+        );
+
+        it("does not report missing metadata when the candidate read fails for another reason", async () => {
             const core = createCoreMock();
-            const id = "plain:CaseFolder/CaseFile.md";
-            const lookupPath = "CaseFolder/casefile.md";
-            const winnerPath = "CaseFolder/CaseFile.md";
-            const winner = {
-                _id: id,
-                _rev: "2-winner",
-                _conflicts: ["1-conflict"],
-                path: winnerPath,
-                size: 12,
-                children: ["chunk-id"],
-                ctime: 1,
-                mtime: 2,
-                _revs_info: [
-                    { rev: "2-winner", status: "available" },
-                    { rev: "1-ancestor", status: "available" },
-                ],
-            };
-            const fetchEntryMeta = vi.fn(async () => ({ ...winner, path: lookupPath }));
-            const readRevisionPath = vi.fn(async () => (withStoredPath ? lookupPath : undefined));
-            const getRaw = vi.fn(async () => winner);
-            core.serviceModules.databaseFileAccess.fetchEntryMeta = fetchEntryMeta;
-            Object.assign(core.serviceModules.databaseFileAccess, { readRevisionPath });
-            core.serviceModules.databaseFileAccess.getConflictedRevs = vi.fn(async () => ["1-conflict"]);
+            const entry = { _id: "plan.md", path: "Plan.md", _rev: "3-current", _conflicts: ["2-other"] };
+            const error = new Error("database read failed");
+            const getRaw = vi.fn().mockResolvedValueOnce(entry).mockRejectedValueOnce(error);
+            core.serviceModules.databaseFileAccess.fetchEntryMeta = vi.fn(async () => entry);
             core.services.database = { localDatabase: { getRaw } };
 
-            const stdout = captureStdout(core);
-            await expect(
-                runCommand(makeOptions("info", ["CaseFolder/casefile.md"]), { ...context, core })
-            ).resolves.toBe(true);
-
-            const output = JSON.parse(stdout.spy.mock.calls.map(([chunk]: [string | Uint8Array]) => chunk).join(""));
-            expect(output).toMatchObject({
-                id: "plain:CaseFolder/CaseFile.md",
-                revision: "2-winner",
-                conflicts: "1-conflict",
-                filename: "CaseFile.md",
-                path: "CaseFolder/CaseFile.md",
-                size: 12,
-                revisions: ["1-ancestor"],
-                chunks: 1,
-                children: ["chunk-id"],
-                conflictCandidates: [
-                    { revision: "2-winner", path: "CaseFolder/CaseFile.md" },
-                    { revision: "1-conflict", path: withStoredPath ? "CaseFolder/casefile.md" : null },
-                ],
+            const output = captureStdout(core);
+            await expect(runCommand(makeOptions("info", ["Plan.md"]), { ...context, core })).rejects.toMatchObject({
+                cause: error,
             });
-            expect(fetchEntryMeta).toHaveBeenCalledExactlyOnceWith(lookupPath, undefined, true);
-            expect(getRaw).toHaveBeenCalledExactlyOnceWith(id, { conflicts: true, revs_info: true });
-            expect(readRevisionPath).toHaveBeenCalledExactlyOnceWith(id, "1-conflict");
+            expect(output.spy).not.toHaveBeenCalled();
         });
     });
 
