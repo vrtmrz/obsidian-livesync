@@ -35,6 +35,12 @@ const nameOf = (entry: string) => {
     return segments[segments.length - 1] ?? "";
 };
 
+export function assertNoExternalFilePath(path: string): void {
+    if (/^file:/i.test(path)) {
+        throw new Error("Refusing an external file path.");
+    }
+}
+
 export class PathAliasGuard {
     private readonly listings = new Map<string, { names: Set<PathComparisonKey<"storage">>; listedAt: number }>();
 

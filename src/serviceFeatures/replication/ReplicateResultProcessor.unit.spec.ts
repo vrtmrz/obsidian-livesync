@@ -1457,6 +1457,21 @@ describe("ReplicateResultProcessor", () => {
         expect(onCloseActiveReplication).not.toHaveBeenCalled();
     });
 
+    it("does not reflect a replicated external file path into the Vault", async () => {
+        const path = "file:/outside/vault/note.md" as FilePathWithPrefix;
+        const document = { ...note("external-file"), path };
+        const { readDBEntryFromMeta, isValidPath, processor, processSynchroniseResult } = setup({
+            isValidPath: (candidate) => !/^file:/i.test(candidate),
+        });
+
+        processor.enqueueAll([document]);
+
+        await vi.waitFor(() => expect(isValidPath).toHaveBeenCalledWith(path));
+        await vi.waitFor(() => expect(processor["_processingChanges"]).toHaveLength(0));
+        expect(readDBEntryFromMeta).toHaveBeenCalledWith(expect.objectContaining({ path }), false, true);
+        expect(processSynchroniseResult).not.toHaveBeenCalled();
+    });
+
     it.each([
         ["Windows", isValidFilenameInWidows],
         ["Android", isValidFilenameInAndroid],

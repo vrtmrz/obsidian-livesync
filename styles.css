@@ -556,8 +556,8 @@ div.workspace-leaf-content[data-type="bases"] .livesync-status {
 }
 
 .livesync-status div.livesync-status-messagearea:not(:empty) {
-    opacity: 0.6;
-    color: var(--text-on-accent);
+    opacity: 1;
+    color: var(--text-normal);
     border: 1px solid var(--background-modifier-error);
     background-color: rgba(var(--background-modifier-error-rgb), 0.2);
     -webkit-filter: unset;

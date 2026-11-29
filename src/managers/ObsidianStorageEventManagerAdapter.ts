@@ -1,4 +1,4 @@
-import { TFile, TFolder } from "@/deps";
+import { TAbstractFile, TFile, TFolder } from "@/deps";
 import type { FilePath, UXFileInfoStub, UXInternalFileInfoStub } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { FileEventItem } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { IStorageEventManagerAdapter } from "@vrtmrz/livesync-commonlib/compat/managers/adapters";
@@ -94,13 +94,35 @@ class ObsidianWatchAdapter implements IStorageEventWatchAdapter {
     beginWatch(handlers: IStorageEventWatchHandlers): Promise<void> {
         const plugin = this.plugin;
 
+        const isExternalPath = (path: unknown): path is string => typeof path === "string" && /^file:/i.test(path);
+        const isExternalFile = (file: unknown): boolean =>
+            !!file && typeof file === "object" && "path" in file && isExternalPath(file.path);
+        const onEditorChange = handlers.onEditorChange?.bind(handlers);
         const boundHandlers = {
-            onCreate: handlers.onCreate.bind(handlers),
-            onChange: handlers.onChange.bind(handlers),
-            onDelete: handlers.onDelete.bind(handlers),
-            onRename: handlers.onRename.bind(handlers),
+            onCreate: (file: TAbstractFile) => {
+                if (!isExternalFile(file)) handlers.onCreate(file);
+            },
+            onChange: (file: TAbstractFile) => {
+                if (!isExternalFile(file)) handlers.onChange(file);
+            },
+            onDelete: (file: TAbstractFile) => {
+                if (!isExternalFile(file)) handlers.onDelete(file);
+            },
+            onRename: (file: TAbstractFile, oldPath: string) => {
+                if (!isExternalFile(file)) handlers.onRename(file, oldPath);
+            },
             onRaw: handlers.onRaw.bind(handlers),
-            onEditorChange: handlers.onEditorChange?.bind(handlers),
+            onEditorChange: onEditorChange
+                ? (
+                      editor: Parameters<NonNullable<IStorageEventWatchHandlers["onEditorChange"]>>[0],
+                      info: Parameters<NonNullable<IStorageEventWatchHandlers["onEditorChange"]>>[1]
+                  ) => {
+                      const file = typeof info === "object" && info !== null && "file" in info ? info.file : undefined;
+                      const path = typeof info === "object" && info !== null && "path" in info ? info.path : undefined;
+                      if (isExternalFile(file) || isExternalPath(path)) return;
+                      onEditorChange(editor, info);
+                  }
+                : undefined,
         };
 
         plugin.registerEvent(plugin.app.vault.on("create", boundHandlers.onCreate));

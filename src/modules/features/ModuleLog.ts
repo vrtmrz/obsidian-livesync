@@ -335,8 +335,11 @@ export class ModuleLog extends AbstractObsidianModule {
         const reasonWarn = [] as string[];
         const thisFile = this.app.workspace.getActiveFile();
         if (!thisFile) return { kind: "none", message: "" };
+        const isExternalFile = /^file:/i.test(thisFile.path);
         const validPath = isValidPath(thisFile.path);
-        if (!validPath) {
+        if (isExternalFile) {
+            reason.push("This file is outside the Vault");
+        } else if (!validPath) {
             reason.push("This file has an invalid path under the current settings");
         } else {
             // The most narrow check: Filename validity on Windows

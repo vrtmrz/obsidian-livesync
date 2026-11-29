@@ -137,6 +137,7 @@ async function createHarness(publishCompleted = true) {
     module.applyStatusBarText();
     await flushDisplay();
     return {
+        activeFile,
         module,
         core,
         services,
@@ -230,6 +231,16 @@ describe("ModuleLog status displays", () => {
         expect(host.module.statusBarLabels.value.statusBarParts).toContainEqual(
             expect.objectContaining({ key: "sync-mode", text: "⏰" })
         );
+    });
+
+    it("explains that external files are outside the Vault", async () => {
+        const host = await createHarness();
+        host.activeFile.path = "file:/outside/vault/note.md";
+
+        await expect(host.module.getActiveFileStatus()).resolves.toEqual({
+            kind: "excluded",
+            message: "Not synchronised: This file is outside the Vault",
+        });
     });
 
     it("keeps the compact file marker and reason together in the status item", async () => {

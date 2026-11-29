@@ -12,6 +12,10 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Fixed
+
+- External files opened in Obsidian are no longer captured into the local synchronisation database or read, written, or deleted through Vault reflection ([#1390](https://github.com/vrtmrz/obsidian-livesync/issues/1390)). Existing database records are not removed automatically.
+
 ## 1.0.52
 
 22nd November, 2026
