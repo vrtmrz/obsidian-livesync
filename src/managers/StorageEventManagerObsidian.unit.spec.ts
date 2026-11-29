@@ -5,9 +5,54 @@ import {
     type StorageEventManagerBaseDependencies,
 } from "@vrtmrz/livesync-commonlib/compat/managers/StorageEventManager";
 import { StorageEventManagerObsidian } from "./StorageEventManagerObsidian";
+import { ObsidianStorageEventManagerAdapter } from "./ObsidianStorageEventManagerAdapter";
 vi.mock("@/deps", () => ({ TFile: class {}, TFolder: class {} }));
 
 afterEach(() => vi.restoreAllMocks());
+describe("Obsidian storage event watch", () => {
+    it("does not forward external file events to storage handlers", async () => {
+        const listeners = new Map<string, (file: unknown, ...args: unknown[]) => void>();
+        const handlers = {
+            onCreate: vi.fn(),
+            onChange: vi.fn(),
+            onDelete: vi.fn(),
+            onRename: vi.fn(),
+            onRaw: vi.fn(),
+            onEditorChange: vi.fn(),
+        };
+        const plugin = {
+            app: {
+                vault: {
+                    on: (event: string, callback: (file: unknown, ...args: unknown[]) => void) => {
+                        listeners.set(event, callback);
+                        return {};
+                    },
+                },
+                workspace: {
+                    on: (event: string, callback: (file: unknown, ...args: unknown[]) => void) => {
+                        listeners.set(event, callback);
+                        return {};
+                    },
+                },
+            },
+            registerEvent: vi.fn(),
+        };
+        const adapter = new ObsidianStorageEventManagerAdapter(plugin as any, {} as any, {} as any);
+        await adapter.watch.beginWatch(handlers as any);
+
+        listeners.get("modify")?.({ path: "file:/outside/vault/note.md" });
+        listeners.get("modify")?.({ path: "inside/note.md" });
+        listeners.get("editor-change")?.(
+            {},
+            { path: "file:/outside/vault/note.md", file: { path: "file:/outside/vault/note.md" } }
+        );
+
+        expect(handlers.onChange).toHaveBeenCalledTimes(1);
+        expect(handlers.onChange).toHaveBeenCalledWith({ path: "inside/note.md" });
+        expect(handlers.onEditorChange).not.toHaveBeenCalled();
+    });
+});
+
 describe("Obsidian internal file event admission", () => {
     it("wires isTargetInternalFile to vaultService.isTargetFile with internalFileEvent: true", async () => {
         const isTargetFile = vi.fn(async () => true);

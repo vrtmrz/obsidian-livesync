@@ -31,6 +31,6 @@ export class ObsidianVaultService extends InjectableVaultService<ObsidianService
         return super.shouldCheckCaseInsensitively(); // Check the setting
     }
     override isValidPath(path: string): boolean {
-        return isValidPath(path);
+        return !/^file:/i.test(path) && isValidPath(path);
     }
 }

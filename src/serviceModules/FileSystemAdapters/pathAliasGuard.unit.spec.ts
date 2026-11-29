@@ -18,6 +18,7 @@ import { ObsidianVaultAdapter } from "./ObsidianVaultAdapter";
 import { createPathAliasGuard, PathAliasGuard } from "./pathAliasGuard";
 
 const REFUSAL = "Refusing a path which reaches an existing entry by a name its folder does not list.";
+const EXTERNAL_FILE_REFUSAL = "Refusing an external file path.";
 const CONFIG_DIRECTORY = ".obsidian";
 const PLUGIN_DIRECTORY = `${CONFIG_DIRECTORY}/plugins/obsidian-livesync`;
 const PLUGIN_ENTRY = `${PLUGIN_DIRECTORY}/main.js`;
@@ -101,6 +102,37 @@ function fakeApp() {
 }
 
 describe("paths which resolve to an existing entry under an unlisted name", () => {
+    it("refuses external file paths before mutating either adapter", async () => {
+        const { app, calls } = fakeApp();
+        const storage = new ObsidianStorageAdapter(app);
+        const vault = new ObsidianVaultAdapter(app);
+        const externalPath = "file:/outside/vault/note.md";
+        const externalFile = { path: externalPath } as TFile;
+
+        await expect(storage.exists(externalPath)).rejects.toThrow(EXTERNAL_FILE_REFUSAL);
+        await expect(storage.stat(externalPath)).rejects.toThrow(EXTERNAL_FILE_REFUSAL);
+        await expect(storage.read(externalPath)).rejects.toThrow(EXTERNAL_FILE_REFUSAL);
+        await expect(storage.readBinary(externalPath)).rejects.toThrow(EXTERNAL_FILE_REFUSAL);
+        await expect(storage.write(externalPath, "replacement")).rejects.toThrow(EXTERNAL_FILE_REFUSAL);
+        await expect(storage.remove(externalPath)).rejects.toThrow(EXTERNAL_FILE_REFUSAL);
+        await expect(vault.read(externalFile)).rejects.toThrow(EXTERNAL_FILE_REFUSAL);
+        await expect(vault.cachedRead(externalFile)).rejects.toThrow(EXTERNAL_FILE_REFUSAL);
+        await expect(vault.readBinary(externalFile)).rejects.toThrow(EXTERNAL_FILE_REFUSAL);
+        await expect(vault.modify(externalFile, "replacement")).rejects.toThrow(EXTERNAL_FILE_REFUSAL);
+        await expect(vault.create(externalPath, "replacement")).rejects.toThrow(EXTERNAL_FILE_REFUSAL);
+        await expect(vault.delete(externalFile)).rejects.toThrow(EXTERNAL_FILE_REFUSAL);
+        await expect(vault.rename({ path: "notes/existing.md" } as TFile, externalPath)).rejects.toThrow(
+            EXTERNAL_FILE_REFUSAL
+        );
+
+        expect(calls.write).not.toHaveBeenCalled();
+        expect(calls.remove).not.toHaveBeenCalled();
+        expect(calls.modify).not.toHaveBeenCalled();
+        expect(calls.create).not.toHaveBeenCalled();
+        expect(calls.trashFile).not.toHaveBeenCalled();
+        expect(calls.rename).not.toHaveBeenCalled();
+    });
+
     it("refuses every mutating storage-adapter operation", async () => {
         const { app, calls } = fakeApp();
         const adapter = new ObsidianStorageAdapter(app);
