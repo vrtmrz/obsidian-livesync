@@ -100,7 +100,7 @@ function createOperations(
     const ensureAllProcessed = vi.fn(async () => true);
     const resolveByDeletingRevision = vi.fn(async () => AUTO_MERGED);
     const getConflictedRevs = vi.fn(async () => conflictedRevisions);
-    const storeContent = vi.fn(async () => true);
+    const storeWithBaseRevision = vi.fn<DatabaseFileAccess["storeWithBaseRevision"]>(async () => "3-combined");
     const storeWithLiveBaseRevision = vi.fn<DatabaseFileAccess["storeWithLiveBaseRevision"]>(async () => "3-combined");
     const isSuspended = vi.fn(() => false);
     const getActiveFilePath = vi.fn((): FilePathWithPrefix | undefined => path);
@@ -114,7 +114,7 @@ function createOperations(
         signal: overrides.signal ?? lifetime.signal,
         databaseFileAccess: {
             getConflictedRevs,
-            storeContent,
+            storeWithBaseRevision,
             storeWithLiveBaseRevision,
         },
         localDatabase: () => ({ getDBEntry, findAllDocs }),
@@ -167,7 +167,7 @@ function createOperations(
         queueCheckFor,
         replicateUnattendedByEvent,
         resolveByDeletingRevision,
-        storeContent,
+        storeWithBaseRevision,
         storeWithLiveBaseRevision,
         conflictedRevisions,
     };
@@ -224,7 +224,7 @@ function createDialogueConcurrencyHarness() {
         signal: lifetime.signal,
         databaseFileAccess: {
             getConflictedRevs: vi.fn(async () => ["2-right"]),
-            storeContent: vi.fn(async () => true),
+            storeWithBaseRevision: vi.fn(async () => "3-combined"),
             storeWithLiveBaseRevision: vi.fn(async () => "3-combined"),
         },
         localDatabase: () => ({
@@ -313,7 +313,7 @@ describe("interactive conflict resolution operations", () => {
         expect(createDialogue).toHaveBeenCalledOnce();
         expect(sink).toHaveBeenCalledTimes(logsBeforeDisposal);
         expect(fixture.getDBEntry).not.toHaveBeenCalled();
-        expect(fixture.storeContent).not.toHaveBeenCalled();
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
         expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
         expect(fixture.queueCheckFor).not.toHaveBeenCalled();
@@ -350,7 +350,7 @@ describe("interactive conflict resolution operations", () => {
             expect.anything(),
             expect.anything()
         );
-        expect(fixture.storeContent).not.toHaveBeenCalled();
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
         expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
         expect(fixture.queueCheckFor).not.toHaveBeenCalled();
@@ -382,8 +382,8 @@ describe("interactive conflict resolution operations", () => {
     });
 
     it("logs a failed content store after disposal", async () => {
-        let finishStore!: (stored: boolean) => void;
-        const pendingStore = new Promise<boolean>((resolve) => {
+        let finishStore!: (revision: string | false) => void;
+        const pendingStore = new Promise<string | false>((resolve) => {
             finishStore = resolve;
         });
         const sink = vi.fn();
@@ -394,10 +394,10 @@ describe("interactive conflict resolution operations", () => {
         });
         fixture.dialogueResult.value = LEAVE_TO_SUBSEQUENT;
         fixture.getDBEntry.mockResolvedValue({ _rev: "2-left", _conflicts: ["2-right"] });
-        fixture.storeContent.mockReturnValue(pendingStore);
+        fixture.storeWithBaseRevision.mockReturnValue(pendingStore);
 
         const resolving = fixture.operations.resolveByUserInteraction(path, conflict);
-        await vi.waitFor(() => expect(fixture.storeContent).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(fixture.storeWithBaseRevision).toHaveBeenCalledOnce());
         const logsBeforeDisposal = sink.mock.calls.length;
 
         fixture.abort();
@@ -406,7 +406,7 @@ describe("interactive conflict resolution operations", () => {
         await expect(resolving).resolves.toBe(false);
         expect(sink).toHaveBeenCalledTimes(logsBeforeDisposal + 1);
         expect(sink).toHaveBeenCalledWith(
-            `Concatenated content cannot be stored:${path}`,
+            `Could not save the combined text for '${path}'.`,
             expect.anything(),
             expect.anything()
         );
@@ -416,8 +416,8 @@ describe("interactive conflict resolution operations", () => {
     });
 
     it("continues a selected conflict after content storage succeeds following disposal", async () => {
-        let finishStore!: (stored: boolean) => void;
-        const pendingStore = new Promise<boolean>((resolve) => {
+        let finishStore!: (revision: string | false) => void;
+        const pendingStore = new Promise<string | false>((resolve) => {
             finishStore = resolve;
         });
         const sink = vi.fn();
@@ -428,15 +428,15 @@ describe("interactive conflict resolution operations", () => {
         });
         fixture.dialogueResult.value = LEAVE_TO_SUBSEQUENT;
         fixture.getDBEntry.mockResolvedValue({ _rev: "2-left", _conflicts: ["2-right"] });
-        fixture.storeContent.mockReturnValue(pendingStore);
+        fixture.storeWithBaseRevision.mockReturnValue(pendingStore);
         fixture.currentSettings.mockReturnValue({ syncAfterMerge: true });
 
         const resolving = fixture.operations.resolveByUserInteraction(path, conflict);
-        await vi.waitFor(() => expect(fixture.storeContent).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(fixture.storeWithBaseRevision).toHaveBeenCalledOnce());
         const logsBeforeDisposal = sink.mock.calls.length;
 
         fixture.abort();
-        finishStore(true);
+        finishStore("3-combined");
 
         await expect(resolving).resolves.toBe(false);
         expect(sink).toHaveBeenCalledTimes(logsBeforeDisposal);
@@ -634,7 +634,7 @@ describe("interactive conflict resolution operations", () => {
         await expect(resolving).resolves.toBe(false);
         expect(sink).toHaveBeenCalledTimes(logsBeforeDisposal);
         expect(emit).not.toHaveBeenCalled();
-        expect(fixture.storeContent).not.toHaveBeenCalled();
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
         expect(fixture.queueCheckFor).not.toHaveBeenCalled();
     });
@@ -659,7 +659,7 @@ describe("interactive conflict resolution operations", () => {
 
             const resolving = fixture.operations.resolveByUserInteraction(path, conflict);
             await vi.waitFor(() => expect(fixture.resolveByDeletingRevision).toHaveBeenCalledOnce());
-            expect(fixture.storeContent).toHaveBeenCalledOnce();
+            expect(fixture.storeWithBaseRevision).toHaveBeenCalledOnce();
             const logsBeforeDisposal = sink.mock.calls.length;
             fixture.abort();
             finishDeletion(result);
@@ -945,7 +945,7 @@ describe("interactive conflict resolution operations", () => {
 
         await fixture.operations.resolveByUserInteraction(left.path, { left, right, diff: [[0, "Equal contents"]] });
 
-        expect(fixture.storeContent).not.toHaveBeenCalled();
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
     });
 
@@ -963,7 +963,11 @@ describe("interactive conflict resolution operations", () => {
 
         await fixture.operations.resolveByUserInteraction(lookupPath, diff);
 
-        expect(fixture.storeContent).toHaveBeenCalledExactlyOnceWith(lookupPath, "shared\nleft\nright\n");
+        expect(fixture.storeWithBaseRevision).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ path: lookupPath }),
+            undefined
+        );
+        await expect(fixture.storeWithBaseRevision.mock.calls[0][0].body.text()).resolves.toBe("shared\nleft\nright\n");
         expect(fixture.path2id).toHaveBeenCalledExactlyOnceWith(diff.left.path);
         expect(fixture.resolveByDeletingRevision).toHaveBeenCalledExactlyOnceWith(
             lookupPath,
@@ -987,7 +991,7 @@ describe("interactive conflict resolution operations", () => {
 
         await fixture.operations.resolveByUserInteraction(lookupPath, diff);
 
-        expect(fixture.storeContent).not.toHaveBeenCalled();
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
         expect(fixture.storeWithLiveBaseRevision).not.toHaveBeenCalled();
         expect(fixture.path2id).toHaveBeenCalledExactlyOnceWith(diff.left.path);
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
@@ -1017,7 +1021,7 @@ describe("interactive conflict resolution operations", () => {
 
             await fixture.operations.resolveByUserInteraction(requestedPath, diff);
 
-            expect(fixture.storeContent).not.toHaveBeenCalled();
+            expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
             expect(fixture.storeWithLiveBaseRevision).toHaveBeenCalledExactlyOnceWith(
                 expect.objectContaining({ path: targetPath }),
                 diff.left.rev
@@ -1063,7 +1067,7 @@ describe("interactive conflict resolution operations", () => {
 
         await fixture.operations.resolveByUserInteraction(diff.left.path!, diff);
 
-        expect(fixture.storeContent).not.toHaveBeenCalled();
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
         expect(fixture.storeWithLiveBaseRevision).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
     });
@@ -1076,7 +1080,7 @@ describe("interactive conflict resolution operations", () => {
 
         await fixture.operations.resolveByUserInteraction(diff.left.path!, diff);
 
-        expect(fixture.storeContent).not.toHaveBeenCalled();
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
         expect(fixture.storeWithLiveBaseRevision).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
         expect(fixture.queueCheckFor).toHaveBeenCalledWith(diff.left.path);
@@ -1100,6 +1104,14 @@ describe("interactive conflict resolution operations", () => {
             diff.left.rev
         );
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
+        expect(fixture.log).toHaveBeenCalledWith(
+            `Could not save the combined text for '${diff.right.path}'.`,
+            LOG_LEVEL_NOTICE
+        );
+        expect(fixture.log).not.toHaveBeenCalledWith(
+            expect.stringContaining("The text was combined."),
+            LOG_LEVEL_NOTICE
+        );
         expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
         expect(fixture.queueCheckFor).not.toHaveBeenCalled();
     });
@@ -1182,7 +1194,7 @@ describe("interactive conflict resolution operations", () => {
 
         await fixture.operations.resolveByUserInteraction(path, diff);
 
-        expect(fixture.storeContent).not.toHaveBeenCalled();
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
         expect(fixture.storeWithLiveBaseRevision).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
     });
@@ -1200,7 +1212,11 @@ describe("interactive conflict resolution operations", () => {
 
         await fixture.operations.resolveByUserInteraction(diff.right.path!, diff);
 
-        expect(fixture.storeContent).toHaveBeenCalledExactlyOnceWith(diff.left.path, "shared\nleft\nright\n");
+        expect(fixture.storeWithBaseRevision).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ path: diff.left.path }),
+            undefined
+        );
+        await expect(fixture.storeWithBaseRevision.mock.calls[0][0].body.text()).resolves.toBe("shared\nleft\nright\n");
         expect(fixture.path2id).toHaveBeenCalledExactlyOnceWith(diff.left.path);
         expect(fixture.resolveByDeletingRevision).toHaveBeenCalledExactlyOnceWith(
             diff.right.path,
@@ -1225,7 +1241,8 @@ describe("interactive conflict resolution operations", () => {
             ],
         });
 
-        expect(fixture.storeContent).toHaveBeenCalledWith(path, "left\nright");
+        expect(fixture.storeWithBaseRevision).toHaveBeenCalledWith(expect.objectContaining({ path }), undefined);
+        await expect(fixture.storeWithBaseRevision.mock.calls[0][0].body.text()).resolves.toBe("left\nright");
         expect(fixture.path2id).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).toHaveBeenCalledWith(path, "2-right", "UI Concatenated");
     });
@@ -1245,7 +1262,7 @@ describe("interactive conflict resolution operations", () => {
             ],
         });
 
-        expect(fixture.storeContent).toHaveBeenCalledWith(path, "left\nright");
+        expect(fixture.storeWithBaseRevision).toHaveBeenCalledWith(expect.objectContaining({ path }), undefined);
         expect(fixture.resolveByDeletingRevision).toHaveBeenCalledWith(path, "2-right", "UI Concatenated");
         expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
         expect(fixture.queueCheckFor).not.toHaveBeenCalled();
@@ -1269,7 +1286,7 @@ describe("interactive conflict resolution operations", () => {
         const fixture = createOperations();
         fixture.dialogueResult.value = LEAVE_TO_SUBSEQUENT;
         fixture.getDBEntry.mockResolvedValue({ _rev: "2-left", _conflicts: ["2-right"] });
-        fixture.storeContent.mockResolvedValue(false);
+        fixture.storeWithBaseRevision.mockResolvedValue(false);
 
         await fixture.operations.resolveByUserInteraction(path, conflict);
 
@@ -1514,7 +1531,7 @@ function createFeatureHarness(
     const serviceModules = {
         databaseFileAccess: {
             getConflictedRevs,
-            storeContent: vi.fn(async () => true),
+            storeWithBaseRevision: vi.fn(async () => "3-combined"),
             storeWithLiveBaseRevision: vi.fn(async () => "3-combined"),
         },
     };

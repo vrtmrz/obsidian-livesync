@@ -232,7 +232,7 @@ describe("automatic replication triggers while P2P is active", () => {
             databaseFileAccess: {
                 fetchEntryMeta: vi.fn(),
                 getConflictedRevs: vi.fn(async () => []),
-                storeContent: vi.fn(async () => true),
+                storeWithBaseRevision: vi.fn(async () => "3-merged"),
             },
             fileHandler: {
                 deleteRevisionFromDB: vi.fn(async () => true),

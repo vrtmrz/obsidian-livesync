@@ -5,12 +5,19 @@ import HttpAdapter from "pouchdb-adapter-http";
 import replication from "pouchdb-replication";
 import type {
     EntryDoc,
+    FilePath,
     FilePathWithPrefix,
     UXFileInfo,
     UXFileInfoStub,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { DEFAULT_SETTINGS } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import {
+    AUTO_MERGED,
+    DEFAULT_SETTINGS,
+    LEAVE_TO_SUBSEQUENT,
+    MISSING_OR_ERROR,
+} from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { compareMTime, createTextBlob, readContent } from "@vrtmrz/livesync-commonlib/compat/common/utils";
+import { getStoragePathComparisonKey } from "@vrtmrz/livesync-commonlib/storage";
 import { createLiveSyncEventHub } from "@vrtmrz/livesync-commonlib/context";
 import { LiveSyncLocalDB, type LiveSyncLocalDBEnv } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 import {
@@ -24,6 +31,10 @@ import {
     createConflictResolutionOperations,
     type ConflictResolutionOperationsDependencies,
 } from "@/serviceFeatures/conflictResolution/operations";
+import {
+    createInteractiveConflictResolutionOperations,
+    type InteractiveConflictResolutionOperationsDependencies,
+} from "@/serviceFeatures/interactiveConflictResolution/operations";
 import { runCommand } from "@/apps/cli/commands/runCommand";
 import type { CLICommandContext } from "@/apps/cli/commands/types";
 
@@ -50,16 +61,19 @@ async function makeDevice(
     name: string,
     {
         handleFilenameCaseSensitive = true,
+        pathNormalizationVersion = 0,
         initialFile = makeFile(old),
     }: {
         handleFilenameCaseSensitive?: boolean;
+        pathNormalizationVersion?: 0 | 1;
         initialFile?: UXFileInfo | null;
     } = {}
 ) {
     const db = new PouchDB<EntryDoc>(name, { adapter: "memory" });
     const reflection = new Map<FilePathWithPrefix, FileReflectionProvenanceRecord>();
     const storage = new Map<string, UXFileInfo>();
-    const fileKey = (value: string) => (handleFilenameCaseSensitive ? value : value.toLowerCase());
+    const fileKey = (value: string) =>
+        getStoragePathComparisonKey(value as FilePath, { handleFilenameCaseSensitive, pathNormalizationVersion });
     const setStorage = (file: UXFileInfo) => storage.set(fileKey(file.path), file);
     if (initialFile) {
         setStorage(initialFile);
@@ -67,6 +81,7 @@ async function makeDevice(
     const settings = {
         ...DEFAULT_SETTINGS,
         handleFilenameCaseSensitive,
+        pathNormalizationVersion,
         useOnlyLocalChunk: true,
         writeDocumentsIfConflicted: false,
     };
@@ -249,6 +264,110 @@ describe("file provenance across multiple devices and real CouchDB", () => {
         databases.push(device.db);
         return device;
     }
+
+    it.each([
+        { method: "Sensible merge", filter: "excluded" },
+        { method: "Concat both", filter: "excluded" },
+        { method: "Sensible merge", filter: "included" },
+        { method: "Concat both", filter: "included" },
+    ])("merge save with $method when the recorded filename is $filter", async ({ method, filter }) => {
+        const filtered = filter === "excluded";
+        const queryPath = "Cafe\u0301.md" as FilePathWithPrefix;
+        const recordedPath = "Café.md" as FilePathWithPrefix;
+        const device = await registerDevice(`merge-save-${crypto.randomUUID()}`, {
+            initialFile: null,
+            pathNormalizationVersion: 1,
+        });
+        const revisionContents = ["Title\nEdited left\nRight slot\n", "Title\nLeft slot\nEdited right\n"];
+        const root = await device.access.storeWithBaseRevision(
+            makeFile("Title\nLeft slot\nRight slot\n", oldTime, recordedPath),
+            undefined
+        );
+        if (root === false) throw new Error("Could not store the merge base");
+        const id = await device.services.path.path2id(queryPath);
+        expect(await device.services.path.path2id(recordedPath)).toBe(id);
+        for (const [i, content] of revisionContents.entries()) {
+            expect(
+                await device.access.storeWithBaseRevision(makeFile(content, oldTime + i + 1, recordedPath), root)
+            ).toEqual(expect.any(String));
+        }
+        const revisions = (await leaves(device.db, id)).map(({ _rev }) => _rev);
+        expect(revisions).toHaveLength(2);
+        const winner = await device.db.get(id);
+
+        if (filtered) {
+            device.settings.syncIgnoreRegEx = "^Café[.]md$" as typeof device.settings.syncIgnoreRegEx;
+        }
+        vi.spyOn(device.services.vault, "isTargetFile").mockImplementation((file) =>
+            Promise.resolve(device.localDatabase.isTargetFile(typeof file === "string" ? file : file.path))
+        );
+        expect(await device.services.vault.isTargetFile(queryPath)).toBe(true);
+        expect(await device.services.vault.isTargetFile(recordedPath)).toBe(!filtered);
+
+        const log = vi.fn<InteractiveConflictResolutionOperationsDependencies["log"]>();
+        const conflict = { ...device.conflict, resolveByDeletingRevision: vi.fn() };
+        const operations = createConflictResolutionOperations({
+            events: device.services.events,
+            path: device.services.path,
+            databaseFileAccess: device.access,
+            fileHandler: device.handler,
+            localDatabase: () => device.localDatabase,
+            currentSettings: () => ({ ...device.settings, disableMarkdownAutoMerge: method === "Concat both" }),
+            conflict,
+            log,
+        } as unknown as ConflictResolutionOperationsDependencies);
+        conflict.resolveByDeletingRevision.mockImplementation(operations.resolveByDeletingRevision);
+
+        const result = await operations.checkConflictAndPerformAutoMerge(queryPath);
+        let mergedContent = "Title\nEdited left\nEdited right\n";
+        if (method === "Sensible merge") {
+            expect(result).toBe(filtered ? MISSING_OR_ERROR : AUTO_MERGED);
+        } else {
+            if (typeof result !== "object") {
+                throw new Error("Could not prepare a conflict comparison");
+            }
+            const interactive = createInteractiveConflictResolutionOperations({
+                events: device.services.events,
+                signal: new AbortController().signal,
+                path: device.services.path,
+                databaseFileAccess: device.access,
+                localDatabase: () => device.localDatabase,
+                currentSettings: () => ({ ...device.settings, syncAfterMerge: false }),
+                createDialogue: () => ({ open: vi.fn(), waitForResult: () => Promise.resolve(LEAVE_TO_SUBSEQUENT) }),
+                conflict,
+                log,
+            } as unknown as InteractiveConflictResolutionOperationsDependencies);
+            await interactive.resolveByUserInteraction(queryPath, result);
+            mergedContent = result.diff.map(([, fragment]) => fragment).join("");
+        }
+
+        const currentLeaves = await leaves(device.db, id);
+        if (!filtered) {
+            expect(currentLeaves).toHaveLength(1);
+            const current = await device.db.get(id, { revs: true });
+            expect(current).toHaveProperty("path", recordedPath);
+            expect(current._revisions?.ids[1]).toBe(winner._rev.split("-")[1]);
+            expect(revisionContents).not.toContain(mergedContent);
+            expect(await revisionContent(device, current._rev, queryPath)).toBe(mergedContent);
+            expect(conflict.resolveByDeletingRevision).toHaveBeenCalledExactlyOnceWith(
+                queryPath,
+                revisions.find((revision) => revision !== winner._rev),
+                method === "Sensible merge" ? "Sensible" : "UI Concatenated"
+            );
+            return;
+        }
+        expect.soft(currentLeaves.map(({ _rev }) => _rev)).toEqual(revisions);
+        expect.soft(conflict.resolveByDeletingRevision).not.toHaveBeenCalled();
+        const messages = log.mock.calls.map(([message]) => message);
+        expect.soft(messages).toContainEqual(
+            `Could not save the ${method === "Sensible merge" ? "merged" : "combined"} text for '${recordedPath}'.`
+        );
+        expect
+            .soft(messages)
+            .not.toContainEqual(expect.stringMatching(/The text was combined|has been merged automatically/));
+        const currentContents = await Promise.all(revisions.map((rev) => revisionContent(device, rev, queryPath)));
+        expect(currentContents.sort()).toEqual(revisionContents.sort());
+    });
 
     /** Replication deliberately precedes file reflection, modelling a delayed storage event. */
     async function conflictedDevices(count: number) {

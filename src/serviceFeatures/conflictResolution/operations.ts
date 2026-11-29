@@ -34,6 +34,7 @@ import { parseDocumentPath, splitDocumentPath } from "@vrtmrz/livesync-commonlib
 import { isLockAcquired, withLock } from "octagonal-wheels/concurrency/lock";
 import diff_match_patch from "diff-match-patch";
 import { isPlainText } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
+import { createMergedTextFile } from "./mergedText";
 
 export type ConflictResolutionSettings = Pick<
     ObsidianLiveSyncSettings,
@@ -45,7 +46,7 @@ export interface ConflictResolutionOperationsDependencies {
     readonly events: Pick<LiveSyncEventHub, "emitEvent">;
     readonly databaseFileAccess: Pick<
         DatabaseFileAccess,
-        "fetchEntryMeta" | "getConflictedRevs" | "readRevisionPath" | "storeContent"
+        "fetchEntryMeta" | "getConflictedRevs" | "readRevisionPath" | "storeWithBaseRevision"
     >;
     readonly fileHandler: Pick<IFileHandler, "deleteRevisionFromDB" | "dbToStorage">;
     readonly path: Pick<IPathService, "path2id">;
@@ -151,13 +152,14 @@ export function createConflictResolutionOperations(
         }
 
         if ("result" in ret) {
-            const p = ret.result;
-            // 1. Store the merged content to the storage.
-            if (!(await dependencies.databaseFileAccess.storeContent(ret.path ?? path, p))) {
-                dependencies.log(`Merged content cannot be stored:${path}`, LOG_LEVEL_NOTICE);
+            const savedRevision = await dependencies.databaseFileAccess.storeWithBaseRevision(
+                createMergedTextFile(ret.path, ret.result),
+                undefined
+            );
+            if (savedRevision === false) {
+                dependencies.log(`Could not save the merged text for '${ret.path}'.`, LOG_LEVEL_NOTICE);
                 return MISSING_OR_ERROR;
             }
-            // 2. Delete the conflicted revision and reflect the result if all conflicts are gone.
             return await dependencies.conflict.resolveByDeletingRevision(path, ret.conflictedRev, "Sensible");
         }
 

@@ -15,7 +15,11 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 ### Fixed
 
 - When a filename changes case while synchronisation is stopped and its origin cannot be confirmed, the conflict dialogue shows each spelling beside its revision. Choose a revision to keep its filename and content together. If both versions contain different text, **Concat both as…** opens a menu to choose the filename for the combined text. If the chosen name now refers to a different file, both versions remain available for review.
-- Automatic merges and **Concat both** keep the combined text in the original file when an older spelling now refers to a different file.
+- Automatic merges and **Concat both** keep the combined text in the original file when an older spelling now refers to a different file. Both versions stay available if sync exclusions prevent saving the combined text.
+
+### CLI
+
+- Resolve a conflict between a deletion and an edit with the CLI. `info` marks the deletion, and `resolve` accepts either revision.
 
 ## 1.0.52
 

@@ -205,7 +205,7 @@ npm run test:docker-couchdb:start
 NODE_OPTIONS=--max-old-space-size=3072 npm run test:integration -- src/serviceModules/FileHandler.multidevice.integration.spec.ts --maxWorkers=1
 ```
 
-The expected result is seven passing tests. Each case creates a uniquely named remote database and removes it during teardown. Stop the fixture after the run, including when the test command fails:
+The multi-device cases each create a uniquely named remote database and remove it during teardown. The merge-save cases run against a local PouchDB database. Stop the fixture after the run, including when the test command fails:
 
 ```bash
 npm run test:docker-couchdb:stop
@@ -215,10 +215,11 @@ When using an already running disposable CouchDB service, configure its endpoint
 
 ### Scenarios and expected results
 
-Each simulated device owns a separate real PouchDB database, `LiveSyncLocalDB` managers, file content, and provenance record. Devices first share one revision, edit while disconnected, and then replicate their Metadata and Chunks through real CouchDB. File reflection is deliberately delayed after replication to reproduce the interval in which the database has advanced but the file still contains older content. All edits use equal modification times, so the tests require revision and content checks rather than timestamp ordering.
+Each simulated device owns a separate real PouchDB database, `LiveSyncLocalDB` managers, file content, and provenance record. In the multi-device cases, devices first share one revision, edit while disconnected, and then replicate their Metadata and Chunks through real CouchDB. File reflection is deliberately delayed after replication to reproduce the interval in which the database has advanced but the file still contains older content. All edits use equal modification times, so the tests require revision and content checks rather than timestamp ordering.
 
 | Case | Setup and action | Required result |
 | --- | --- | --- |
+| Saving combined text | Open an NFC filename through its canonically equivalent spelling and run sensible merge or **Concat both**. Repeat with the recorded spelling excluded from synchronisation. | An included save keeps the combined text on a child of the winner. An excluded save leaves both original revisions available. |
 | Three editing devices | Replicate three conflicting edits, reprocess unchanged files, select a non-winning revision through CLI `resolve`, and replicate the resolution before reprocessing the other files. | All three contents are initially readable on every replica. Unchanged saves make no database writes. After resolution, all files and replicas converge to the selected revision without creating revisions or restoring conflicts. |
 | Four editing devices | Repeat the same sequence with four independently edited branches. | All four contents are initially preserved, and the same unchanged-save and convergence guarantees hold. |
 | A genuine edit on a losing device | After three-way resolution reaches its DB, a device adds content to its still-unreflected losing file, then saves and replicates it. | The new revision extends that device's recorded branch. The selected result and the new edit remain readable on every replica. |

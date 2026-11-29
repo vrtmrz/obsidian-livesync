@@ -624,9 +624,11 @@ suspended during their execution.
 - `revisions`: Available non-current revisions
 - `chunks`: Number of chunk IDs
 - `children`: Chunk ID list
-- `conflictCandidates`: When conflicts exist, the current winner and each conflicting leaf, with its `revision` ID and stored `path`. The path is `null` when the revision has no stored path or its metadata is unavailable.
+- `conflictCandidates`: When conflicts exist, the current winner and each conflicting leaf, with its full `revision` ID and stored `path`. A logically deleted candidate has `deleted: true`. The path is `null` when the revision has no stored path or its metadata is unavailable.
 
-Use `cat-rev <path> <rev>` or `pull-rev <path> <destination> <rev>` to inspect a candidate's exact content. Then use `resolve <path> <rev>` to keep that revision. The path locates the document. The chosen revision supplies the spelling and content reflected to the Vault. If the database directory is separate from the Vault, pass `--vault <vault-directory>` to `resolve` to update the intended files.
+Use `cat-rev <path> <rev>` or `pull-rev <path> <destination> <rev>` to inspect the content of a candidate that represents a file. Then use `resolve <path> <rev>` to keep the chosen revision. The path locates the document. The chosen revision supplies the spelling and content reflected to the Vault, or removes the file if it represents a deletion. If the database directory is separate from the Vault, pass `--vault <vault-directory>` to `resolve` to update the intended files.
+
+`info` lists the candidates even when the current winner is logically deleted. Once a logical deletion is the only current revision, `info` reports the file as absent.
 
 `resolve` exits with status 0 when the specified revision is the only current revision, including when the conflict was already resolved. It exits with status 1 if another revision remains or the result cannot be verified.
 If writing the resolved file to the Vault fails, the command reports a notice on standard error. Once the specified revision is the only one left, the exit status is still 0. Use `mirror` to retry the Vault update.

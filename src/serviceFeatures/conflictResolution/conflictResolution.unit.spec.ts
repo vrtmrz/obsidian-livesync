@@ -28,6 +28,9 @@ import type { ConflictResolutionHost } from "./index";
 import { createConflictResolutionOperations, useConflictResolutionFeature } from "./index";
 import type { ConflictResolutionOperationsDependencies } from "./operations";
 
+type TryAutoMerge = ReturnType<ConflictResolutionOperationsDependencies["localDatabase"]>["tryAutoMerge"];
+type StoreWithBaseRevision = ConflictResolutionOperationsDependencies["databaseFileAccess"]["storeWithBaseRevision"];
+
 type ConflictLeaf = {
     rev: string;
     path?: FilePathWithPrefix;
@@ -49,14 +52,14 @@ function createHarness(options: HarnessOptions = {}) {
     const conflict = new InjectableConflictService(context);
     const unloadHandlers: Array<() => Promise<boolean>> = [];
     const settings = { ...DEFAULT_SETTINGS, ...options.settings };
-    const tryAutoMerge = vi.fn();
+    const tryAutoMerge = vi.fn<TryAutoMerge>();
     const databaseFileAccess = {
         fetchEntryMeta: vi.fn(
             async (path: FilePathWithPrefix): Promise<MetaEntry | false> => metadata(path, "2-current", 1000)
         ),
         getConflictedRevs: vi.fn(async () => [] as string[]),
         readRevisionPath: vi.fn(async (): Promise<string | undefined> => undefined),
-        storeContent: vi.fn(async () => true),
+        storeWithBaseRevision: vi.fn<StoreWithBaseRevision>(async () => "3-merged"),
     };
     const fileHandler = {
         dbToStorage: vi.fn(async () => true),
@@ -141,14 +144,14 @@ function metadata(path: FilePathWithPrefix, rev: string, mtime: number): MetaEnt
 
 function createOperationsHarness() {
     const events = { emitEvent: vi.fn() };
-    const tryAutoMerge = vi.fn();
+    const tryAutoMerge = vi.fn<TryAutoMerge>();
     const databaseFileAccess = {
         fetchEntryMeta: vi.fn(
             async (path: FilePathWithPrefix): Promise<MetaEntry | false> => metadata(path, "2-current", 1000)
         ),
         getConflictedRevs: vi.fn(async () => [] as string[]),
         readRevisionPath: vi.fn(async (): Promise<string | undefined> => undefined),
-        storeContent: vi.fn(async () => true),
+        storeWithBaseRevision: vi.fn<StoreWithBaseRevision>(async () => "3-merged"),
     };
     const fileHandler = {
         dbToStorage: vi.fn(async () => true),
@@ -582,31 +585,44 @@ describe("conflict resolution serviceFeature", () => {
         harness.tryAutoMerge.mockResolvedValue({
             result: "Title\nLeft changed\nRight changed\n",
             conflictedRev: "2-right",
+            path,
         });
 
         const result = await harness.operations.checkConflictAndPerformAutoMerge(path);
 
         expect(result).toBe(AUTO_MERGED);
-        expect(harness.databaseFileAccess.storeContent).toHaveBeenCalledWith(
-            path,
-            "Title\nLeft changed\nRight changed\n"
+        const store = harness.databaseFileAccess.storeWithBaseRevision;
+        expect(store).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path }), undefined);
+        await expect(store.mock.calls[0][0].body.text()).resolves.toBe("Title\nLeft changed\nRight changed\n");
+        expect(store.mock.invocationCallOrder[0]).toBeLessThan(
+            harness.resolveByDeletingRevision.mock.invocationCallOrder[0]
         );
         expect(harness.resolveByDeletingRevision).toHaveBeenCalledWith(path, "2-right", "Sensible");
     });
 
-    it("stores merged content under the compared revisions' spelling even when queried through an alias", async () => {
+    it.each([
+        { query: "Name.md", stored: "name.md", name: "name.md", isInternal: undefined },
+        { query: ".obsidian/Note.md", stored: ".obsidian/note.md", name: "note.md", isInternal: true },
+    ])("stores merged content under the recorded path $stored when queried through $query", async (example) => {
         const harness = createOperationsHarness();
-        const path = "Name.md" as FilePathWithPrefix;
-        const storedPath = "name.md" as FilePathWithPrefix;
-        harness.tryAutoMerge.mockResolvedValue({
-            result: "Merged content",
-            conflictedRev: "2-right",
-            path: storedPath,
-        });
+        const query = example.query as FilePathWithPrefix;
+        const stored = example.stored as FilePathWithPrefix;
+        const content = "Café, merged content";
+        harness.tryAutoMerge.mockResolvedValue({ result: content, conflictedRev: "2-right", path: stored });
 
-        await expect(harness.operations.checkConflictAndPerformAutoMerge(path)).resolves.toBe(AUTO_MERGED);
+        await expect(harness.operations.checkConflictAndPerformAutoMerge(query)).resolves.toBe(AUTO_MERGED);
 
-        expect(harness.databaseFileAccess.storeContent).toHaveBeenCalledExactlyOnceWith(storedPath, "Merged content");
+        const store = harness.databaseFileAccess.storeWithBaseRevision;
+        expect(store).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                path: stored,
+                name: example.name,
+                isInternal: example.isInternal,
+                stat: expect.objectContaining({ size: new TextEncoder().encode(content).length, type: "file" }),
+            }),
+            undefined
+        );
+        await expect(store.mock.calls[0][0].body.text()).resolves.toBe(content);
     });
 
     it("keeps the conflict leaf when sensible merged content cannot be stored", async () => {
@@ -615,8 +631,9 @@ describe("conflict resolution serviceFeature", () => {
         harness.tryAutoMerge.mockResolvedValue({
             result: "Merged content\n",
             conflictedRev: "2-right",
+            path,
         });
-        harness.databaseFileAccess.storeContent.mockResolvedValue(false);
+        harness.databaseFileAccess.storeWithBaseRevision.mockResolvedValue(false);
 
         const result = await harness.operations.checkConflictAndPerformAutoMerge(path);
 
@@ -689,12 +706,16 @@ describe("conflict resolution serviceFeature", () => {
             .mockResolvedValueOnce({
                 result: "Merged\n",
                 conflictedRev: "2-second",
+                path,
             })
             .mockResolvedValueOnce(remainingManualPair);
 
         await harness.operations.resolve(path);
 
-        expect(harness.databaseFileAccess.storeContent).toHaveBeenCalledWith(path, "Merged\n");
+        expect(harness.databaseFileAccess.storeWithBaseRevision).toHaveBeenCalledWith(
+            expect.objectContaining({ path }),
+            undefined
+        );
         expect(harness.resolveByDeletingRevision).toHaveBeenCalledWith(path, "2-second", "Sensible");
         expect(harness.queueCheckFor).toHaveBeenCalledWith(path);
         expect(harness.resolveByUserInteraction).not.toHaveBeenCalled();
@@ -943,6 +964,7 @@ describe("conflict resolution serviceFeature", () => {
         const path = "queued-dialogue-replacement.md" as FilePathWithPrefix;
         const harness = createHarness({ settings: { syncAfterMerge: false } });
         harness.tryAutoMerge.mockResolvedValue({
+            leftRev: "2-current",
             rightRev: "2-conflict",
             leftLeaf: leaf("2-current", "Current\n", 2),
             rightLeaf: leaf("2-conflict", "Conflict\n", 3),
@@ -987,6 +1009,7 @@ describe("conflict resolution serviceFeature", () => {
         const path = "queued-during-inspection.md" as FilePathWithPrefix;
         const harness = createHarness();
         const manualConflict = {
+            leftRev: "2-current",
             rightRev: "2-conflict",
             leftLeaf: leaf("2-current", "Current\n", 2),
             rightLeaf: leaf("2-conflict", "Conflict\n", 3),
@@ -1224,9 +1247,9 @@ describe("conflict resolution serviceFeature", () => {
         const harness = createHarness({ settings: { syncAfterMerge: false } });
         const queueCheckFor = vi.spyOn(harness.conflict, "queueCheckFor");
         const started = deferred<void>();
-        const pendingStore = deferred<boolean>();
-        harness.tryAutoMerge.mockResolvedValue({ result: "Merged content\n", conflictedRev: "2-conflict" });
-        harness.databaseFileAccess.storeContent.mockImplementation(async () => {
+        const pendingStore = deferred<string | false>();
+        harness.tryAutoMerge.mockResolvedValue({ result: "Merged content\n", conflictedRev: "2-conflict", path });
+        harness.databaseFileAccess.storeWithBaseRevision.mockImplementation(async () => {
             started.resolve(undefined);
             return await pendingStore.promise;
         });
@@ -1237,10 +1260,13 @@ describe("conflict resolution serviceFeature", () => {
             (error: unknown) => ({ status: "rejected" as const, error })
         );
         await started.promise;
-        expect(harness.databaseFileAccess.storeContent).toHaveBeenCalledWith(path, "Merged content\n");
+        expect(harness.databaseFileAccess.storeWithBaseRevision).toHaveBeenCalledWith(
+            expect.objectContaining({ path }),
+            undefined
+        );
 
         await harness.unload();
-        pendingStore.resolve(true);
+        pendingStore.resolve("3-merged");
 
         await expect(completion).resolves.toEqual({ status: "resolved" });
         expect(harness.fileHandler.deleteRevisionFromDB).toHaveBeenCalledWith(path, "2-conflict");
@@ -1397,7 +1423,7 @@ describe("conflict resolution serviceFeature", () => {
                 expect(harness.tryAutoMerge).toHaveBeenCalledOnce();
                 expect(harness.databaseFileAccess.fetchEntryMeta).toHaveBeenCalledOnce();
                 expect(harness.databaseFileAccess.getConflictedRevs).not.toHaveBeenCalled();
-                expect(harness.databaseFileAccess.storeContent).not.toHaveBeenCalled();
+                expect(harness.databaseFileAccess.storeWithBaseRevision).not.toHaveBeenCalled();
                 expect(harness.fileHandler.deleteRevisionFromDB).toHaveBeenCalledOnce();
                 expect(harness.fileHandler.dbToStorage).not.toHaveBeenCalled();
                 expect(harness.storageAccess.getFileNames).toHaveBeenCalledOnce();
@@ -1484,15 +1510,16 @@ describe("conflict resolution serviceFeature", () => {
     it("reports a storage failure after shutdown without treating the queue as completed", async () => {
         const harness = createHarness();
         const started = deferred<void>();
-        const pendingStore = deferred<boolean>();
+        const path = "closed-database.md" as FilePathWithPrefix;
+        const pendingStore = deferred<string | false>();
         const failure = new Error("database is closed");
-        harness.tryAutoMerge.mockResolvedValue({ result: "Merged content", conflictedRev: "2-conflict" });
-        harness.databaseFileAccess.storeContent.mockImplementation(() => {
+        harness.tryAutoMerge.mockResolvedValue({ result: "Merged content", conflictedRev: "2-conflict", path });
+        harness.databaseFileAccess.storeWithBaseRevision.mockImplementation(() => {
             started.resolve(undefined);
             return pendingStore.promise;
         });
 
-        await harness.conflict.queueCheckFor("closed-database.md" as FilePathWithPrefix);
+        await harness.conflict.queueCheckFor(path);
         await started.promise;
         const completion = harness.conflict.ensureAllProcessed();
         await harness.unload();
