@@ -514,7 +514,8 @@ export async function main(
         standardIo,
         vaultPath,
         options.command,
-        options.ignoreOfflineDeletionLimit
+        options.ignoreOfflineDeletionLimit,
+        reconstruction.isIncomplete
     );
     const serviceHubInstance = new NodeServiceHub<NodeServiceContext>(databasePath, context);
     serviceHubInstance.API.addLog.setHandler((message: unknown, level: LOG_LEVEL) => {

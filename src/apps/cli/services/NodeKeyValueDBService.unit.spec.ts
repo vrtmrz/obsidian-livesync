@@ -175,6 +175,82 @@ describe("NodeKeyValueDBService persistence", () => {
         expect(fs.existsSync(filePath)).toBe(false);
     });
 
+    it("keeps the replication result queue through a reset, and lists none of it as ordinary keys", async () => {
+        const { service, handlers } = compose(path.join(directory, "keyvalue-db.json"));
+        await handlers.load();
+        const queue = service.replicationResultQueue;
+        await queue.load();
+        const row = { kind: "queued", id: "one", order: 0, payload: { _id: "note", tags: new Set(["a"]) } } as const;
+        await queue.commit([{ kind: "upsert", row }]);
+        await service.kvDB.set("file-reflection-provenance-v1-note", "provenance");
+
+        expect(await handlers.reset()).toBe(true);
+
+        expect(await service.kvDB.get("file-reflection-provenance-v1-note")).toBeUndefined();
+        expect(await service.replicationResultQueue.load()).toEqual([row]);
+        await service.replicationResultQueue.discard();
+        expect(await service.kvDB.keys()).toEqual([]);
+    });
+
+    it("commits a batch of queue rows together, and migrates a snapshot imported from the JSON file", async () => {
+        const filePath = path.join(directory, "keyvalue-db.json");
+        const snapshot = { queued: [{ _id: "b", _rev: "1-b" }], processing: [{ _id: "a", _rev: "1-a" }] };
+        fs.writeFileSync(filePath, JSON.stringify({ replicationResultProcessorSnapshot: snapshot, other: 1 }));
+        const { service, handlers } = compose(filePath);
+        await handlers.load();
+
+        const rows = await service.replicationResultQueue.load();
+
+        expect(rows.map((row) => [row.kind, row.payload])).toEqual([
+            ["processing", snapshot.processing[0]],
+            ["queued", snapshot.queued[0]],
+        ]);
+        expect(await service.kvDB.get("replicationResultProcessorSnapshot")).toBeUndefined();
+        expect(await service.kvDB.get("other")).toBe(1);
+        await expect(
+            service.replicationResultQueue.commit([
+                { kind: "delete", id: rows[0].id },
+                { kind: "upsert", row: { kind: "queued", id: "", order: 0, payload: {} } },
+            ])
+        ).rejects.toThrow();
+        expect(await service.replicationResultQueue.load()).toHaveLength(2);
+    });
+
+    it("finishes an import which stopped before the JSON file was renamed, without copying it again", async () => {
+        const filePath = path.join(directory, "keyvalue-db.json");
+        const contents = JSON.stringify({ plain: "from-json" });
+        fs.writeFileSync(filePath, contents);
+        const first = compose(filePath);
+        await first.handlers.load();
+        await first.service.kvDB.set("plain", "newer");
+        await first.handlers.appUnload();
+        // The values and the receipt were committed, and the process stopped before the rename.
+        fs.renameSync(`${filePath}.imported`, filePath);
+
+        const second = compose(filePath);
+        expect(await second.handlers.load()).toBe(true);
+
+        expect(await second.service.kvDB.get("plain")).toBe("newer");
+        expect(fs.existsSync(filePath)).toBe(false);
+        expect(fs.readFileSync(`${filePath}.imported`, "utf-8")).toBe(contents);
+        expect(await second.service.kvDB.keys()).toEqual(["plain"]);
+    });
+
+    it("leaves a JSON file of unknown ownership beside a database which already holds entries", async () => {
+        const filePath = path.join(directory, "keyvalue-db.json");
+        const first = compose(filePath);
+        await first.handlers.load();
+        await first.service.kvDB.set("plain", "current");
+        await first.handlers.appUnload();
+        fs.writeFileSync(filePath, JSON.stringify({ plain: "from-another-version" }));
+
+        const second = compose(filePath);
+        expect(await second.handlers.load()).toBe(true);
+
+        expect(await second.service.kvDB.get("plain")).toBe("current");
+        expect(fs.existsSync(filePath)).toBe(true);
+    });
+
     it("applies operations in call order, and stores undefined as a deletion", async () => {
         const { service, handlers } = compose(path.join(directory, "state.json"));
         await handlers.load();

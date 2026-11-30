@@ -9,6 +9,13 @@ import type { IVaultService } from "@vrtmrz/livesync-commonlib/compat/services/b
 import type { SimpleStore } from "octagonal-wheels/databases/SimpleStoreBase";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
 import { fs as nodeFs, path as nodePath } from "@vrtmrz/livesync-commonlib/node";
+import {
+    createReplicationResultQueueStore,
+    isReplicationResultQueueKey,
+    type ReplicationResultQueueBacking,
+    type ReplicationResultQueueStore,
+} from "@vrtmrz/livesync-commonlib/replication";
+import { Sha256 } from "@aws-crypto/sha256-js";
 import { readOptionalFile } from "@/apps/cli/runtimeState";
 import type { ValueBatchOperation } from "@vrtmrz/value-store";
 import { createSqliteFileValueStore, type SqliteValueStore } from "@vrtmrz/value-store/node-sqlite";
@@ -102,6 +109,22 @@ function asKeyString(key: unknown): string {
 // (serializeForNodeKV), and an existing JSON file is imported once when the SQLite database does not exist yet.
 const SQLITE_NAMESPACE = "keyvalue-db";
 const IMPORTED_SUFFIX = ".imported";
+// Written in the transaction that imports the JSON file, so an import interrupted before the file was renamed is
+// finished by renaming it, without copying its values over newer ones.
+const IMPORT_RECEIPT_KEY = "node-kv-json-import-receipt";
+export const NODE_KV_SQLITE_FILE = /^keyvalue-db\.sqlite(-wal|-shm)?$/;
+
+// The replication result queue (one row per queue item, or the single entry which held the whole queue before)
+// belongs to the database being replaced until its replacement succeeds.
+function isKeptThroughReset(key: string): boolean {
+    return key === IMPORT_RECEIPT_KEY || isReplicationResultQueueKey(key);
+}
+
+function sha256Hex(value: string): string {
+    const hash = new Sha256();
+    hash.update(new TextEncoder().encode(value));
+    return Array.from(hash.digestSync(), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 function sqlitePathFor(jsonPath: string): string {
     return jsonPath.replace(/\.json$/, "") + ".sqlite";
@@ -123,6 +146,7 @@ class NodeSqliteKeyValueDatabase implements KeyValueDatabase {
     // it straight after (as the in-memory Map allowed). Operations therefore run one at a time, in call order.
     private queue: Promise<unknown> = Promise.resolve();
     private readonly ready: Promise<void>;
+    private resultQueue: ReplicationResultQueueStore<unknown, unknown, unknown> | undefined;
 
     constructor(jsonPath: string) {
         this.jsonPath = jsonPath;
@@ -142,21 +166,31 @@ class NodeSqliteKeyValueDatabase implements KeyValueDatabase {
         return this.storeInstance;
     }
 
-    // Imports keyvalue-db.json in one transaction when no SQLite database exists yet, then renames it so it is not
-    // imported again. A failed import leaves the JSON file in place and fails the store's operations.
+    // Imports keyvalue-db.json into a database which holds nothing yet, then renames it. The values and a receipt
+    // naming the file's contents are committed in one transaction: when an earlier run committed them and stopped
+    // before the rename, this run only renames the file. A failed import leaves the JSON file in place and fails the
+    // store's operations; the next open checks the receipt again.
     private async importLegacyJson(): Promise<void> {
-        if (nodeFs.existsSync(this.sqlitePath)) return;
         const contents = readOptionalFile(this.jsonPath);
         if (contents === undefined) return;
-        const loaded: unknown = JSON.parse(contents);
-        if (!isRecord(loaded) || Array.isArray(loaded)) throw new Error("Invalid Node key-value database");
-        // The file already holds encoded values, so they are stored as they are.
-        const operations: ValueBatchOperation[] = [];
-        for (const [key, value] of Object.entries(loaded)) {
-            const encoded = JSON.stringify(value) as string | undefined;
-            if (encoded !== undefined) operations.push({ type: "setValue", key, value: encoded });
+        const receipt = sha256Hex(contents);
+        const imported = await this.store.getValue(IMPORT_RECEIPT_KEY);
+        if (imported !== receipt) {
+            // A JSON file beside a database which already holds entries, or which imported a different file, has
+            // unknown ownership (an older version may have run since). It is neither imported over newer state nor
+            // removed.
+            if (imported !== null || (await this.store.listKeys({ limit: 1 })).length > 0) return;
+            const loaded: unknown = JSON.parse(contents);
+            if (!isRecord(loaded) || Array.isArray(loaded)) throw new Error("Invalid Node key-value database");
+            // The file already holds encoded values, so they are stored as they are.
+            const operations: ValueBatchOperation[] = [];
+            for (const [key, value] of Object.entries(loaded)) {
+                const encoded = JSON.stringify(value) as string | undefined;
+                if (encoded !== undefined) operations.push({ type: "setValue", key, value: encoded });
+            }
+            operations.push({ type: "setValue", key: IMPORT_RECEIPT_KEY, value: receipt });
+            await this.store.writeBatch(operations);
         }
-        await this.store.writeBatch(operations);
         nodeFs.renameSync(this.jsonPath, this.jsonPath + IMPORTED_SUFFIX);
     }
 
@@ -206,11 +240,55 @@ class NodeSqliteKeyValueDatabase implements KeyValueDatabase {
                 const exact = String(exactValue);
                 return (await this.store.getValue(exact)) === null || count === 0 ? [] : [exact];
             }
-            return await this.store.listKeys({
+            const keys = await this.store.listKeys({
                 ...(query?.lower !== undefined ? { lower: String(query.lower) } : {}),
                 ...(query?.upper !== undefined ? { upper: String(query.upper) } : {}),
                 ...(typeof count === "number" ? { limit: count } : {}),
             });
+            return keys.filter((key) => key !== IMPORT_RECEIPT_KEY);
+        });
+    }
+
+    // Commonlib's row store for the replication result queue, over this database: each queue item is its own entry,
+    // and a batch of changes is one transaction. Rows use the same value encoding as every other entry.
+    get replicationResultQueue(): ReplicationResultQueueStore<unknown, unknown, unknown> {
+        this.resultQueue ??= createReplicationResultQueueStore({
+            read: (key) => this.get(key),
+            listKeys: (prefix) => this.run(() => this.store.listKeys({ prefix })),
+            writeBatch: (operations) =>
+                this.run(() =>
+                    this.store.writeBatch(
+                        operations.map((operation): ValueBatchOperation => {
+                            if (operation.kind === "delete") return { type: "delete", key: operation.key };
+                            const value = encodeValue(operation.value);
+                            if (value === undefined) throw new TypeError("A replication result row has no value");
+                            return { type: "setValue", key: operation.key, value };
+                        })
+                    )
+                ),
+        } satisfies ReplicationResultQueueBacking);
+        return this.resultQueue;
+    }
+
+    // Removes the database and any JSON file not imported yet. A database reset keeps the file and empties it instead
+    // (clearExceptReplicationResults).
+    async destroy(): Promise<void> {
+        await this.release();
+        for (const filePath of [this.sqlitePath, `${this.sqlitePath}-wal`, `${this.sqlitePath}-shm`, this.jsonPath]) {
+            nodeFs.rmSync(filePath, { force: true });
+        }
+    }
+
+    // Removes every entry except the replication result queue, which belongs to the database being replaced until
+    // that replacement has succeeded. The processor discards the queue then; if the replacement fails, the queue is
+    // still there for the database which remains. A JSON file which was not imported goes too.
+    async clearExceptReplicationResults(): Promise<void> {
+        return this.run(async () => {
+            const keys = await this.store.listKeys();
+            await this.store.writeBatch(
+                keys.filter((key) => !isKeptThroughReset(key)).map((key) => ({ type: "delete", key }))
+            );
+            nodeFs.rmSync(this.jsonPath, { force: true });
         });
     }
 
@@ -232,14 +310,6 @@ class NodeSqliteKeyValueDatabase implements KeyValueDatabase {
         });
         this.queue = disposed.catch(() => undefined);
         await this.queue;
-    }
-
-    // Removes the database and any JSON file not imported yet, so the handle the service opens next starts empty.
-    async destroy(): Promise<void> {
-        await this.release();
-        for (const filePath of [this.sqlitePath, `${this.sqlitePath}-wal`, `${this.sqlitePath}-shm`, this.jsonPath]) {
-            nodeFs.rmSync(filePath, { force: true });
-        }
     }
 }
 
@@ -271,6 +341,11 @@ export class NodeKeyValueDBService<T extends ServiceContext = ServiceContext>
             throw new Error("KeyValueDB is not initialized yet");
         }
         return this._kvDB;
+    }
+
+    /** The replication result queue of the selected database and Vault. Throws while the database is not open. */
+    get replicationResultQueue() {
+        return this.kvDB.replicationResultQueue;
     }
 
     constructor(context: T, dependencies: NodeKeyValueDBDependencies<T>, filePath: string | (() => string)) {
@@ -312,10 +387,8 @@ export class NodeKeyValueDBService<T extends ServiceContext = ServiceContext>
     private async _everyOnResetDatabase(): Promise<boolean> {
         try {
             if (!(await this.openKeyValueDB())) return false;
-            await this._kvDB?.destroy();
-            this._kvDB = undefined;
-            this.openedFilePath = undefined;
-            return await this.openKeyValueDB();
+            await this._kvDB?.clearExceptReplicationResults();
+            return true;
         } catch (ex) {
             this._log("Failed to reset Node key-value database", LOG_LEVEL_NOTICE);
             this._log(ex, LOG_LEVEL_VERBOSE);
