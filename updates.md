@@ -16,25 +16,45 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 30th November, 2026
 
+### Known issue
+
+- Files from outside the Vault can enter synchronisation ([#1390](https://github.com/vrtmrz/obsidian-livesync/issues/1390))
+    - When we edit a file from outside the Vault in Obsidian, LiveSync can save its contents as a `file:` record in the local database.
+    - **Workaround.** On each device, open **Selector** → **Normal Files** → **Non-Synchronising files**, add `^[Ff][Ii][Ll][Ee]:` as a separate pattern, and select **Apply**.
+    - This should exclude matching paths from new local database writes and normal Vault reflection on that device. Existing records remain in the database and may still be uploaded during later synchronisation.
+
 ### Fixed
 
-- When a filename changes case while synchronisation is stopped and its origin cannot be confirmed, the conflict dialogue shows each spelling beside its revision. Choose a revision to keep its filename and content together. If both versions contain different text, **Concat both as…** opens a menu to choose the filename for the combined text. If the chosen name now refers to a different file, both versions remain available for review.
-- Automatic merges and **Concat both** keep the combined text in the original file when an older spelling now refers to a different file. Both versions stay available if sync exclusions prevent saving the combined text.
-- When comparing a CSS snippet, Customisation Sync now saves the selected device's version, including an empty snippet.
-- Applying theme and plug-in file sets from one device in Customisation Sync
-    - For safety, individual file comparison is disabled within themes and a plug-in's main or other file sets. Picking a script or stylesheet on its own could mix files from different versions.
-    - Select the source device and choose **✓** to apply its saved set. Binary files keep their original bytes, and files found only on the receiving device stay in place.
+- Choosing which filename to keep after a case-only rename conflict ([PR #1395](https://github.com/vrtmrz/obsidian-livesync/pull/1395), [#1378](https://github.com/vrtmrz/obsidian-livesync/issues/1378))
+    - The dialogue shows the recorded spelling beside each revision. Choose a revision to keep its filename and content together.
+    - When two text versions in the same folder have different content, select **Concat both as…** to choose the filename for the combined text.
+    - If the filename chosen with **Concat both as…** now points to a different file, both versions stay available for review.
+    - Automatic merges and **Concat both** keep the combined text in the original file when an earlier spelling now points to a different file. Both versions stay available if sync exclusions prevent saving.
+
+- Saving the selected CSS snippet in Customisation Sync ([PR #1394](https://github.com/vrtmrz/obsidian-livesync/pull/1394))
+    - **Use Local** and the other device's button save the selected version, including an empty snippet. **Cancel** keeps the file as it was.
+
+- Applying a theme or plug-in file set from one device ([PR #1394](https://github.com/vrtmrz/obsidian-livesync/pull/1394))
+    - Select the source device and choose **✓** to apply its saved set. This keeps files such as a plug-in's script and manifest from the same device. Binary files keep their original bytes, and files found only on the receiving device stay in place.
     - Individual JSON settings, including a plug-in's `data.json`, can still be compared and merged.
+
+- Fly.io deployment continues when a region is specified before running `deploy-server.sh`. ([PR #1386](https://github.com/vrtmrz/obsidian-livesync/pull/1386))
 
 ### Improved
 
-- Fewer repeated writes while many local file changes are waiting to synchronise in Obsidian. If a group of changes cannot be queued, LiveSync reports it and later changes can still synchronise. ([#1380](https://github.com/vrtmrz/obsidian-livesync/issues/1380))
-    - Once file activity settles, restart Obsidian for its usual Vault scan, or run **Scan storage and database again** with advanced features enabled. If a rename was missed, check both names after scanning. The old name may reappear if its deletion could not be established.
-- Applying a new Database suffix restarts Obsidian before LiveSync opens the selected local database.
+- Fewer repeated writes during bursts of local file changes in Obsidian ([PR #1395](https://github.com/vrtmrz/obsidian-livesync/pull/1395), [#1380](https://github.com/vrtmrz/obsidian-livesync/issues/1380))
+    - When a group of changes cannot be queued, LiveSync reports it and later changes can still synchronise.
+    - Once file activity settles, restart Obsidian for its usual Vault scan, or run **Scan storage and database again** with advanced features enabled. If a rename was missed, check both filenames after scanning. The old name may reappear if its deletion could not be established.
+
+- Applying a new **Database suffix** restarts Obsidian before LiveSync opens the selected local database. ([PR #1395](https://github.com/vrtmrz/obsidian-livesync/pull/1395))
 
 ### CLI
 
-- Resolve a conflict between a deletion and an edit with the CLI. `info` marks the deletion, and `resolve` accepts either revision.
+- Resolve a conflict between a deletion and an edit. `info` marks the deletion and `resolve` accepts either revision. ([PR #1395](https://github.com/vrtmrz/obsidian-livesync/pull/1395))
+
+### Acknowledgements
+
+- Thank you, @caioniehues, for the Fly.io deployment fix.
 
 ## 1.0.52
 
@@ -188,13 +208,3 @@ Thank you for your contributions!
 ### Acknowledgements
 
 - @Hama1cco, for reporting plaintext content acceptance with E2EE enabled.
-
-## 1.0.48
-
-11th November, 2026
-
-### Fixed
-
-- Ordinary start-up scans can apply retained database deletions to Vault files whose content is confirmed unchanged. (#1338)
-    - Files with local changes or insufficient provenance remain available for review.
-    - Interrupted provenance and scan-record cleanup is retried from existing local state during a later scan.
