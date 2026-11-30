@@ -244,20 +244,13 @@ export class ConflictResolveModal extends Modal {
         if (!leftPath || !rightPath) return;
         this.concatFilenameMenu?.hide();
         const menuTitle = (path: FilePathWithPrefix, revisionName: string) => {
-            const fragment = button.ownerDocument.createDocumentFragment();
-            const title = button.ownerDocument.createElement("span");
-            title.className = "conflict-filename-menu-title";
-            const revision = button.ownerDocument.createElement("span");
-            revision.className = "conflict-filename-menu-revision";
-            revision.textContent = revisionName;
-            const filename = button.ownerDocument.createElement("span");
-            filename.className = "conflict-filename-menu-basename";
-            filename.textContent = getConflictFilename(path);
-            title.appendChild(revision);
-            title.appendChild(button.ownerDocument.createTextNode(" "));
-            title.appendChild(filename);
-            fragment.appendChild(title);
-            return fragment;
+            const fragment = createFragment((container) => {
+                const title = container.createSpan({ cls: "conflict-filename-menu-title" });
+                title.createSpan({ cls: "conflict-filename-menu-revision", text: revisionName });
+                title.appendText(" ");
+                title.createSpan({ cls: "conflict-filename-menu-basename", text: getConflictFilename(path) });
+            });
+            return button.ownerDocument.adoptNode(fragment);
         };
         const leftMenuTitle = menuTitle(leftPath, leftRevisionName);
         const rightMenuTitle = menuTitle(rightPath, rightRevisionName);

@@ -29,21 +29,29 @@ vi.mock("@/deps.ts", () => {
         className: string;
         textContent: string;
         children: MockNode[];
-        appendChild: (child: MockNode) => MockNode;
+        createSpan: (options: { cls: string; text?: string }) => MockNode;
+        appendText: (text: string) => void;
     };
-    const createMockNode = (textContent = ""): MockNode => {
-        const node: MockNode = {
-            className: "",
-            textContent,
-            children: [],
-            appendChild(child) {
-                this.children.push(child);
-                this.textContent += child.textContent;
-                return child;
-            },
-        };
-        return node;
-    };
+    const createMockNode = (text = "", className = ""): MockNode => ({
+        className,
+        get textContent() {
+            return text + this.children.map((child) => child.textContent).join("");
+        },
+        children: [],
+        createSpan({ cls, text }) {
+            const span = createMockNode(text, cls);
+            this.children.push(span);
+            return span;
+        },
+        appendText(text) {
+            this.children.push(createMockNode(text));
+        },
+    });
+    vi.stubGlobal("createFragment", (build: (container: MockNode) => void) => {
+        const fragment = createMockNode();
+        build(fragment);
+        return fragment;
+    });
 
     return {
         App: class App {},
@@ -74,9 +82,7 @@ vi.mock("@/deps.ts", () => {
                     getBoundingClientRect: vi.fn(() => ({ left: 12, right: 34, top: 56, bottom: 78 })),
                     ownerDocument: {
                         mockDocument: true,
-                        createDocumentFragment: vi.fn(() => createMockNode()),
-                        createElement: vi.fn(() => createMockNode()),
-                        createTextNode: vi.fn((text: string) => createMockNode(text)),
+                        adoptNode: vi.fn((node: MockNode) => node),
                     },
                     querySelector: vi.fn(() => null),
                     querySelectorAll: vi.fn(() => []),
