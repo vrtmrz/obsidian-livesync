@@ -67,7 +67,7 @@
     min-width: 0;
     white-space: normal;
     grid-template-columns: fit-content(65%) minmax(0, 1fr);
-    column-gap: var(--size-4-2);
+    gap: 0 var(--size-4-2);
     align-items: start;
 }
 
@@ -90,7 +90,7 @@ body.is-mobile .conflict-version-info {
     width: 100%;
     min-inline-size: 0;
     grid-template-columns: fit-content(65%) minmax(0, 1fr);
-    column-gap: var(--size-4-2);
+    gap: 0 var(--size-4-2);
     align-items: start;
 }
 
