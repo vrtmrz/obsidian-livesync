@@ -16,6 +16,7 @@ const remediationHarness = vi.hoisted(() => {
     const setButtonClassState = vi.fn();
     const setSettingClassState = vi.fn();
     const logger = vi.fn();
+    const translate = vi.fn((message: string) => message);
 
     return {
         createSpan,
@@ -25,6 +26,7 @@ const remediationHarness = vi.hoisted(() => {
         setButtonClassState,
         setSettingClassState,
         textComponent,
+        translate,
     };
 });
 
@@ -74,7 +76,7 @@ vi.mock("./LiveSyncSetting.ts", () => ({
 }));
 
 vi.mock("@/common/translation", () => ({
-    $msg: (message: string) => message,
+    $msg: remediationHarness.translate,
 }));
 
 vi.mock("@vrtmrz/livesync-commonlib/compat/common/logger", () => ({
@@ -127,12 +129,39 @@ describe("panePatches", () => {
         );
         expect(createSpan).not.toHaveBeenCalled();
         expect(remediationHarness.createSpan).toHaveBeenCalledOnce();
-        expect(remediationHarness.dateElement.textContent).toBe("No limit configured");
+        expect(remediationHarness.dateElement.textContent).toBe("Ui.Settings.Patches.RemediationNoLimit");
         expect(remediationHarness.setSettingClassState).toHaveBeenCalledWith(
             "sls-setting-with-additional-actions",
             true
         );
         expect(remediationHarness.setButtonClassState).toHaveBeenCalledWith("sls-setting-additional-action", true);
+    });
+
+    it("shows the configured time limit through the structured catalogue entry", () => {
+        const timestamp = Date.UTC(2026, 0, 2, 3, 4);
+        const host = {
+            addOnSaved: vi.fn(),
+            editingSettings: {
+                maxMTimeForReflectEvents: timestamp,
+            },
+            requestUpdate: vi.fn(),
+        };
+        const addPanel = vi.fn((_paneEl: HTMLElement, title: string) => ({
+            then(callback: (paneEl: HTMLElement) => void) {
+                if (title === "Remediation") {
+                    callback({} as HTMLElement);
+                }
+                return Promise.resolve();
+            },
+        }));
+
+        panePatches.call(host as never, {} as HTMLElement, { addPanel } as never);
+
+        expect(remediationHarness.translate).toHaveBeenCalledWith("Ui.Settings.Patches.RemediationWithValue", {
+            date: new Date(timestamp).toLocaleString(),
+            timestamp: String(timestamp),
+        });
+        expect(remediationHarness.dateElement.textContent).toBe("Ui.Settings.Patches.RemediationWithValue");
     });
 
     it("reports when database reinitialisation after a suffix change does not complete", async () => {
