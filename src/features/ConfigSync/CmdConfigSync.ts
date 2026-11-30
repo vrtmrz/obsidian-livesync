@@ -20,8 +20,6 @@ import type {
     diff_result,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import {
-    CANCELLED,
-    LEAVE_TO_SUBSEQUENT,
     LOG_LEVEL_DEBUG,
     LOG_LEVEL_INFO,
     LOG_LEVEL_NOTICE,
@@ -46,7 +44,7 @@ import {
     decodeBinary,
     readString,
 } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/convert";
-import { withLock, shareRunningResult } from "octagonal-wheels/concurrency/lock";
+import { withLock, shareRunningResult, skipIfDuplicated } from "octagonal-wheels/concurrency/lock";
 import { LiveSyncCommands } from "@/features/LiveSyncCommands.ts";
 import { stripAllPrefixes } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
 import { cancelTask, EVEN, isCustomisationSyncMetadata, isPluginMetadata, scheduleTask } from "@/common/utils.ts";
@@ -295,6 +293,29 @@ export type PluginDataExDisplay = {
     mtime: number;
 };
 type LoadedEntryPluginDataExFile = LoadedEntry & PluginDataExFile;
+type ComparedFile = { filename: string; content?: string | ArrayBuffer };
+
+function customisationFileContent(file: LoadedEntryPluginDataExFile): string | ArrayBuffer {
+    return file.datatype === "plain" ? getDocData(file.data) : decodeBinary(file.data);
+}
+
+function isCustomisationSet(category: string) {
+    return category === "THEME" || category === "PLUGIN_MAIN" || category === "PLUGIN_ETC";
+}
+
+function comparableFilename(item: Pick<IPluginDataExDisplay, "category" | "files">) {
+    // A partly loaded theme or plug-in set can appear to have only one file.
+    // Picking that member on its own could mix a script or stylesheet with a different version's manifest.
+    if (item.files.length === 1 && ["CONFIG", "SNIPPET", "PLUGIN_DATA"].includes(item.category)) {
+        return item.files[0].filename;
+    }
+}
+
+export function canCompareCustomisationItems(local: IPluginDataExDisplay, remote: IPluginDataExDisplay): boolean {
+    const filename = comparableFilename(local);
+    return filename !== undefined && local.category === remote.category && filename === comparableFilename(remote);
+}
+
 type ConfigFileApplicationTarget = {
     readonly path: FilePath;
     readonly stat: { readonly mtime: number; readonly ctime: number };
@@ -685,11 +706,14 @@ export class ConfigSync extends LiveSyncCommands {
             );
         const dataSrc = getDocData(loaded.data);
         const dataStart = dataSrc.indexOf(DUMMY_END);
-        const data = dataSrc.substring(dataStart + DUMMY_END.length);
+        const memberBase64 = dataSrc.substring(dataStart + DUMMY_END.length);
         const file: LoadedEntryPluginDataExFile = {
             ...loaded,
             hash: "",
-            data: [base64ToString(data)],
+            // The V2 document is plain text. After its header, even a CSS or JSON member is stored as base64.
+            // 'newnote' tells the comparison and apply paths to decode the original file bytes.
+            datatype: "newnote",
+            data: [memberBase64],
             filename: relativeFilename,
             displayName: filename,
         };
@@ -697,7 +721,7 @@ export class ConfigSync extends LiveSyncCommands {
             // Same as previously loaded
             if (this.loadedManifest_mTime.get(confKey) != file.mtime && pluginManifests.get(confKey) == undefined) {
                 try {
-                    const parsedManifest = JSON.parse(base64ToString(data)) as PluginManifest;
+                    const parsedManifest = JSON.parse(base64ToString(memberBase64)) as PluginManifest;
                     setManifest(confKey, parsedManifest);
                     this.pluginList
                         .filter((e) => e instanceof PluginDataExDisplayV2 && e.confKey == confKey)
@@ -909,15 +933,18 @@ export class ConfigSync extends LiveSyncCommands {
         pluginIsEnumerating.set(false);
         // return entries;
     }
-    async compareUsingDisplayData(dataA: IPluginDataExDisplay, dataB: IPluginDataExDisplay, compareEach = false) {
+    async compareUsingDisplayData(dataA: IPluginDataExDisplay, dataB: IPluginDataExDisplay) {
+        if (!canCompareCustomisationItems(dataA, dataB)) return false;
+        const filename = dataA.files[0].filename;
         const loadFile = async (data: IPluginDataExDisplay) => {
-            if (data instanceof PluginDataExDisplayV2 || compareEach) {
-                return data.files[0] as LoadedEntryPluginDataExFile;
+            if (data instanceof PluginDataExDisplayV2) {
+                return data.files[0];
             }
+            // The legacy catalogue stores a hash in place of each file's contents. Recheck the filename in the binder.
             const loadDoc = await this.localDatabase.getDBEntry(data.documentPath);
             if (!loadDoc) return false;
             const pluginData = deserialize(getDocDataAsArray(loadDoc.data), {}) as PluginDataEx;
-            pluginData.documentPath = data.documentPath;
+            if (comparableFilename(pluginData) !== filename) return false;
             const file = pluginData.files[0];
             const doc = { ...loadDoc, ...file, datatype: "newnote" } as LoadedEntryPluginDataExFile;
             return doc;
@@ -925,18 +952,17 @@ export class ConfigSync extends LiveSyncCommands {
         const fileA = await loadFile(dataA);
         const fileB = await loadFile(dataB);
         this._log(`Comparing: ${dataA.documentPath} <-> ${dataB.documentPath}`, LOG_LEVEL_VERBOSE);
-        if (!fileA || !fileB) {
+        if (!fileA || !fileB || fileA.filename !== filename || fileB.filename !== filename) {
             this._log(
                 `Could not load ${dataA.name} for comparison: ${!fileA ? dataA.term : ""}${!fileB ? dataB.term : ""}`,
                 LOG_LEVEL_NOTICE
             );
             return false;
         }
-        let path = stripAllPrefixes(fileA.path.split("/").slice(-1).join("/") as FilePath); // TODO:adjust
-        if (path.indexOf("%") !== -1) {
-            path = path.split("%")[1] as FilePath;
-        }
-        if (fileA.path.endsWith(".json")) {
+        // parseUnifiedPath has already split the V2 key at '%'. Use the member's basename for the dialogue
+        // and keep its full config-relative filename for the write.
+        const displayFilename = filename.split("/").pop() as FilePath;
+        if (filename.toLowerCase().endsWith(".json")) {
             return withLock(
                 "config:merge-data",
                 () =>
@@ -945,12 +971,13 @@ export class ConfigSync extends LiveSyncCommands {
                         // const docs = [docA, docB];
                         const modal = new JsonResolveModal(
                             this.app,
-                            path,
+                            displayFilename,
                             [fileA, fileB],
                             async (keep, result) => {
                                 if (result == null) return res(false);
                                 try {
-                                    res(await this.applyData(dataA, result));
+                                    // An empty JSON result reapplies the local member, as in the original merge dialogue.
+                                    res(await this.applyData(dataA, { filename, content: result || undefined }));
                                 } catch (ex) {
                                     this._log("Could not apply merged file");
                                     this._log(ex, LOG_LEVEL_VERBOSE);
@@ -983,98 +1010,117 @@ export class ConfigSync extends LiveSyncCommands {
             dmp.diff_charsToLines_(diff, diffMap.lineArray);
             dmp.diff_cleanupSemantic(diff);
             const diffResult: diff_result = {
-                left: { rev: "A", ...fileA, data: docAData },
-                right: { rev: "B", ...fileB, data: docBData },
+                left: { ...fileA, rev: "A", data: docAData },
+                right: { ...fileB, rev: "B", data: docBData },
                 diff: diff,
             };
-            // console.dir(diffResult);
-            const d = new ConflictResolveModal(this.app, path, diffResult, true, dataB.term);
-            d.open();
-            const ret = await d.waitForResult();
-            if (ret === CANCELLED) return false;
-            if (ret === LEAVE_TO_SUBSEQUENT) return false;
-            const resultContent = ret == "A" ? docAData : ret == "B" ? docBData : undefined;
-            if (resultContent) {
-                return await this.applyData(dataA, resultContent);
+            const modal = new ConflictResolveModal(this.app, displayFilename, diffResult, true, dataB.term);
+            modal.open();
+            // The shared conflict dialogue returns the revision to discard. 'Use Local' returns the peer revision.
+            const discardedRev = await modal.waitForResult();
+            let selected;
+            if (discardedRev === diffResult.right.rev) {
+                selected = fileA;
+            } else if (discardedRev === diffResult.left.rev) {
+                selected = fileB;
+            } else {
+                return false;
             }
-            return false;
+            // The diff is rendered as text. Save the selected member's original contents, including an empty file.
+            return await this.applyData(dataA, { filename, content: customisationFileContent(selected) });
         }
     }
-    async applyDataV2(data: PluginDataExDisplayV2, content?: string): Promise<boolean> {
+    private async writeCustomisationFile(
+        path: FilePath,
+        content: string | ArrayBuffer,
+        stat?: ConfigFileApplicationTarget["stat"]
+    ) {
+        if (!(await this.core.storageAccess.writeHiddenFileAuto(path, content, stat))) {
+            throw new LiveSyncError(`Could not write customisation file: ${path}`);
+        }
+    }
+
+    private async loadSetFiles(data: PluginDataExDisplayV2): Promise<LoadedEntryPluginDataExFile[]> {
+        const prefix = data.documentPath.slice(0, -".md".length) + "%";
+        const files: LoadedEntryPluginDataExFile[] = [];
+        // The catalogue can still be loading when the user applies a set. Read all saved members before writing.
+        // Member document IDs may be obfuscated. Match the selected device and item by their stored paths.
+        const entries = this.localDatabase.findEntries(ICXHeader, `${ICXHeader}\u{10ffff}`, { include_docs: true });
+        for await (const entry of entries) {
+            if (entry.deleted || entry._deleted || !entry.path.startsWith(prefix)) continue;
+            // Another separator makes the boundary between the set name and the filename ambiguous.
+            if (entry.path.includes("%", prefix.length)) {
+                continue;
+            }
+            const loaded = await this.localDatabase.getDBEntryFromMeta(entry);
+            // A V1 binder such as Slate%Night.md shares its path shape with a V2 Markdown member.
+            if (loaded && entry.path.endsWith(".md") && !getDocData(loaded.data).includes(DUMMY_END)) {
+                continue;
+            }
+            const file = loaded && (await this.createPluginDataExFileV2(entry.path, loaded));
+            if (!file) throw new LiveSyncError(`Could not load customisation file: ${entry.path}`);
+            files.push(file);
+        }
+        return files;
+    }
+
+    private getSetApplicationLockKey(data: Pick<IPluginDataExDisplay, "category" | "name">): string {
+        // Different source devices can write to the same receiving set. Identify the lock by its destination.
+        const name = this.isStorageInsensitive() ? data.name.toLowerCase() : data.name;
+        return `config:apply:${this.services.API.getAppID()}:${data.category}/${name}`;
+    }
+
+    private async applyUnlessSetBusy(data: IPluginDataExDisplay, apply: () => Promise<boolean>): Promise<boolean> {
+        if (!isCustomisationSet(data.category)) {
+            return apply();
+        }
+        return (await skipIfDuplicated(this.getSetApplicationLockKey(data), apply)) ?? false;
+    }
+
+    applyDataV2(data: PluginDataExDisplayV2): Promise<boolean> {
+        return this.applyUnlessSetBusy(data, () => this.applyFilesV2(data));
+    }
+
+    private async applyFilesV2(data: PluginDataExDisplayV2): Promise<boolean> {
         const baseDir = this.configDir;
         try {
-            if (content) {
-                // const dt = createBlob(content);
-                const filename = data.files[0].filename;
-                this._log(`Applying ${filename} of ${data.displayName || data.name}..`);
-                const path = `${baseDir}/${filename}` as FilePath;
+            const files = isCustomisationSet(data.category) ? await this.loadSetFiles(data) : [...data.files];
+            if (files.length === 0) return false;
+            const applyContent = createModificationHandler<
+                ConfigFileApplicationTarget,
+                LoadedEntryPluginDataExFile,
+                string | ArrayBuffer | undefined,
+                string | ArrayBuffer
+            >({
+                read: (target, file) =>
+                    file.datatype === "plain"
+                        ? this.core.storageAccess.readHiddenFileText(target.path)
+                        : this.core.storageAccess.readHiddenFileBinary(target.path),
+                onReadError: (ex, _path, file) => {
+                    this._log(`Could not read the file ${file.filename}`, LOG_LEVEL_VERBOSE);
+                    this._log(ex, LOG_LEVEL_VERBOSE);
+                    return undefined;
+                },
+                decode: customisationFileContent,
+                isSame: (oldData, content) => oldData !== undefined && isDocContentSame(oldData, content),
+                write: (target, content) => this.writeCustomisationFile(target.path, content, target.stat),
+            });
+            for (const f of files) {
+                const path = `${baseDir}/${f.filename}` as FilePath;
+                const target: ConfigFileApplicationTarget = {
+                    path,
+                    stat: { mtime: f.mtime, ctime: f.ctime },
+                };
+                this._log(`Applying ${f.filename} of ${data.displayName || data.name}..`);
                 await this.core.storageAccess.ensureDir(path);
-                // If the content has applied, modified time will be updated to the current time.
-                await this.core.storageAccess.writeHiddenFileAuto(path, content);
-                await this.storeCustomisationFileV2(path, this.services.setting.getDeviceAndVaultName());
-            } else {
-                const files = data.files;
-                const applyBinaryContent = createModificationHandler<
-                    ConfigFileApplicationTarget,
-                    LoadedEntryPluginDataExFile,
-                    ArrayBuffer,
-                    ArrayBuffer
-                >({
-                    read: (target) => this.core.storageAccess.readHiddenFileBinary(target.path),
-                    onReadError: (ex, _path, file) => {
-                        this._log(`Could not read the file ${file.filename}`, LOG_LEVEL_VERBOSE);
-                        this._log(ex, LOG_LEVEL_VERBOSE);
-                        return new ArrayBuffer(0);
-                    },
-                    decode: (file) => base64ToArrayBuffer(file.data),
-                    isSame: (oldData, content) => isDocContentSame(oldData, content),
-                    write: (target, content) =>
-                        this.core.storageAccess.writeHiddenFileAuto(target.path, content, target.stat),
-                });
-                const applyTextContent = createModificationHandler<
-                    ConfigFileApplicationTarget,
-                    LoadedEntryPluginDataExFile,
-                    string,
-                    string
-                >({
-                    read: (target) => this.core.storageAccess.readHiddenFileText(target.path),
-                    onReadError: (ex, _path, file) => {
-                        this._log(`Could not read the file ${file.filename}`, LOG_LEVEL_VERBOSE);
-                        this._log(ex, LOG_LEVEL_VERBOSE);
-                        return "";
-                    },
-                    decode: (file) => getDocData(file.data),
-                    isSame: (oldData, content) => isDocContentSame(oldData, content),
-                    write: (target, content) =>
-                        this.core.storageAccess.writeHiddenFileAuto(target.path, content, target.stat),
-                });
-                for (const f of files) {
-                    // If files have applied, modified time will be updated to the current time.
-                    const path = `${baseDir}/${f.filename}` as FilePath;
-                    const target: ConfigFileApplicationTarget = {
-                        path,
-                        stat: { mtime: f.mtime, ctime: f.ctime },
-                    };
-                    this._log(`Applying ${f.filename} of ${data.displayName || data.name}..`);
-                    // const contentEach = createBlob(f.data);
-                    await this.core.storageAccess.ensureDir(path);
 
-                    if (f.datatype == "newnote") {
-                        const result = await applyBinaryContent(target, f);
-                        if (result == "unchanged") {
-                            this._log(`The file ${f.filename} is already up-to-date`, LOG_LEVEL_VERBOSE);
-                            continue;
-                        }
-                    } else {
-                        const result = await applyTextContent(target, f);
-                        if (result == "unchanged") {
-                            this._log(`The file ${f.filename} is already up-to-date`, LOG_LEVEL_VERBOSE);
-                            continue;
-                        }
-                    }
-                    this._log(`Applied ${f.filename} of ${data.displayName || data.name}..`);
-                    await this.storeCustomisationFileV2(path, this.services.setting.getDeviceAndVaultName());
+                const result = await applyContent(target, f);
+                if (result === "unchanged") {
+                    this._log(`The file ${f.filename} is already up-to-date`, LOG_LEVEL_VERBOSE);
+                    continue;
                 }
+                this._log(`Applied ${f.filename} of ${data.displayName || data.name}..`);
+                await this.storeCustomisationFileV2(path, this.services.setting.getDeviceAndVaultName());
             }
         } catch (ex) {
             this._log(`Applying ${data.displayName || data.name}.. Failed`, LOG_LEVEL_NOTICE);
@@ -1083,37 +1129,38 @@ export class ConfigSync extends LiveSyncCommands {
         }
         return true;
     }
-    async applyData(data: IPluginDataExDisplay, content?: string): Promise<boolean> {
-        this._log(`Applying ${data.displayName || data.name}..`);
+    applyData(data: IPluginDataExDisplay, compared?: ComparedFile): Promise<boolean> {
+        return this.applyUnlessSetBusy(data, () => this.applySelectedFiles(data, compared));
+    }
 
-        if (data instanceof PluginDataExDisplayV2) {
-            return this.applyDataV2(data, content);
-        }
+    private async applySelectedFiles(data: IPluginDataExDisplay, compared?: ComparedFile): Promise<boolean> {
+        this._log(`Applying ${data.displayName || data.name}..`);
         const baseDir = this.configDir;
         try {
+            // A catalogue refresh while the dialogue is open can change the selected item's members.
+            if (compared && comparableFilename(data) !== compared.filename) return false;
+            if (data instanceof PluginDataExDisplayV2) {
+                if (compared?.content === undefined) return await this.applyFilesV2(data);
+                const path = `${baseDir}/${compared.filename}` as FilePath;
+                await this.core.storageAccess.ensureDir(path);
+                await this.writeCustomisationFile(path, compared.content);
+                await this.storeCustomisationFileV2(path, this.services.setting.getDeviceAndVaultName());
+                return true;
+            }
             if (!data.documentPath) throw new LiveSyncError("InternalError: Document path not exist");
             const dx = await this.localDatabase.getDBEntry(data.documentPath);
             if (dx == false) {
                 throw new LiveSyncError("Not found on database");
             }
             const loadedData = deserialize(getDocDataAsArray(dx.data), {}) as PluginDataEx;
+            if (!loadedData.files.length || (compared && comparableFilename(loadedData) !== compared.filename)) {
+                return false;
+            }
             for (const f of loadedData.files) {
-                this._log(`Applying ${f.filename} of ${data.displayName || data.name}..`);
-                try {
-                    // console.dir(f);
-                    const path = `${baseDir}/${f.filename}`;
-                    await this.core.storageAccess.ensureDir(path);
-                    if (!content) {
-                        const dt = decodeBinary(f.data);
-                        await this.core.storageAccess.writeHiddenFileAuto(path, dt);
-                    } else {
-                        await this.core.storageAccess.writeHiddenFileAuto(path, content);
-                    }
-                    this._log(`Applying ${f.filename} of ${data.displayName || data.name}.. Done`);
-                } catch (ex) {
-                    this._log(`Applying ${f.filename} of ${data.displayName || data.name}.. Failed`);
-                    this._log(ex, LOG_LEVEL_VERBOSE);
-                }
+                const path = `${baseDir}/${f.filename}` as FilePath;
+                await this.core.storageAccess.ensureDir(path);
+                await this.writeCustomisationFile(path, compared?.content ?? decodeBinary(f.data));
+                this._log(`Applied ${f.filename} of ${data.displayName || data.name}`, LOG_LEVEL_VERBOSE);
             }
             const uPath = `${baseDir}/${loadedData.files[0].filename}` as FilePath;
             await this.storeCustomizationFiles(uPath);

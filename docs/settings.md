@@ -855,6 +855,10 @@ When a saved setting changes whether a normal file can be reflected, LiveSync re
 
 Customisation Sync is a supported, advanced opt-in feature. Its current per-file implementation is covered by a two-Vault real-Obsidian workflow for snippets, configuration files, and plug-in files. Hidden File Sync is a separate feature with different setup, selection, and conflict behaviour; do not use both features to manage the same files.
 
+For safety, individual file comparison is disabled within a theme, a plug-in's main files, and its other files. Picking `main.js` on its own could leave the plug-in with a `manifest.json` from a different version. CSS snippets, individual JSON configuration files, and a plug-in's `data.json` can still be compared separately.
+
+To apply a set, select the source device and choose **✓** on its row. Customisation Sync writes each file saved in that set to the local Vault. While a set is being applied, further requests for the same set are skipped. Files found only on the receiving device, such as a plug-in's `styles.css`, stay in place.
+
 When both Customisation Sync and Hidden File Sync are enabled, **Selective** (including the default state for items without an explicit mode) and **Flagged Selective** stay under Customisation Sync and are not automatically modified by Hidden File Sync, while **Ignore** excludes the item from both features. Disabling Customisation Sync pauses those saved modes and returns matching hidden files to Hidden File Sync's own selectors.
 
 **Automatic** delegates an item's files to Hidden File Sync, where they remain subject to Hidden File Sync's target and ignore patterns (a Notice is shown when choosing Automatic if any files in the item are excluded by those patterns). Enable and initialise Hidden File Sync in **Sync Settings** on this device first, after reviewing its [target and ignore patterns](./tips/hidden-file-sync.md#review-the-file-selection). Choosing Automatic while Hidden File Sync is disabled displays a Notice and leaves the current mode unchanged. Existing Automatic assignments, including those imported from another device, remain saved while Hidden File Sync is disabled.

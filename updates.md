@@ -16,6 +16,11 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 - When a filename changes case while synchronisation is stopped and its origin cannot be confirmed, the conflict dialogue shows each spelling beside its revision. Choose a revision to keep its filename and content together. If both versions contain different text, **Concat both as…** opens a menu to choose the filename for the combined text. If the chosen name now refers to a different file, both versions remain available for review.
 - Automatic merges and **Concat both** keep the combined text in the original file when an older spelling now refers to a different file. Both versions stay available if sync exclusions prevent saving the combined text.
+- When comparing a CSS snippet, Customisation Sync now saves the selected device's version, including an empty snippet.
+- Applying theme and plug-in file sets from one device in Customisation Sync
+    - For safety, individual file comparison is disabled within themes and a plug-in's main or other file sets. Picking a script or stylesheet on its own could mix files from different versions.
+    - Select the source device and choose **✓** to apply its saved set. Binary files keep their original bytes, and files found only on the receiving device stay in place.
+    - Individual JSON settings, including a plug-in's `data.json`, can still be compared and merged.
 
 ### Improved
 

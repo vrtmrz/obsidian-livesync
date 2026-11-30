@@ -143,12 +143,8 @@
     async function applyData(data: IPluginDataExDisplay): Promise<boolean> {
         return await addOn.applyData(data);
     }
-    async function compareData(
-        docA: IPluginDataExDisplay,
-        docB: IPluginDataExDisplay,
-        compareEach = false
-    ): Promise<boolean> {
-        return await addOn.compareUsingDisplayData(docA, docB, compareEach);
+    async function compareData(local: IPluginDataExDisplay, remote: IPluginDataExDisplay): Promise<boolean> {
+        return await addOn.compareUsingDisplayData(local, remote);
     }
     async function deleteData(data: IPluginDataExDisplay): Promise<boolean> {
         return await addOn.deleteData(data);
