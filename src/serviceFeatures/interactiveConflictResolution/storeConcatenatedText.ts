@@ -1,16 +1,32 @@
 import type { DocumentID, FilePathWithPrefix, diff_result } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { DatabaseFileAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/DatabaseFileAccess";
 import type { IPathService } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
-import { haveMatchingRevisionPaths } from "@vrtmrz/livesync-commonlib/conflicts";
 import { getPathNormalizationVersion, type PathIdentitySettings } from "@vrtmrz/livesync-commonlib/settings";
+import { areRecordedRevisionPathsEquivalent } from "@/serviceFeatures/conflictResolution/revisionPaths";
 import { createMergedTextFile } from "@/serviceFeatures/conflictResolution/mergedText";
 import { canConcatFilenameConflict } from "./types";
 
-interface ConcatenationDependencies {
+/** Services needed to validate a destination and store the reviewed text. */
+export interface ConcatenationDependencies {
     databaseFileAccess: Pick<DatabaseFileAccess, "storeWithBaseRevision" | "storeWithLiveBaseRevision">;
     path: Pick<IPathService, "path2id">;
     currentSettings: () => Partial<PathIdentitySettings>;
 }
+
+/** Fixed save and target states used to distinguish path selection from a completed write. */
+export const ConcatenationStatuses = {
+    TARGET: {
+        SELECTED: "selected",
+        MATCHING_PATHS_REQUIRED: "matching-paths-required",
+        UNSUPPORTED_CONFLICT: "unsupported-conflict",
+        FILENAME_REVISION_UNAVAILABLE: "filename-revision-unavailable",
+        DIFFERENT_DOCUMENT: "different-document",
+    },
+    SAVE: {
+        SAVED: "saved",
+        DATABASE_WRITE_REFUSED: "database-write-refused",
+    },
+} as const;
 
 /**
  * Reasons to leave the reviewed revisions available for another choice.
@@ -20,21 +36,25 @@ interface ConcatenationDependencies {
  * - `different-document` includes the chosen path that now identifies another document.
  */
 type ConcatenationTargetRefusal =
-    | { status: "matching-paths-required" }
-    | { status: "unsupported-conflict" }
-    | { status: "filename-revision-unavailable" }
-    | { status: "different-document"; path: FilePathWithPrefix };
+    | { status: typeof ConcatenationStatuses.TARGET.MATCHING_PATHS_REQUIRED }
+    | { status: typeof ConcatenationStatuses.TARGET.UNSUPPORTED_CONFLICT }
+    | { status: typeof ConcatenationStatuses.TARGET.FILENAME_REVISION_UNAVAILABLE }
+    | { status: typeof ConcatenationStatuses.TARGET.DIFFERENT_DOCUMENT; path: FilePathWithPrefix };
 
 /** A path selected for the write, or the reason to leave both revisions available. */
-type ConcatenationTarget = { status: "selected"; path: FilePathWithPrefix } | ConcatenationTargetRefusal;
+type ConcatenationTarget =
+    | { status: typeof ConcatenationStatuses.TARGET.SELECTED; path: FilePathWithPrefix }
+    | ConcatenationTargetRefusal;
 
 /** Report a selection refusal, or the attempted path when the database rejected the write. */
 export type ConcatenationSaveRefusal =
     | ConcatenationTargetRefusal
-    | { status: "database-write-refused"; path: FilePathWithPrefix };
+    | { status: typeof ConcatenationStatuses.SAVE.DATABASE_WRITE_REFUSED; path: FilePathWithPrefix };
 
 /** Only a saved revision permits retirement of the reviewed right revision. */
-type StoreConcatenatedTextResult = ConcatenationSaveRefusal | { status: "saved"; path: FilePathWithPrefix };
+type StoreConcatenatedTextResult =
+    | ConcatenationSaveRefusal
+    | { status: typeof ConcatenationStatuses.SAVE.SAVED; path: FilePathWithPrefix };
 
 /**
  * Select the path under the current settings before writing.
@@ -49,38 +69,41 @@ async function selectConcatenationTarget(
     filenameRevision: string | undefined
 ): Promise<ConcatenationTarget> {
     const { left, right } = reviewed;
-    const pathVersion = getPathNormalizationVersion(dependencies.currentSettings());
+    const settings = dependencies.currentSettings();
     let targetPath: FilePathWithPrefix;
     if (filenameRevision === undefined) {
-        if (!left.path || !haveMatchingRevisionPaths(left.path, right.path, pathVersion)) {
-            return { status: "matching-paths-required" };
+        // This comparison validates the configured version even if either path is missing.
+        const pathsAreEquivalent = areRecordedRevisionPathsEquivalent(left.path, right.path, settings);
+        if (!left.path || !pathsAreEquivalent) {
+            return { status: ConcatenationStatuses.TARGET.MATCHING_PATHS_REQUIRED };
         }
         targetPath = left.path;
     } else {
+        const pathVersion = getPathNormalizationVersion(settings);
         if (!canConcatFilenameConflict(reviewed, pathVersion)) {
-            return { status: "unsupported-conflict" };
+            return { status: ConcatenationStatuses.TARGET.UNSUPPORTED_CONFLICT };
         }
         const selectedPath = [left, right].find((leaf) => leaf.rev === filenameRevision)?.path;
         if (!selectedPath) {
-            return { status: "filename-revision-unavailable" };
+            return { status: ConcatenationStatuses.TARGET.FILENAME_REVISION_UNAVAILABLE };
         }
         targetPath = selectedPath;
     }
 
     // The lookup already identifies this document. Derive an ID only for a different spelling.
     if (targetPath === filename) {
-        return { status: "selected", path: filename };
+        return { status: ConcatenationStatuses.TARGET.SELECTED, path: filename };
     }
     const targetDocumentId = await dependencies.path.path2id(targetPath);
     if (targetDocumentId === documentId) {
-        return { status: "selected", path: targetPath };
+        return { status: ConcatenationStatuses.TARGET.SELECTED, path: targetPath };
     }
 
     // Ordinary concatenation can keep the lookup path. An explicit filename must be honoured.
     if (filenameRevision === undefined) {
-        return { status: "selected", path: filename };
+        return { status: ConcatenationStatuses.TARGET.SELECTED, path: filename };
     }
-    return { status: "different-document", path: targetPath };
+    return { status: ConcatenationStatuses.TARGET.DIFFERENT_DOCUMENT, path: targetPath };
 }
 
 /**
@@ -98,7 +121,7 @@ export async function storeConcatenatedText(
     filenameRevision?: string
 ): Promise<StoreConcatenatedTextResult> {
     const target = await selectConcatenationTarget(dependencies, filename, documentId, reviewed, filenameRevision);
-    if (target.status !== "selected") {
+    if (target.status !== ConcatenationStatuses.TARGET.SELECTED) {
         // An unsuitable destination leaves both reviewed revisions available for another choice.
         return target;
     }
@@ -112,7 +135,7 @@ export async function storeConcatenatedText(
         savedRevision = await dependencies.databaseFileAccess.storeWithLiveBaseRevision(file, reviewed.left.rev);
     }
     if (savedRevision === false) {
-        return { status: "database-write-refused", path: target.path };
+        return { status: ConcatenationStatuses.SAVE.DATABASE_WRITE_REFUSED, path: target.path };
     }
-    return { status: "saved", path: target.path };
+    return { status: ConcatenationStatuses.SAVE.SAVED, path: target.path };
 }

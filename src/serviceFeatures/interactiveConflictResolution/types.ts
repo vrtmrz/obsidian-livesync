@@ -1,5 +1,6 @@
 import {
     CANCELLED,
+    EntryTypes,
     LEAVE_TO_SUBSEQUENT,
     type diff_result,
     type diff_result_leaf,
@@ -32,7 +33,7 @@ export type MergeDialogResult =
     | string;
 
 function isLivePlainTextLeaf(leaf: diff_result_leaf): boolean {
-    return !leaf.deleted && leaf.datatype === "plain";
+    return !leaf.deleted && leaf.datatype === EntryTypes.NOTE_PLAIN;
 }
 
 /** Whether two live plain-text leaves differ in content and in filename case within the same parent. */

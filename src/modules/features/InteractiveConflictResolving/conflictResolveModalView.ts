@@ -2,13 +2,16 @@ import { Platform } from "@/deps.ts";
 import { DIFF_DELETE, DIFF_EQUAL, DIFF_INSERT } from "diff-match-patch";
 import type { diff_result, FilePathWithPrefix } from "@vrtmrz/livesync-commonlib/compat/common/types";
 
+/** Labels and actions for the displayed revision pair, using the path identity captured when the dialogue was created. */
 export type ConflictResolveModalPresentation = {
     ordinaryManualMode: boolean;
     matchingPaths: boolean;
     showRevisionPaths: boolean;
-    hasCaseConflict: boolean;
+    /** The recorded paths differ only in case, including any parent directories. */
+    hasPathCaseDifference: boolean;
     leftRevisionName: string;
     rightRevisionName: string;
+    /** Filename selection requires two live text revisions with different content in the same directory. */
     canConcatFilenameCaseConflict: boolean;
 };
 
@@ -49,12 +52,12 @@ function appendVersionInfo(
 export function renderHeader(
     contentEl: HTMLElement,
     filename: FilePathWithPrefix,
-    hasCaseConflict: boolean,
+    hasPathCaseDifference: boolean,
     navigateDiff: (direction: "prev" | "next") => void
 ): HTMLSpanElement {
     const diffOptionsRow = contentEl.createDiv("");
     diffOptionsRow.addClass("diff-options-row");
-    diffOptionsRow.createSpan({ text: hasCaseConflict ? "Filename case differs" : filename });
+    diffOptionsRow.createSpan({ text: hasPathCaseDifference ? "Path case differs" : filename });
 
     const diffNavContainer = diffOptionsRow.createDiv("");
     diffNavContainer.addClass("diff-nav");

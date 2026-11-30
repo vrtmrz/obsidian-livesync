@@ -24,7 +24,7 @@ const content = {
     latestEdit: "Latest later edit\n",
     restart: "Restart recovery content\n",
 };
-const requireOrderedEventStore = process.env.E2E_OBSIDIAN_REQUIRE_ORDERED_EVENT_STORE === "true";
+const allowLegacyEventStore = process.env.E2E_OBSIDIAN_REQUIRE_ORDERED_EVENT_STORE === "false";
 
 /** Shared in-app probes and controlled read-failure injection; each evaluation resolves the current plug-in instance. */
 const evaluationHelpers = `
@@ -160,6 +160,7 @@ async function main(): Promise<void> {
             binary,
             cliBinary,
             vault,
+            artifactRoot: process.env.E2E_OBSIDIAN_ARTIFACT_ROOT,
             pluginStartup: initial ? undefined : "natural",
             pluginData: initial
                 ? {
@@ -353,6 +354,8 @@ async function main(): Promise<void> {
                 await isPending(${JSON.stringify(paths.restarted)}),
                 'The restart fixture read failure was not retained.');
             const orderedStoreAvailable=!!orderedEventStore()&&typeof orderedEventStore().load==='function';
+            require(${JSON.stringify(allowLegacyEventStore)}||orderedStoreAvailable,
+                'The local-file-retry check requires the ordered pending-event store. Set E2E_OBSIDIAN_REQUIRE_ORDERED_EVENT_STORE=false to compare an older artefact.');
             const persistedBatchKey=orderedStoreAvailable?await persistedBufferKeyFor(${JSON.stringify(paths.restarted)}):null;
             require(!orderedStoreAvailable||typeof persistedBatchKey==='string',
                 'The failed restart event was not present in a durable storageEventBuffer value.');
@@ -364,16 +367,6 @@ async function main(): Promise<void> {
                 orderedStoreAvailable,persistedBatchKey});
             `
         );
-        if (requireOrderedEventStore) {
-            assertEqual(
-                restartFailureObservation.orderedStoreAvailable,
-                true,
-                "The candidate run was expected to exercise the ordered pending-event store."
-            );
-            if (typeof restartFailureObservation.persistedBatchKey !== "string") {
-                throw new Error("The candidate run did not capture the persisted restart-event batch key.");
-            }
-        }
 
         await session!.app.stop();
         session = undefined;

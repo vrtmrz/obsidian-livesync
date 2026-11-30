@@ -27,10 +27,10 @@ import type { LogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib
 import type { LiveSyncEventHub } from "@vrtmrz/livesync-commonlib/context";
 import type { StorageAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/StorageAccess";
 import { EVENT_CONFLICT_CANCELLED } from "@vrtmrz/livesync-commonlib/compat/events/coreEvents";
-import { getPathNormalizationVersion, type PathIdentitySettings } from "@vrtmrz/livesync-commonlib/settings";
-import { haveMatchingRevisionPaths } from "@vrtmrz/livesync-commonlib/conflicts";
+import type { PathIdentitySettings } from "@vrtmrz/livesync-commonlib/settings";
+import { areRecordedRevisionPathsEquivalent } from "./revisionPaths";
+import { reflectSurvivingRevision } from "./reflectSurvivingRevision";
 import { NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
-import { parseDocumentPath, splitDocumentPath } from "@vrtmrz/livesync-commonlib/storage";
 import { isLockAcquired, withLock } from "octagonal-wheels/concurrency/lock";
 import diff_match_patch from "diff-match-patch";
 import { isPlainText } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
@@ -118,32 +118,7 @@ export function createConflictResolutionOperations(
             dependencies.log(`${title} ${path} is a plugin metadata file, no need to write to storage`, LOG_LEVEL_INFO);
             return AUTO_MERGED;
         }
-        const remaining = await dependencies.databaseFileAccess.fetchEntryMeta(path, undefined, true);
-        if (remaining === false) {
-            dependencies.log(`Could not read the resolved revision of ${path}`, LOG_LEVEL_NOTICE);
-            return MISSING_OR_ERROR;
-        }
-        // Prefer the spelling recorded on the surviving revision when the host can read it.
-        let storedPath: string | undefined;
-        if (remaining._rev && dependencies.databaseFileAccess.readRevisionPath) {
-            storedPath = await dependencies.databaseFileAccess.readRevisionPath(remaining._id, remaining._rev);
-        }
-        const documentPath = parseDocumentPath(storedPath || remaining.path || path);
-        // The lookup path already identifies this document. Only a different spelling needs an ID check.
-        if (documentPath !== path) {
-            const documentId = await dependencies.path.path2id(documentPath);
-            // Under case-sensitive IDs the old spelling may now identify another Vault file.
-            if (documentId !== remaining._id) {
-                dependencies.log(
-                    `Skipped writing '${documentPath}' because the document IDs differ.`,
-                    LOG_LEVEL_NOTICE
-                );
-                return MISSING_OR_ERROR;
-            }
-        }
-        const { path: filePath } = splitDocumentPath(documentPath);
-        if (!(await dependencies.fileHandler.dbToStorage(documentPath, filePath, true))) {
-            dependencies.log(`Could not write the resolved content to the storage: ${path}`, LOG_LEVEL_NOTICE);
+        if (!(await reflectSurvivingRevision(dependencies, path))) {
             return MISSING_OR_ERROR;
         }
         const level = subTitle.indexOf("same") !== -1 || !showNotice ? LOG_LEVEL_INFO : LOG_LEVEL_NOTICE;
@@ -189,11 +164,11 @@ export function createConflictResolutionOperations(
         const isSame = leftLeaf.data == rightLeaf.data && leftLeaf.deleted == rightLeaf.deleted;
         const isBinary = !isPlainText(path);
         const settings = dependencies.currentSettings();
-        const version = getPathNormalizationVersion(settings);
+        const recordedPathsAreEquivalent = areRecordedRevisionPathsEquivalent(leftLeaf.path, rightLeaf.path, settings);
         const alwaysNewer = settings.resolveConflictsByNewerFile;
         const canResolveByModificationTime = isSame || isBinary || alwaysNewer;
         // Leave a choice of recorded names to the user, even when a newer revision could be selected.
-        if (canResolveByModificationTime && haveMatchingRevisionPaths(leftLeaf.path, rightLeaf.path, version)) {
+        if (canResolveByModificationTime && recordedPathsAreEquivalent) {
             const result = compareMTime(leftLeaf.mtime, rightLeaf.mtime);
             let loser = leftLeaf;
             // If lMtime > rMtime.

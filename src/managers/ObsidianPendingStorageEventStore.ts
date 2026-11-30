@@ -1,6 +1,10 @@
-import { Logger, LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "octagonal-wheels/common/logger";
 import type { IDBKeyValueDatabase } from "@/common/KeyValueDBv2";
-import type { FileEventItem } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import {
+    LOG_LEVEL_NOTICE,
+    LOG_LEVEL_VERBOSE,
+    type FileEventItem,
+} from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type { IAPIService } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
 import type { FileEventItemSentinel } from "@vrtmrz/livesync-commonlib/compat/managers/StorageEventManager";
 import type {
     PendingStorageEventBuffer,
@@ -11,10 +15,14 @@ import { storageEventSnapshotKey } from "./storageEventSnapshot";
 const bufferPrefix = "storageEventBuffer/";
 const timestampBufferPrefix = `${bufferPrefix}t`;
 const keyPartWidth = 16;
+const timestampBufferSuffixPattern = new RegExp(`^(\\d{${keyPartWidth}})\\.\\d{${keyPartWidth}}$`);
 
 function getBufferTimestamp(key: string): number | undefined {
     // Only fixed-width timestamp/sequence keys seed the clock. Older buffer keys still load in key order.
-    const match = /^storageEventBuffer\/t(\d{16})\.\d{16}$/.exec(key);
+    if (!key.startsWith(timestampBufferPrefix)) {
+        return undefined;
+    }
+    const match = timestampBufferSuffixPattern.exec(key.slice(timestampBufferPrefix.length));
     if (!match) {
         return undefined;
     }
@@ -36,7 +44,10 @@ export class ObsidianPendingStorageEventStore implements PendingStorageEventStor
     private baseNow: number | undefined;
     private sequence = 0;
 
-    constructor(private readonly database: () => Pick<IDBKeyValueDatabase, "withStore" | "del">) {}
+    constructor(
+        private readonly database: () => Pick<IDBKeyValueDatabase, "withStore" | "del">,
+        private readonly api: Pick<IAPIService, "addLog">
+    ) {}
 
     private initializeBaseNow(maxPendingTimestamp: number | undefined): number {
         if (this.baseNow !== undefined) {
@@ -99,11 +110,14 @@ export class ObsidianPendingStorageEventStore implements PendingStorageEventStor
                     }
                 });
             } catch {
-                Logger("Could not remove the invalid legacy storage event snapshot.", LOG_LEVEL_VERBOSE);
+                this.api.addLog("Could not remove the invalid legacy storage event snapshot.", LOG_LEVEL_VERBOSE);
             }
             if (!this.reportedInvalidLegacySnapshot) {
                 this.reportedInvalidLegacySnapshot = true;
-                Logger("LiveSync ignored an unexpected item while restoring pending file changes.", LOG_LEVEL_NOTICE);
+                this.api.addLog(
+                    "LiveSync ignored an unexpected item while restoring pending file changes.",
+                    LOG_LEVEL_NOTICE
+                );
             }
         }
         return buffers;

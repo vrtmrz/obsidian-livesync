@@ -1,7 +1,6 @@
 import { promptText } from "@vrtmrz/obsidian-plugin-kit";
-import { Logger } from "@vrtmrz/livesync-commonlib/compat/common/logger";
 import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import type { ISettingService } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
+import type { IAPIService, ISettingService } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
 import { EVENT_PLUGIN_UNLOADED } from "@/common/events";
 import { $msg } from "@/common/translation";
 import type { ButtonComponent } from "@/deps.ts";
@@ -12,6 +11,7 @@ const activeSuffixChanges = new WeakSet<ObsidianLiveSyncSettingTab>();
 
 async function saveDatabaseSuffix(
     settingService: Pick<ISettingService, "currentSettings" | "saveSettingData">,
+    api: Pick<IAPIService, "addLog">,
     suffix: string
 ): Promise<boolean> {
     const previousSettings = settingService.currentSettings();
@@ -26,11 +26,11 @@ async function saveDatabaseSuffix(
         if (activeSettings.additionalSuffixOfDatabaseName === suffix) {
             activeSettings.additionalSuffixOfDatabaseName = previousSuffix;
         }
-        Logger(
+        api.addLog(
             $msg("Could not save the Database suffix. Check the log for details, then try again."),
             LOG_LEVEL_NOTICE
         );
-        Logger(error, LOG_LEVEL_VERBOSE);
+        api.addLog(error, LOG_LEVEL_VERBOSE);
         return false;
     }
 }
@@ -70,7 +70,7 @@ export function addDatabaseSuffixSetting(tab: ObsidianLiveSyncSettingTab, parent
             if (controller.signal.aborted || suffix === null) return;
             if (suffix === (settingService.currentSettings().additionalSuffixOfDatabaseName ?? "")) return;
 
-            if (!(await saveDatabaseSuffix(settingService, suffix))) {
+            if (!(await saveDatabaseSuffix(settingService, tab.services.API, suffix))) {
                 retrySuffix = suffix;
                 return;
             }

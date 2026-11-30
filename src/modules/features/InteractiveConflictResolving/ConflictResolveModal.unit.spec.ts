@@ -386,19 +386,24 @@ describe("ConflictResolveModal result lifecycle", () => {
     });
 
     it("reads current path identity settings when each dialogue is created", () => {
-        let version: 0 | 1 = 0;
-        const readPathIdentitySettings = vi.fn(() => ({ pathNormalizationVersion: version }));
-        const createDialogue = createConflictResolveDialogueFactory(new App(), readPathIdentitySettings);
+        const settingService = {
+            pathNormalizationVersion: 0 as 0 | 1,
+            currentSettings() {
+                return { pathNormalizationVersion: this.pathNormalizationVersion };
+            },
+        };
+        const readSettings = vi.spyOn(settingService, "currentSettings");
+        const createDialogue = createConflictResolveDialogueFactory(new App(), settingService);
         const result = filenameConflict({
             leftPath: "K.md" as FilePathWithPrefix,
             rightPath: "\u212a.md" as FilePathWithPrefix,
             datatype: "plain",
         });
         const firstDialogue = createDialogue("first-dialogue.md" as FilePathWithPrefix, result);
-        version = 1;
+        settingService.pathNormalizationVersion = 1;
         const secondDialogue = createDialogue("second-dialogue.md" as FilePathWithPrefix, result);
 
-        expect(readPathIdentitySettings).toHaveBeenCalledTimes(2);
+        expect(readSettings).toHaveBeenCalledTimes(2);
 
         firstDialogue.onOpen();
         secondDialogue.onOpen();
@@ -592,6 +597,25 @@ describe("ConflictResolveModal result lifecycle", () => {
         expect(ui.createdButtons).toContain("Use Rev 2-123456");
         expect(ui.createdButtons).toContain("Use Rev 3-abcdef");
         expect(ui.createdButtons).not.toContain("Concat both as…");
+    });
+
+    it("shows a path case difference and both recorded paths when only the directory case differs", () => {
+        const result = filenameConflict({
+            leftPath: "Folder/Note.md" as FilePathWithPrefix,
+            rightPath: "folder/Note.md" as FilePathWithPrefix,
+            datatype: "plain",
+        });
+        const modal = new ConflictResolveModal({} as never, result.left.path!, result);
+        const ui = modalUI(modal);
+
+        modal.onOpen();
+
+        expect(ui.createdElements.map((node) => node.text)).toContain("Path case differs");
+        expect(
+            ui.createdElements.filter((node) => hasClass(node.cls, "conflict-version-path")).map((node) => node.text)
+        ).toEqual([result.left.path, result.right.path]);
+        expect(ui.createdButtons).not.toContain("Concat both as…");
+        modal.close();
     });
 
     it("keeps ordinary Concat both for matching filenames", async () => {

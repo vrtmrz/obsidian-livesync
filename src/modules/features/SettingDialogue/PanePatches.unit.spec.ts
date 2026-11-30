@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SETTINGS, LOG_LEVEL_NOTICE } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import { DEFAULT_SETTINGS, LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { createLiveSyncEventHub } from "@vrtmrz/livesync-commonlib/context";
 import { promptText } from "@vrtmrz/obsidian-plugin-kit";
 import { EVENT_PLUGIN_UNLOADED } from "@/common/events";
@@ -114,12 +114,14 @@ function createSettingsTab(suffix = "old") {
     const currentSettings = vi.fn(() => activeSettings);
     const initialiseDatabase = vi.fn(async () => false);
     const performRestart = vi.fn();
+    const API = { addLog: vi.fn() };
     const core = {
         get settings() {
             return activeSettings;
         },
         services: {
             context: { events },
+            API,
             setting: { currentSettings, saveSettingData, getDeviceAndVaultName: () => "", syncGuardSettings: {} },
             appLifecycle: { performRestart },
             databaseEvents: { initialiseDatabase },
@@ -131,6 +133,7 @@ function createSettingsTab(suffix = "old") {
     return {
         tab,
         settings,
+        API,
         saveSettingData,
         initialiseDatabase,
         performRestart,
@@ -278,9 +281,10 @@ describe("panePatches", () => {
     });
 
     it("keeps the previous suffix active and lets the user retry a failed save", async () => {
-        const { tab, settings, saveSettingData, initialiseDatabase, performRestart } = createSettingsTab();
+        const { tab, settings, API, saveSettingData, initialiseDatabase, performRestart } = createSettingsTab();
         const click = renderSuffixControl(tab);
-        saveSettingData.mockRejectedValueOnce(new Error("settings could not be saved"));
+        const failure = new Error("settings could not be saved");
+        saveSettingData.mockRejectedValueOnce(failure);
         vi.mocked(promptText).mockResolvedValueOnce("new").mockResolvedValueOnce("new");
 
         await expect(click()).resolves.toBeUndefined();
@@ -290,7 +294,12 @@ describe("panePatches", () => {
         expect(saveSettingData).toHaveBeenCalledOnce();
         expect(initialiseDatabase).not.toHaveBeenCalled();
         expect(performRestart).not.toHaveBeenCalled();
-        expect(paneHarness.logger).toHaveBeenCalledWith(expect.stringContaining("try again"), LOG_LEVEL_NOTICE);
+        expect(API.addLog.mock.calls).toEqual([
+            [expect.stringContaining("try again"), LOG_LEVEL_NOTICE],
+            [failure, LOG_LEVEL_VERBOSE],
+        ]);
+        expect(API.addLog.mock.contexts).toEqual([API, API]);
+        expect(paneHarness.logger).not.toHaveBeenCalled();
         expect(paneHarness.button.setDisabled).toHaveBeenLastCalledWith(false);
 
         await click();

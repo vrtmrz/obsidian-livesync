@@ -231,10 +231,9 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
                 useOfflineScanner(core);
                 useRedFlagFeatures(core);
                 useCheckRemoteSize(core);
-                const settingService = core.services.setting;
                 useInteractiveConflictResolutionFeature(
                     core,
-                    createConflictResolveDialogueFactory(this.app, settingService.currentSettings.bind(settingService))
+                    createConflictResolveDialogueFactory(this.app, serviceHub.setting)
                 );
                 const compatibilityReview = useCompatibilityReview(
                     core,

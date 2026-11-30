@@ -1,10 +1,8 @@
 import {
     CANCELLED,
-    LEAVE_TO_SUBSEQUENT,
     LOG_LEVEL_INFO,
     LOG_LEVEL_NOTICE,
     LOG_LEVEL_VERBOSE,
-    MISSING_OR_ERROR,
     type DocumentID,
     type FilePathWithPrefix,
     type LoadedEntry,
@@ -27,46 +25,21 @@ import { fireAndForget } from "octagonal-wheels/promises";
 import { withLock } from "octagonal-wheels/concurrency/lock";
 import { withCancellation } from "octagonal-wheels/concurrency/cancellation";
 import { withScope } from "octagonal-wheels/resource/scope";
-import { ContentReadError, NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
+import { NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
 import { EVENT_CONFLICT_CANCELLED, EVENT_ON_UNRESOLVED_ERROR } from "@/common/events.ts";
 import { $msg } from "@/common/translation.ts";
 import { stripAllPrefixes } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
 import type { LogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
-import { type ConcatenationSaveRefusal, storeConcatenatedText } from "./storeConcatenatedText";
+import { applyDialogueSelection } from "./applyDialogueSelection";
 import {
     POSTPONED,
-    type ConcatFilenameConflictResult,
     type ConflictResolveDialogue,
     type ConflictResolveDialogueFactory,
     type MergeDialogResult,
 } from "./types";
 
-function isConcatFilenameConflictResult(result: MergeDialogResult): result is ConcatFilenameConflictResult {
-    return (
-        typeof result === "object" &&
-        result !== null &&
-        "concatWithFilenameFrom" in result &&
-        typeof result.concatWithFilenameFrom === "string"
-    );
-}
-
 function hasReviewedRevisionPair(doc: Pick<LoadedEntry, "_rev" | "_conflicts">, reviewed: diff_result): boolean {
     return doc._rev === reviewed.left.rev && doc._conflicts?.includes(reviewed.right.rev) === true;
-}
-
-function getConcatenationRefusalMessage(refusal: ConcatenationSaveRefusal, filename: FilePathWithPrefix): string {
-    switch (refusal.status) {
-        case "matching-paths-required":
-            return `Merge: Concat both requires matching recorded filenames for ${filename}`;
-        case "unsupported-conflict":
-            return `Merge: Cannot concatenate this filename conflict for ${filename}`;
-        case "filename-revision-unavailable":
-            return `Merge: Choose a displayed revision to name the concatenated file for ${filename}`;
-        case "different-document":
-            return `Saving as '${refusal.path}' would write to a different file under the current settings. Both versions are still available for review.`;
-        case "database-write-refused":
-            return `Could not save the combined text for '${refusal.path}'.`;
-    }
 }
 
 export interface InteractiveConflictResolutionOperationsDependencies {
@@ -189,71 +162,6 @@ export function createInteractiveConflictResolutionOperations(
         return await dependencies.conflict.ensureAllProcessed();
     };
 
-    const applyConcatenation = async (
-        filename: FilePathWithPrefix,
-        documentId: DocumentID,
-        reviewed: diff_result,
-        filenameRevision?: string
-    ): Promise<boolean> => {
-        // Save the combined text before retiring either revision.
-        const result = await storeConcatenatedText(dependencies, filename, documentId, reviewed, filenameRevision);
-        if (result.status !== "saved") {
-            dependencies.log(getConcatenationRefusalMessage(result, filename), LOG_LEVEL_NOTICE);
-            return false;
-        }
-        // Retiring the right revision also reflects the result to the Vault when it resolves the final conflict.
-        const { path: targetPath } = result;
-
-        const deletionResult = await dependencies.conflict
-            .resolveByDeletingRevision(filename, reviewed.right.rev, "UI Concatenated")
-            .catch((error: unknown) => {
-                // The combined text was saved. A local database read can still interrupt cleanup or Vault reflection.
-                if (!(error instanceof ContentReadError) || !error.failure.resources.includes("local-database")) {
-                    throw error;
-                }
-                dependencies.log(error, LOG_LEVEL_VERBOSE);
-                return MISSING_OR_ERROR;
-            });
-        if (deletionResult === MISSING_OR_ERROR) {
-            dependencies.log(
-                `The text was combined. However, '${targetPath}' may still show an earlier version. Please check the file and any remaining conflicts.`,
-                LOG_LEVEL_NOTICE
-            );
-            return false;
-        }
-        return true;
-    };
-
-    const applyDialogueSelection = async (
-        filename: FilePathWithPrefix,
-        documentId: DocumentID,
-        reviewed: diff_result,
-        selection: MergeDialogResult
-    ): Promise<boolean> => {
-        if (selection === LEAVE_TO_SUBSEQUENT) {
-            return await applyConcatenation(filename, documentId, reviewed);
-        }
-        if (isConcatFilenameConflictResult(selection)) {
-            return await applyConcatenation(filename, documentId, reviewed, selection.concatWithFilenameFrom);
-        }
-        if (typeof selection !== "string" || (selection !== reviewed.left.rev && selection !== reviewed.right.rev)) {
-            const unexpected = typeof selection === "string" ? selection : typeof selection;
-            dependencies.log(`Merge: Something went wrong: ${filename}, (${unexpected})`, LOG_LEVEL_NOTICE);
-            return false;
-        }
-        // A direct selection returns the revision to delete.
-        const deletionResult = await dependencies.conflict.resolveByDeletingRevision(
-            filename,
-            selection,
-            "UI Selected"
-        );
-        if (deletionResult === MISSING_OR_ERROR) {
-            dependencies.log(`Merge: Something went wrong: ${filename}, (${selection})`, LOG_LEVEL_NOTICE);
-            return false;
-        }
-        return true;
-    };
-
     const resolveByUserInteraction = async (
         filename: FilePathWithPrefix,
         conflictCheckResult: diff_result
@@ -342,7 +250,14 @@ export function createInteractiveConflictResolutionOperations(
                     await dependencies.conflict.queueCheckFor(filename);
                     return false;
                 }
-                if (!(await applyDialogueSelection(filename, currentDoc._id, conflictCheckResult, selected))) {
+                const selectionApplied = await applyDialogueSelection(
+                    dependencies,
+                    filename,
+                    currentDoc._id,
+                    conflictCheckResult,
+                    selected
+                );
+                if (!selectionApplied) {
                     return false;
                 }
                 // Synchronise if enabled, then check whether another conflict remains.

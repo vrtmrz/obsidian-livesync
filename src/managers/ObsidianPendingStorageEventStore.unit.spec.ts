@@ -1,14 +1,13 @@
 import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Logger, LOG_LEVEL_NOTICE } from "octagonal-wheels/common/logger";
 import { IDBKeyValueDatabase } from "@/common/KeyValueDBv2";
 import { ObsidianPendingStorageEventStore } from "./ObsidianPendingStorageEventStore";
-import type { FileEventItem, FilePath } from "@vrtmrz/livesync-commonlib/compat/common/types";
-
-vi.mock(import("octagonal-wheels/common/logger"), async (importOriginal) => ({
-    ...(await importOriginal()),
-    Logger: vi.fn(),
-}));
+import {
+    LOG_LEVEL_NOTICE,
+    LOG_LEVEL_VERBOSE,
+    type FileEventItem,
+    type FilePath,
+} from "@vrtmrz/livesync-commonlib/compat/common/types";
 
 const legacyKey = "storage-event-manager-snapshot";
 const bufferPrefix = "storageEventBuffer/";
@@ -24,7 +23,8 @@ function setup() {
     const name = `pending-storage-event-buffer-${++nextDatabase}`;
     const database = new IDBKeyValueDatabase(name);
     databases.push(database);
-    return { name, database, store: new ObsidianPendingStorageEventStore(() => database) };
+    const API = { addLog: vi.fn() };
+    return { name, database, API, store: new ObsidianPendingStorageEventStore(() => database, API) };
 }
 
 function changed(path: string): FileEventItem {
@@ -51,7 +51,7 @@ describe("Obsidian pending storage event buffers", () => {
         await database.close();
 
         const reopened = new IDBKeyValueDatabase(name);
-        const reader = new ObsidianPendingStorageEventStore(() => reopened);
+        const reader = new ObsidianPendingStorageEventStore(() => reopened, { addLog: vi.fn() });
         try {
             await expect(reader.load()).resolves.toEqual([
                 { key: legacyKey, events: legacy },
@@ -73,27 +73,26 @@ describe("Obsidian pending storage event buffers", () => {
     it.each([null, undefined, { events: [] }])(
         "discards invalid legacy value %j and restores the new queue",
         async (invalid) => {
-            const { database, store } = setup();
+            const { database, API, store } = setup();
             const events = [changed("new.md")];
             const key = await store.append(events);
             await database.set(legacyKey, invalid);
-            vi.mocked(Logger).mockClear();
 
             await expect(store.load()).resolves.toEqual([{ key, events }]);
             expect(await database.keys(legacyKey)).toEqual([]);
             await expect(store.load()).resolves.toEqual([{ key, events }]);
-            expect(vi.mocked(Logger).mock.calls.filter(([, level]) => level === LOG_LEVEL_NOTICE)).toEqual([
+            expect(API.addLog.mock.calls.filter(([, level]) => level === LOG_LEVEL_NOTICE)).toEqual([
                 [ignoredItemNotice, LOG_LEVEL_NOTICE],
             ]);
+            expect(API.addLog.mock.contexts).toEqual([API]);
         }
     );
 
     it("continues restoration and only reports once if cleaning up the invalid legacy record fails", async () => {
-        const { database, store } = setup();
+        const { database, API, store } = setup();
         const events = [changed("new.md")];
         const key = await store.append(events);
         await database.set(legacyKey, "invalid");
-        vi.mocked(Logger).mockClear();
         const deleteRecord = IDBObjectStore.prototype.delete;
         const abortDelete = vi.spyOn(IDBObjectStore.prototype, "delete").mockImplementation(function (
             this: IDBObjectStore,
@@ -110,9 +109,11 @@ describe("Obsidian pending storage event buffers", () => {
             abortDelete.mockRestore();
         }
         expect(await database.get(legacyKey)).toBe("invalid");
-        expect(vi.mocked(Logger).mock.calls.filter(([, level]) => level === LOG_LEVEL_NOTICE)).toEqual([
+        expect(API.addLog.mock.calls.filter(([, level]) => level === LOG_LEVEL_NOTICE)).toEqual([
             [ignoredItemNotice, LOG_LEVEL_NOTICE],
         ]);
+        expect(API.addLog.mock.calls.filter(([, level]) => level === LOG_LEVEL_VERBOSE)).toHaveLength(2);
+        expect(API.addLog.mock.contexts).toEqual([API, API, API]);
     });
 
     it("preserves the legacy record if it becomes a valid array before cleanup", async () => {
@@ -138,7 +139,8 @@ describe("Obsidian pending storage event buffers", () => {
         const first = setup();
         const replacement = setup();
         let current = first.database;
-        const store = new ObsidianPendingStorageEventStore(() => current);
+        const API = { addLog: vi.fn() };
+        const store = new ObsidianPendingStorageEventStore(() => current, API);
         const oldEvents = [changed("old.md")];
         const oldKey = await store.append(oldEvents);
 
@@ -191,7 +193,7 @@ describe("Obsidian pending storage event buffers", () => {
         await database.close();
         const reopened = new IDBKeyValueDatabase(name);
         databases.push(reopened);
-        const reader = new ObsidianPendingStorageEventStore(() => reopened);
+        const reader = new ObsidianPendingStorageEventStore(() => reopened, { addLog: vi.fn() });
         await expect(reader.load()).resolves.toEqual([
             { key, events: first },
             { key: mixedKey, events },
@@ -229,7 +231,7 @@ describe("Obsidian pending storage event buffers", () => {
         const first = setup();
         const replacement = setup();
         let current = first.database;
-        const store = new ObsidianPendingStorageEventStore(() => current);
+        const store = new ObsidianPendingStorageEventStore(() => current, { addLog: vi.fn() });
         const now = vi.spyOn(Date, "now").mockReturnValue(1000);
         try {
             const oldKey = await store.append([changed("old.md")]);
@@ -257,7 +259,7 @@ describe("Obsidian pending storage event buffers", () => {
 
         const reopened = new IDBKeyValueDatabase(name);
         databases.push(reopened);
-        const store = new ObsidianPendingStorageEventStore(() => reopened);
+        const store = new ObsidianPendingStorageEventStore(() => reopened, { addLog: vi.fn() });
         const now = vi.spyOn(Date, "now").mockReturnValue(500);
         try {
             await expect(store.load()).resolves.toEqual([

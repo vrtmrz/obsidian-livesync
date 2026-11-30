@@ -19,6 +19,7 @@ import { EVENT_CONFLICT_CANCELLED, EVENT_PLUGIN_UNLOADED } from "@vrtmrz/livesyn
 import { NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
 import type { FileNameReadOptions } from "@vrtmrz/livesync-commonlib/storage";
 import type { IAPIService } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
+import type { PathIdentitySettings } from "@vrtmrz/livesync-commonlib/settings";
 import {
     createInstanceLogFunction,
     MARK_LOG_SEPARATOR,
@@ -27,6 +28,7 @@ import {
 import type { ConflictResolutionHost } from "./index";
 import { createConflictResolutionOperations, useConflictResolutionFeature } from "./index";
 import type { ConflictResolutionOperationsDependencies } from "./operations";
+import { areRecordedRevisionPathsEquivalent } from "./revisionPaths";
 
 type TryAutoMerge = ReturnType<ConflictResolutionOperationsDependencies["localDatabase"]>["tryAutoMerge"];
 type StoreWithBaseRevision = ConflictResolutionOperationsDependencies["databaseFileAccess"]["storeWithBaseRevision"];
@@ -195,6 +197,27 @@ function createOperationsHarness() {
         replicateUnattendedByEvent,
     };
 }
+
+describe("recorded revision path identity", () => {
+    it("uses the legacy exact spelling when the setting is absent", () => {
+        expect(areRecordedRevisionPathsEquivalent("K.md", "K.md", {})).toBe(false);
+    });
+
+    it("uses NFC while preserving case for path identity version 1", () => {
+        expect(areRecordedRevisionPathsEquivalent("K.md", "K.md", { pathNormalizationVersion: 1 })).toBe(true);
+        expect(areRecordedRevisionPathsEquivalent("Note.md", "note.md", { pathNormalizationVersion: 1 })).toBe(
+            false
+        );
+    });
+
+    it("returns false for missing paths and rejects unsupported versions", () => {
+        expect(areRecordedRevisionPathsEquivalent(undefined, "Note.md", {})).toBe(false);
+        const unsupportedSettings = { pathNormalizationVersion: 2 } as unknown as Partial<PathIdentitySettings>;
+        expect(() => areRecordedRevisionPathsEquivalent(undefined, undefined, unsupportedSettings)).toThrow(
+            "Unsupported path normalisation version: 2"
+        );
+    });
+});
 
 describe("conflict resolution serviceFeature", () => {
     it("declares a borrowed logger and only the services used by conflict resolution", () => {
@@ -461,6 +484,31 @@ describe("conflict resolution serviceFeature", () => {
             }
         }
     );
+
+    it("rejects unsupported path identity versions when timestamp resolution is ineligible", async () => {
+        const harness = createOperationsHarness();
+        const path = "different-content.md" as FilePathWithPrefix;
+        const leftLeaf = leaf("2-left", "Left content", 1000, path);
+        const rightLeaf = leaf("2-right", "Right content", 2000, path);
+        harness.tryAutoMerge.mockResolvedValue({
+            leftRev: leftLeaf.rev,
+            rightRev: rightLeaf.rev,
+            leftLeaf,
+            rightLeaf,
+        });
+        const operations = createConflictResolutionOperations({
+            ...harness.dependencies,
+            currentSettings: (() => ({
+                ...harness.dependencies.currentSettings(),
+                pathNormalizationVersion: 2,
+            })) as unknown as ConflictResolutionOperationsDependencies["currentSettings"],
+        });
+
+        await expect(operations.checkConflictAndPerformAutoMerge(path)).rejects.toThrow(
+            "Unsupported path normalisation version: 2"
+        );
+        expect(harness.resolveByDeletingRevision).not.toHaveBeenCalled();
+    });
 
     it("reflects the latest surviving revision using its stored spelling", async () => {
         const harness = createOperationsHarness();

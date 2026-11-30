@@ -41,6 +41,7 @@ function revisionNames(leftRevision: string, rightRevision: string): [string, st
     return [`Rev ${labelsCollide ? leftRevision : leftDisplay}`, `Rev ${labelsCollide ? rightRevision : rightDisplay}`];
 }
 
+/** Presentation overrides for read-only comparisons and customisation pickers, and the path identity for this comparison. */
 export type ConflictResolveModalOptions = Partial<PathIdentitySettings> & {
     readOnly?: boolean;
     title?: string;
@@ -51,10 +52,10 @@ export type ConflictResolveModalOptions = Partial<PathIdentitySettings> & {
 /** Create ordinary conflict modals using the current path identity setting for each new comparison. */
 export function createConflictResolveDialogueFactory(
     app: App,
-    readPathIdentitySettings: () => Pick<PathIdentitySettings, "pathNormalizationVersion">
+    settingService: { currentSettings(): Pick<PathIdentitySettings, "pathNormalizationVersion"> }
 ): (filename: FilePathWithPrefix, conflictCheckResult: diff_result) => ConflictResolveModal {
     return (filename, conflictCheckResult) => {
-        const { pathNormalizationVersion } = readPathIdentitySettings();
+        const { pathNormalizationVersion } = settingService.currentSettings();
         return new ConflictResolveModal(app, filename, conflictCheckResult, undefined, undefined, {
             pathNormalizationVersion,
         });
@@ -153,7 +154,7 @@ export class ConflictResolveModal extends Modal {
         this.diffNavIndicator = renderHeader(
             contentEl,
             this.filename,
-            presentation.hasCaseConflict,
+            presentation.hasPathCaseDifference,
             (direction) => this.navigateDiff(direction)
         );
         this.diffView = renderDiff(contentEl, this.result);
@@ -175,7 +176,7 @@ export class ConflictResolveModal extends Modal {
             ordinaryManualMode,
             matchingPaths,
             showRevisionPaths: ordinaryManualMode && !matchingPaths,
-            hasCaseConflict:
+            hasPathCaseDifference:
                 ordinaryManualMode && hasFilenameCaseConflict(left.path, right.path, this.pathNormalizationVersion),
             leftRevisionName,
             rightRevisionName,

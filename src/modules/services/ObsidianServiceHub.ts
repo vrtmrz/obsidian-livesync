@@ -146,6 +146,6 @@ export class ObsidianServiceHub extends InjectableServiceHub<ObsidianServiceCont
         } satisfies Required<ServiceInstances<ObsidianServiceContext>>;
 
         super(context, serviceInstancesToInit);
-        this.pendingEventStore = new ObsidianPendingStorageEventStore(() => keyValueDB.kvDB);
+        this.pendingEventStore = new ObsidianPendingStorageEventStore(() => keyValueDB.kvDB, API);
     }
 }
