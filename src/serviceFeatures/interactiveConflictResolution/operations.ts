@@ -32,7 +32,7 @@ import { EVENT_CONFLICT_CANCELLED, EVENT_ON_UNRESOLVED_ERROR } from "@/common/ev
 import { $msg } from "@/common/translation.ts";
 import { stripAllPrefixes } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
 import type { LogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
-import { storeConcatenatedText } from "./storeConcatenatedText";
+import { type ConcatenationSaveRefusal, storeConcatenatedText } from "./storeConcatenatedText";
 import {
     POSTPONED,
     type ConcatFilenameConflictResult,
@@ -52,6 +52,21 @@ function isConcatFilenameConflictResult(result: MergeDialogResult): result is Co
 
 function hasReviewedRevisionPair(doc: Pick<LoadedEntry, "_rev" | "_conflicts">, reviewed: diff_result): boolean {
     return doc._rev === reviewed.left.rev && doc._conflicts?.includes(reviewed.right.rev) === true;
+}
+
+function getConcatenationRefusalMessage(refusal: ConcatenationSaveRefusal, filename: FilePathWithPrefix): string {
+    switch (refusal.status) {
+        case "matching-paths-required":
+            return `Merge: Concat both requires matching recorded filenames for ${filename}`;
+        case "unsupported-conflict":
+            return `Merge: Cannot concatenate this filename conflict for ${filename}`;
+        case "filename-revision-unavailable":
+            return `Merge: Choose a displayed revision to name the concatenated file for ${filename}`;
+        case "different-document":
+            return `Saving as '${refusal.path}' would write to a different file under the current settings. Both versions are still available for review.`;
+        case "database-write-refused":
+            return `Could not save the combined text for '${refusal.path}'.`;
+    }
 }
 
 export interface InteractiveConflictResolutionOperationsDependencies {
@@ -88,6 +103,7 @@ export interface InteractiveConflictResolutionOperations {
     readonly scanStartupIssues: () => Promise<boolean>;
 }
 
+/** Coordinate the conflict dialogues, postponed files, and manual revisions for this plug-in instance. */
 export function createInteractiveConflictResolutionOperations(
     dependencies: InteractiveConflictResolutionOperationsDependencies
 ): InteractiveConflictResolutionOperations {
@@ -177,14 +193,21 @@ export function createInteractiveConflictResolutionOperations(
         filename: FilePathWithPrefix,
         documentId: DocumentID,
         reviewed: diff_result,
-        filenameRevision: string | undefined
+        filenameRevision?: string
     ): Promise<boolean> => {
-        const targetPath = await storeConcatenatedText(dependencies, filename, documentId, reviewed, filenameRevision);
-        if (targetPath === undefined) return false;
+        // Save the combined text before retiring either revision.
+        const result = await storeConcatenatedText(dependencies, filename, documentId, reviewed, filenameRevision);
+        if (result.status !== "saved") {
+            dependencies.log(getConcatenationRefusalMessage(result, filename), LOG_LEVEL_NOTICE);
+            return false;
+        }
+        // Retiring the right revision also reflects the result to the Vault when it resolves the final conflict.
+        const { path: targetPath } = result;
 
         const deletionResult = await dependencies.conflict
             .resolveByDeletingRevision(filename, reviewed.right.rev, "UI Concatenated")
             .catch((error: unknown) => {
+                // The combined text was saved. A local database read can still interrupt cleanup or Vault reflection.
                 if (!(error instanceof ContentReadError) || !error.failure.resources.includes("local-database")) {
                     throw error;
                 }
@@ -208,7 +231,7 @@ export function createInteractiveConflictResolutionOperations(
         selection: MergeDialogResult
     ): Promise<boolean> => {
         if (selection === LEAVE_TO_SUBSEQUENT) {
-            return await applyConcatenation(filename, documentId, reviewed, undefined);
+            return await applyConcatenation(filename, documentId, reviewed);
         }
         if (isConcatFilenameConflictResult(selection)) {
             return await applyConcatenation(filename, documentId, reviewed, selection.concatWithFilenameFrom);
@@ -296,6 +319,7 @@ export function createInteractiveConflictResolutionOperations(
                     dependencies.log(`Merge: Cancelled ${filename}`, LOG_LEVEL_INFO);
                     return false;
                 }
+                // Recheck the displayed pair before applying the choice.
                 const currentDoc = await dependencies
                     .localDatabase()
                     .getDBEntry(filename, { conflicts: true }, false, true, true);
@@ -321,13 +345,13 @@ export function createInteractiveConflictResolutionOperations(
                 if (!(await applyDialogueSelection(filename, currentDoc._id, conflictCheckResult, selected))) {
                     return false;
                 }
+                // Synchronise if enabled, then check whether another conflict remains.
                 if (dependencies.currentSettings().syncAfterMerge && !dependencies.appLifecycle.isSuspended()) {
                     await dependencies.replication.replicateUnattendedByEvent({
                         trigger: "merge",
                         interaction: NO_INTERACTION,
                     });
                 }
-                // And, check it again.
                 await dependencies.conflict.queueCheckFor(filename);
                 return false;
             });

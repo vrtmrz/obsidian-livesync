@@ -45,6 +45,7 @@ function appendVersionInfo(
     }
 }
 
+/** Add the conflict heading and navigation controls. Return the indicator updated when a difference is selected. */
 export function renderHeader(
     contentEl: HTMLElement,
     filename: FilePathWithPrefix,
@@ -70,6 +71,7 @@ export function renderHeader(
     return diffNavIndicator;
 }
 
+/** Render the text differences, or show the size-limit message when the comparison is too large to display. */
 export function renderDiff(contentEl: HTMLElement, result: diff_result): HTMLDivElement {
     const diffView = contentEl.createDiv({ cls: ["op-scrollable", "ls-dialog", "conflict-diff"] });
     let diffLength = 0;
@@ -94,6 +96,7 @@ export function renderDiff(contentEl: HTMLElement, result: diff_result): HTMLDiv
     return diffView;
 }
 
+/** Label each revision with its modification time, deletion state, and recorded path when shown. */
 export function renderRevisionInfo(
     contentEl: HTMLElement,
     result: diff_result,

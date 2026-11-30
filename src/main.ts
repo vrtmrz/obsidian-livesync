@@ -52,7 +52,7 @@ import { useCompatibilityReview } from "./serviceFeatures/compatibilityReview.ts
 import { createObsidianCompatibilityReviewUi } from "./serviceFeatures/compatibilityReviewObsidian.ts";
 import { createFileReflectionProvenance } from "./serviceModules/FileReflectionProvenance.ts";
 import { useInteractiveConflictResolutionFeature } from "./serviceFeatures/interactiveConflictResolution";
-import { ConflictResolveModal } from "./modules/features/InteractiveConflictResolving/ConflictResolveModal.ts";
+import { createConflictResolveDialogueFactory } from "./modules/features/InteractiveConflictResolving/ConflictResolveModal.ts";
 import { useObsidianReplicationRibbonFeature } from "./serviceFeatures/obsidianReplicationRibbon.ts";
 import { useSyncGuardFeature } from "./serviceFeatures/syncGuard";
 import { SyncGuardOverlay } from "./serviceFeatures/syncGuard/SyncGuardOverlay";
@@ -229,11 +229,11 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
                 useOfflineScanner(core);
                 useRedFlagFeatures(core);
                 useCheckRemoteSize(core);
-                useInteractiveConflictResolutionFeature(core, (filename, conflictCheckResult) => {
-                    return new ConflictResolveModal(this.app, filename, conflictCheckResult, undefined, undefined, {
-                        pathNormalizationVersion: core.services.setting.currentSettings().pathNormalizationVersion,
-                    });
-                });
+                const settingService = core.services.setting;
+                useInteractiveConflictResolutionFeature(
+                    core,
+                    createConflictResolveDialogueFactory(this.app, settingService.currentSettings.bind(settingService))
+                );
                 const compatibilityReview = useCompatibilityReview(
                     core,
                     createObsidianCompatibilityReviewUi(core.confirm)

@@ -30,11 +30,13 @@ import {
 
 export { POSTPONED, type MergeDialogResult };
 
+/** Restricts `displayRev` to ordinary generation-hash revision IDs. */
 const ordinaryRevisionPattern = /^[1-9]\d*-[A-Za-z0-9]+$/;
 
 function revisionNames(leftRevision: string, rightRevision: string): [string, string] {
     const leftDisplay = ordinaryRevisionPattern.test(leftRevision) ? displayRev(leftRevision) : leftRevision;
     const rightDisplay = ordinaryRevisionPattern.test(rightRevision) ? displayRev(rightRevision) : rightRevision;
+    // Distinct revisions with the same short label need their complete IDs to stay distinguishable.
     const labelsCollide = leftRevision !== rightRevision && leftDisplay === rightDisplay;
     return [`Rev ${labelsCollide ? leftRevision : leftDisplay}`, `Rev ${labelsCollide ? rightRevision : rightDisplay}`];
 }
@@ -45,6 +47,19 @@ export type ConflictResolveModalOptions = Partial<PathIdentitySettings> & {
     localName?: string;
     remoteName?: string;
 };
+
+/** Create ordinary conflict modals using the current path identity setting for each new comparison. */
+export function createConflictResolveDialogueFactory(
+    app: App,
+    readPathIdentitySettings: () => Pick<PathIdentitySettings, "pathNormalizationVersion">
+): (filename: FilePathWithPrefix, conflictCheckResult: diff_result) => ConflictResolveModal {
+    return (filename, conflictCheckResult) => {
+        const { pathNormalizationVersion } = readPathIdentitySettings();
+        return new ConflictResolveModal(app, filename, conflictCheckResult, undefined, undefined, {
+            pathNormalizationVersion,
+        });
+    };
+}
 
 export class ConflictResolveModal extends Modal {
     result: diff_result;
