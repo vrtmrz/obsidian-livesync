@@ -3,7 +3,9 @@ import * as processSetting from "@vrtmrz/livesync-commonlib/compat/API/processSe
 import { ConnectionStringParser } from "@vrtmrz/livesync-commonlib/compat/common/ConnectionString";
 import { configURIBase } from "@vrtmrz/livesync-commonlib/compat/common/models/shared.const";
 import {
+    AUTO_MERGED,
     DEFAULT_SETTINGS,
+    MISSING_OR_ERROR,
     REMOTE_COUCHDB,
     REMOTE_MINIO,
     REMOTE_P2P,
@@ -283,6 +285,247 @@ describe("runCommand abnormal cases", () => {
 
     afterEach(() => {
         vi.restoreAllMocks();
+    });
+
+    describe("resolve command", () => {
+        const kept = "2-kept";
+        const other = "2-other";
+        const sole = { _rev: kept };
+        const conflicted = { ...sole, _conflicts: [other] };
+        type Revisions = { _rev: string; _conflicts?: readonly string[]; deleted?: boolean };
+
+        function setup(initial: Revisions, final: Revisions | Error = initial) {
+            const core = createCoreMock();
+            const fetchEntryMeta = vi.fn().mockResolvedValue({ _id: "plan.md", ...initial });
+            const getRaw = vi.fn().mockResolvedValueOnce(initial);
+            if (final instanceof Error) getRaw.mockRejectedValue(final);
+            else getRaw.mockResolvedValue(final);
+            core.serviceModules.databaseFileAccess.fetchEntryMeta = fetchEntryMeta;
+            core.serviceModules.databaseFileAccess.getConflictedRevs = vi
+                .fn()
+                .mockResolvedValue(initial._conflicts ?? []);
+            core.services.database = { localDatabase: { getRaw } };
+            const remove = vi.fn().mockResolvedValue(AUTO_MERGED);
+            core.services.conflict = { resolveByDeletingRevision: remove };
+            const resolve = () => runCommand(makeOptions("resolve", ["Plan.md", kept]), { ...context, core });
+            return { resolve, remove, getRaw, fetchEntryMeta, stderr: core.services.context.standardIo.writeStderr };
+        }
+
+        it.each([
+            ["a deletion failed", MISSING_OR_ERROR, conflicted, false],
+            ["only Vault reflection failed", MISSING_OR_ERROR, sole, true],
+            ["a new conflict arrived", AUTO_MERGED, { ...sole, _conflicts: ["3-new"] }, false],
+            ["another revision won", AUTO_MERGED, { _rev: "3-new" }, false],
+            ["the result could not be read", AUTO_MERGED, new Error("read failed"), false],
+        ] as const)("checks the remaining revisions when %s", async (_reason, result, final, expected) => {
+            const { resolve, remove, getRaw } = setup(conflicted, final);
+            remove.mockResolvedValue(result);
+            await expect(resolve()).resolves.toBe(expected);
+            expect(remove.mock.calls).toEqual([["Plan.md", other, "CLI"]]);
+            expect(getRaw).toHaveBeenCalledTimes(2);
+            expect(getRaw).toHaveBeenLastCalledWith("plan.md", { conflicts: true });
+        });
+
+        it("warns about Vault reflection while returning the confirmed database result", async () => {
+            const { resolve, remove, stderr } = setup(conflicted, sole);
+            remove.mockResolvedValue(MISSING_OR_ERROR);
+
+            await expect(resolve()).resolves.toBe(true);
+
+            expect(stderr).toHaveBeenCalledWith(
+                expect.stringContaining("The Vault file may still show an earlier version.")
+            );
+        });
+
+        it("stops retiring branches after a deletion fails", async () => {
+            const { resolve, remove } = setup({ ...sole, _conflicts: [other, "2-third"] });
+            remove.mockResolvedValue(MISSING_OR_ERROR);
+            await expect(resolve()).resolves.toBe(false);
+            expect(remove.mock.calls).toEqual([["Plan.md", other, "CLI"]]);
+        });
+
+        it("reports an exception after deletion and keeps the confirmed result", async () => {
+            const { resolve, remove, stderr } = setup({ _rev: other, _conflicts: [kept] }, sole);
+            remove.mockRejectedValue(new Error("Vault write failed"));
+            await expect(resolve()).resolves.toBe(true);
+            expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Vault write failed"));
+        });
+
+        it.each([
+            ["the edit", { _rev: other, _conflicts: [kept], deleted: true }, sole],
+            ["the deletion", { ...conflicted, deleted: true }, { ...sole, deleted: true }],
+        ] as const)("keeps %s when a logical deletion wins an unresolved conflict", async (_choice, initial, final) => {
+            const { resolve, remove, getRaw } = setup(initial, final);
+            await expect(resolve()).resolves.toBe(true);
+            expect(remove.mock.calls).toEqual([["Plan.md", other, "CLI"]]);
+            expect(getRaw).toHaveBeenCalledTimes(2);
+        });
+
+        it.each([sole, { ...sole, deleted: true }])(
+            "accepts an already resolved revision without writing",
+            async (initial) => {
+                const { resolve, remove, getRaw } = setup(initial);
+                await expect(resolve()).resolves.toBe(true);
+                expect(remove).not.toHaveBeenCalled();
+                expect(getRaw).toHaveBeenCalledTimes(1);
+            }
+        );
+
+        it("leaves revisions alone when the selection disappeared after the file lookup", async () => {
+            const { resolve, fetchEntryMeta, remove } = setup({ _rev: "3-new", _conflicts: [other] });
+            fetchEntryMeta.mockResolvedValue({ _id: "plan.md", ...conflicted });
+            await expect(resolve()).resolves.toBe(false);
+            expect(remove).not.toHaveBeenCalled();
+        });
+
+        it("honours the file filter before reading or changing revisions", async () => {
+            const { resolve, fetchEntryMeta, getRaw, remove } = setup(conflicted);
+            fetchEntryMeta.mockResolvedValue(false);
+            await expect(resolve()).resolves.toBe(false);
+            expect(getRaw).not.toHaveBeenCalled();
+            expect(remove).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("info command", () => {
+        it.each([true, false])(
+            "lists the logical deletion and the edit with their stored paths (deletion wins: %s)",
+            async (deletionWins) => {
+                const core = createCoreMock();
+                const id = "plain:plan.md";
+                const winner = {
+                    _id: id,
+                    _rev: "3-winner",
+                    _conflicts: ["2-other"],
+                    path: "Plan.md",
+                    deleted: deletionWins,
+                };
+                const other = { _id: id, _rev: "2-other", path: "plan.md", deleted: !deletionWins };
+                core.serviceModules.databaseFileAccess.fetchEntryMeta = vi.fn(async () => winner);
+                core.services.database = {
+                    localDatabase: {
+                        getRaw: vi.fn(async (_id: string, options: { rev?: string }) => (options.rev ? other : winner)),
+                    },
+                };
+                const stdout = captureStdout(core);
+
+                await expect(runCommand(makeOptions("info", ["plan.md"]), { ...context, core })).resolves.toBe(true);
+                const output = JSON.parse(stdout.lines().join("\n"));
+                expect(output.revision).toBe(winner._rev);
+                expect(output.conflicts).toBe(other._rev);
+                expect(output.conflictCandidates).toEqual(
+                    deletionWins
+                        ? [
+                              { revision: winner._rev, path: "Plan.md", deleted: true },
+                              { revision: other._rev, path: "plan.md" },
+                          ]
+                        : [
+                              { revision: winner._rev, path: "Plan.md" },
+                              { revision: other._rev, path: "plan.md", deleted: true },
+                          ]
+                );
+            }
+        );
+
+        it.each(["stored", "unrecorded", "unavailable"])(
+            "reports the exact candidate path when metadata is %s",
+            async (metadata) => {
+                const core = createCoreMock();
+                const id = "plain:CaseFolder/CaseFile.md";
+                const lookupPath = "CaseFolder/casefile.md";
+                const winnerPath = "CaseFolder/CaseFile.md";
+                const winner = {
+                    _id: id,
+                    _rev: "2-winner",
+                    _conflicts: ["1-conflict"],
+                    path: winnerPath,
+                    size: 12,
+                    children: ["chunk-id"],
+                    ctime: 1,
+                    mtime: 2,
+                    _revs_info: [
+                        { rev: "2-winner", status: "available" },
+                        { rev: "1-ancestor", status: "available" },
+                    ],
+                };
+                const fetchEntryMeta = vi.fn(async () => ({ ...winner, path: lookupPath }));
+                const getRaw = vi.fn().mockResolvedValueOnce(winner);
+                if (metadata === "unavailable") {
+                    getRaw.mockRejectedValueOnce({ status: 404 });
+                } else {
+                    getRaw.mockResolvedValueOnce({ path: metadata === "stored" ? lookupPath : undefined });
+                }
+                core.serviceModules.databaseFileAccess.fetchEntryMeta = fetchEntryMeta;
+                core.services.database = { localDatabase: { getRaw } };
+
+                const stdout = captureStdout(core);
+                await expect(
+                    runCommand(makeOptions("info", ["CaseFolder/casefile.md"]), { ...context, core })
+                ).resolves.toBe(true);
+
+                const output = JSON.parse(
+                    stdout.spy.mock.calls.map(([chunk]: [string | Uint8Array]) => chunk).join("")
+                );
+                expect(output).toMatchObject({
+                    id: "plain:CaseFolder/CaseFile.md",
+                    revision: "2-winner",
+                    conflicts: "1-conflict",
+                    filename: "CaseFile.md",
+                    path: "CaseFolder/CaseFile.md",
+                    size: 12,
+                    revisions: ["1-ancestor"],
+                    chunks: 1,
+                    children: ["chunk-id"],
+                    conflictCandidates: [
+                        { revision: "2-winner", path: "CaseFolder/CaseFile.md" },
+                        { revision: "1-conflict", path: metadata === "stored" ? lookupPath : null },
+                    ],
+                });
+                expect(fetchEntryMeta).toHaveBeenCalledExactlyOnceWith(lookupPath, undefined, true);
+                expect(getRaw.mock.calls).toEqual([
+                    [id, { conflicts: true, revs_info: true }],
+                    [id, { rev: "1-conflict" }],
+                ]);
+            }
+        );
+
+        it.each([{ deleted: true }, { _deleted: true }, { status: 404 }])(
+            "reports a file as absent when only a deletion remains (%j)",
+            async (deletion) => {
+                const core = createCoreMock();
+                const entry = { _id: "plan.md", path: "Plan.md", _rev: "3-deletion", deleted: true };
+                const getRaw = vi.fn();
+                if ("status" in deletion) {
+                    getRaw.mockRejectedValue(deletion);
+                } else {
+                    getRaw.mockResolvedValue({ ...entry, ...deletion });
+                }
+                core.serviceModules.databaseFileAccess.fetchEntryMeta = vi.fn(async () => entry);
+                core.services.database = { localDatabase: { getRaw } };
+
+                const output = captureStdout(core);
+                await expect(runCommand(makeOptions("info", ["Plan.md"]), { ...context, core })).resolves.toBe(false);
+                expect(output.spy).not.toHaveBeenCalled();
+                expect(core.services.context.standardIo.writeStderr).toHaveBeenCalledWith(
+                    "[Info] File not found: Plan.md\n"
+                );
+            }
+        );
+
+        it("does not report missing metadata when the candidate read fails for another reason", async () => {
+            const core = createCoreMock();
+            const entry = { _id: "plan.md", path: "Plan.md", _rev: "3-current", _conflicts: ["2-other"] };
+            const error = new Error("database read failed");
+            const getRaw = vi.fn().mockResolvedValueOnce(entry).mockRejectedValueOnce(error);
+            core.serviceModules.databaseFileAccess.fetchEntryMeta = vi.fn(async () => entry);
+            core.services.database = { localDatabase: { getRaw } };
+
+            const output = captureStdout(core);
+            await expect(runCommand(makeOptions("info", ["Plan.md"]), { ...context, core })).rejects.toMatchObject({
+                cause: error,
+            });
+            expect(output.spy).not.toHaveBeenCalled();
+        });
     });
 
     it.each(["rebuild", "fetch"] as const)("requires --force before activating for %s", async (command) => {

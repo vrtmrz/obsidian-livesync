@@ -40,7 +40,7 @@ At most one revision is the winner, more than one revision can be Vault-matching
 - Missing or compacted history stops conservative automatic merge instead of guessing a base.
 - A Vault file which still matches its exact recorded content is unchanged. The comparison uses the readable recorded revision or its saved SHA-256 hash and byte length, including after that revision has been pruned. An ordinary save does not append those stale bytes to a newer database revision; a newer, unconflicted database result is reflected through the existing file-reflection path.
 - A file which differs from its readable recorded revision is an edit of that revision, even if its bytes match another historical revision. Saving and incoming overwrite protection use the same rule.
-- Without a readable recorded revision or matching saved content evidence, current non-deleted leaves are checked for duplicate content. If none matches, the file is preserved as a fresh independent root under the same document ID. Its unknown ancestry cannot supply a three-way merge base.
+- Without a readable recorded revision or matching saved content evidence, current non-deleted leaves are checked for the same filename spelling and content. If none matches, the file is preserved as a fresh independent root under the same document ID. Its unknown ancestry cannot supply a three-way merge base.
 - File bytes, rather than path, size, modification time, or revision generation, determine whether content is known.
 - Three or more current versions are reviewed one pair at a time in a deterministic order, with each completed pair committed before the next pair is read.
 - Each device records the exact revision most recently reflected in each Vault file. An ordinary edit extends that displayed branch even before a conflict exists. Conflict-time deletion and case-only rename retain their separate displayed-branch contracts.
@@ -50,21 +50,24 @@ The recorded revision can belong to a deleted losing branch. If its readable bod
 
 Ordinary deletion reflection accepts both logical deletion Metadata and PouchDB tombstones produced when `deleteMetadataOfDeletedFiles` is enabled. Commonlib revalidates the winning deletion before removing the Vault file. A restoration observed during that final check prevents deletion and allows the restored revision to be reflected. This does not change the separate conflict-time deletion rules below.
 
-The explicit **Always overwrite with a newer file** option retains its existing modification-time policy. An independent branch prevents an inferred three-way merge; it does not disable the user's selected conflict-resolution option. Metadata and Chunks retain their existing format, and matching chunks can be shared between branches.
+During ordinary file synchronisation, the **Always overwrite with a newer file** setting applies only when the two revisions have matching known filenames. Otherwise, the user chooses the filename and content together. The separate **Resolve all conflicts by the newest version** command explicitly discards older revisions by modification time. Plug-in and customisation metadata use their own conflict policies. Metadata and Chunks retain their existing format, and matching chunks can be shared between branches.
 
 ## Resolution patterns
 
+For an ordinary Markdown note with the default settings, a conflict between a whole-file deletion and a live revision requires a choice, even when the live revision still has the original text.
+
 | State                                                                            | Safe action                                                       |
 | -------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Both leaves contain identical bytes                                              | Collapse the duplicate leaf.                                      |
-| Text or structured data has an available shared base and non-overlapping changes | Perform a conservative three-way merge.                           |
-| One side deletes content which the other leaves unchanged                        | Preserve the deletion.                                            |
-| One side deletes content which the other modifies                                | Ask the user.                                                     |
+| The filenames differ or either revision has no recorded name                     | Compare the revisions manually using the available names and revision IDs.    |
+| Both leaves have matching filenames, identical bytes, and the same deletion state | Collapse the duplicate leaf.                                      |
+| Both names match and text or structured data has an available shared base and non-overlapping changes | Perform a conservative three-way merge.                           |
+| In a three-way text merge, one side removes a line the other leaves unchanged                        | Keep the line removed from the merged text.                                            |
+| One side removes a line which the other modifies                                | Ask the user.                                                     |
 | A receiving file matches its exact readable recorded revision                    | Apply the propagated database result under the existing conflict policy. |
 | A receiving file matches its recorded SHA-256 hash and byte length               | Apply the propagated result under the same policy even if the recorded revision has been pruned. |
 | A receiving file differs from its readable recorded revision                     | Preserve the edit as a child of that exact revision.               |
 | Provenance is unknown and no current non-deleted leaf matches the file            | Preserve a fresh independent branch for conflict resolution.       |
-| Provenance is unknown and current non-deleted leaves already hold the file bytes  | Avoid duplicate storage; infer provenance only for a unique match. |
+| Provenance is unknown and current non-deleted leaves already hold the spelling and bytes  | Avoid duplicate storage; infer provenance only for a unique match. |
 | A body or shared ancestor required for merging is missing or compacted            | Ask the user.                                                     |
 | Binary contents differ                                                           | Prefer an explicit user selection; semantic merge is unavailable. |
 
@@ -124,6 +127,12 @@ previously synchronised, they are ordinary divergent branches: LiveSync may
 merge non-overlapping text or structured-data changes from that shared base,
 and otherwise asks the user.
 
+### Filename changes while synchronisation is stopped
+
+With case-insensitive document IDs, an offline rename from `Plan.md` to `plan.md` and an edit on another device to `Plan.md` can meet in the same document. If LiveSync cannot identify which revision the local spelling came from, it keeps the file in the Vault and offers both revisions. Each choice keeps its name and its content together, even if the contents match. Repeating synchronisation before making a choice leaves the same revisions available. This describes the default conflict-write policy. Enabling `writeDocumentsIfConflicted` explicitly allows LiveSync to reflect the database winner while conflicts remain.
+
+A tracked incoming rename updates an unchanged local file automatically. If the receiving device edited the revision it had displayed, that edit is preserved as a child of the recorded revision. A local spelling of unknown origin is retained on an independent branch when its name and content have no current match.
+
 ## Stale and concurrent resolutions
 
 A device can resolve only the leaves which it has observed. If another device has already extended a branch, later replication can reveal another current leaf and require another resolution. Two devices can also produce different resolutions concurrently, leaving multiple current leaves after their trees meet.
@@ -134,9 +143,15 @@ A higher revision generation or modification time does not make either result au
 
 When three or more versions remain, LiveSync compares the current PouchDB winner with one conflict leaf at a time. Commonlib orders the remaining candidates by revision generation ascending, original leaf modification time ascending, then the complete revision ID in code-unit lexical order. A missing or non-finite modification time is ordered before a finite value. Modification time makes pair selection reproducible here; it does not decide which content wins.
 
-For each pair, LiveSync first collapses identical content, then attempts a conservative sensible merge, and finally asks the user when neither automatic action is safe. A completed action is written to the ordinary revision tree and its losing observed leaf is deleted before LiveSync reads the remaining current leaves again. There is no separate persistent merge accumulator.
+The dialogue labels each version with its revision generation and a shortened hash, for example **Rev 2-abc123**. If the abbreviations match, the labels show enough of each revision ID to distinguish the pair. Either revision can be the one currently displayed in the Vault. When the filenames differ in case, each revision label is followed by its exact path, with the modification time on a separate line. On mobile, a longer path can be scrolled horizontally beside its revision. On desktop, the path wraps. Choosing **Use Rev …** keeps the existing revision. After the conflict is resolved, LiveSync writes its name and content to the Vault.
 
-**Concat both** writes the concatenated result as a new child of the displayed PouchDB winner, then deletes only the other leaf shown in that dialogue. With two current versions, that action resolves the conflict. With three or more, the new child remains a current leaf against every untouched leaf and becomes part of the next pairwise review; it does not create an unrelated root or consume an unseen branch.
+For two live plain-text revisions with different content and different spellings of the same filename in one directory, **Concat both as…** opens the Obsidian menu for choosing the filename. Each menu item starts with its revision and then shows its filename, for example **Rev 2-abc123 Plan.md**. Long filenames are shortened with an ellipsis to fit the menu. Choosing an item saves the combined text using that spelling if it still identifies the file being resolved. If the chosen name now refers to a different file, LiveSync shows a notice and keeps both revisions for review. Common text appears once, and differing fragments follow the displayed diff order. Both filename choices produce the same text. Dismissing the menu returns to the comparison with both revisions available.
+
+Filename and parent directory comparisons follow the selected Unicode path identity. Legacy mode compares paths as stored. NFC mode normalises each path before comparison.
+
+With matching known filenames, the usual conflict policy applies, including duplicate removal and conservative three-way merge.
+
+**Concat both as…** writes the combined text as a new child of the PouchDB winner shown in the dialogue, regardless of which filename is chosen. This works even when the two versions have no common ancestor. If the displayed parent has advanced, review the current versions before combining them. For matching filenames, the existing **Concat both** action saves on the winning branch. If the recorded spelling now identifies a different document, an automatic three-way merge or **Concat both** saves the result under the name used to open the conflict. If the destination spelling is excluded from synchronisation, both revisions remain available. LiveSync retires the other revision shown in the dialogue only after the save returns the new revision ID. Any additional live revision remains available for the next comparison.
 
 Consequently, choosing **Not now** or closing Obsidian cannot undo a completed pair. After restart, LiveSync reconstructs the next pair from the current revision tree. If replication changes either revision while a dialogue is open, LiveSync discards the stale selection, refreshes the current-version count, and rechecks the path rather than deleting a revision which was not the one shown.
 
@@ -219,6 +234,8 @@ interval.
 - A cross-path rename stores the target document first, then writes a logical-deletion child on the displayed source branch.
 
 If an edit's base cannot be proved, LiveSync keeps the bytes as another manual-resolution branch instead of attaching them silently to the database winner. If a deletion's displayed branch cannot be proved after the file body has gone, LiveSync preserves every branch and requests conflict review. For an unproven cross-path rename, the new target remains stored and every source branch is preserved for review. These fallbacks can leave a temporary duplicate or unresolved source, but they do not discard an unproven branch.
+
+The CLI lists an unresolved deletion alongside the other candidates in `info`, even when the deletion is the database winner. The deletion candidate carries `deleted: true`. Pass the full revision ID to `resolve` to keep either the deletion or the edited file. Once only the deletion remains, ordinary `info` reports the file as missing.
 
 ## Interactive dialogue policy
 

@@ -1,13 +1,18 @@
+import { ContentReadError } from "@vrtmrz/livesync-commonlib/replication";
 import { describe, expect, it, vi } from "vitest";
 import { createServiceContext } from "@vrtmrz/livesync-commonlib/context";
 import { bindableFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/HandlerUtils";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
+import type { DatabaseFileAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/DatabaseFileAccess";
 import {
     AUTO_MERGED,
     CANCELLED,
     DEFAULT_SETTINGS,
     LEAVE_TO_SUBSEQUENT,
+    LOG_LEVEL_NOTICE,
+    LOG_LEVEL_VERBOSE,
     MISSING_OR_ERROR,
+    type DocumentID,
     type FilePathWithPrefix,
     type diff_result,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
@@ -16,15 +21,62 @@ import {
     createInteractiveConflictResolutionOperations,
     type InteractiveConflictResolutionOperationsDependencies,
 } from "./operations";
-import { POSTPONED, type ConflictResolveDialogueFactory, type MergeDialogResult } from "./types";
+import {
+    canConcatFilenameConflict,
+    POSTPONED,
+    type ConflictResolveDialogueFactory,
+    type MergeDialogResult,
+} from "./types";
 import { useInteractiveConflictResolutionFeature } from "./index";
+import { storeConcatenatedText } from "./storeConcatenatedText";
 
 const path = "note.md" as FilePathWithPrefix;
+const documentIdFor = (value: string): DocumentID => value.normalize("NFC").toLowerCase() as DocumentID;
+type TestDocument = { _id?: DocumentID; _rev: string; _conflicts?: string[] };
 const conflict: diff_result = {
-    left: { rev: "2-left", data: "left", ctime: 1, mtime: 2 },
-    right: { rev: "2-right", data: "right", ctime: 1, mtime: 2 },
+    left: { rev: "2-left", path, data: "left", ctime: 1, mtime: 2 },
+    right: { rev: "2-right", path, data: "right", ctime: 1, mtime: 2 },
     diff: [],
 };
+
+function createFilenameConflict(
+    options: {
+        leftPath?: string;
+        rightPath?: string;
+        leftData?: string;
+        rightData?: string;
+        leftDatatype?: diff_result["left"]["datatype"] | null;
+        rightDatatype?: diff_result["right"]["datatype"] | null;
+        leftDeleted?: boolean;
+        rightDeleted?: boolean;
+    } = {}
+): diff_result {
+    const leftData = options.leftData ?? "shared\nleft\n";
+    const rightData = options.rightData ?? "shared\nright\n";
+    const left = {
+        ...conflict.left,
+        path: (options.leftPath ?? "Name.md") as FilePathWithPrefix,
+        data: leftData,
+        ...(options.leftDatatype === null ? {} : { datatype: options.leftDatatype ?? "plain" }),
+        deleted: options.leftDeleted,
+    };
+    const right = {
+        ...conflict.right,
+        path: (options.rightPath ?? "name.md") as FilePathWithPrefix,
+        data: rightData,
+        ...(options.rightDatatype === null ? {} : { datatype: options.rightDatatype ?? "plain" }),
+        deleted: options.rightDeleted,
+    };
+    return {
+        left,
+        right,
+        diff: [
+            [0, "shared\n"],
+            [-1, "left\n"],
+            [1, "right\n"],
+        ],
+    };
+}
 
 async function* documents(items: unknown[]) {
     for (const item of items) {
@@ -40,7 +92,8 @@ function createOperations(
     const lifetime = new AbortController();
     let dialogueResult: unknown = POSTPONED;
     const constructed = { value: 0 };
-    const getDBEntry = vi.fn(async (): Promise<false | { _rev: string; _conflicts?: string[] }> => false);
+    const getDBEntry = vi.fn(async (): Promise<false | TestDocument> => false);
+    const path2id = vi.fn(async (candidate: FilePathWithPrefix) => documentIdFor(candidate));
     const findAllDocs = vi.fn(() => documents([]));
     const askSelectString = vi.fn(async (): Promise<string> => "");
     const askInPopup = vi.fn();
@@ -48,25 +101,29 @@ function createOperations(
     const ensureAllProcessed = vi.fn(async () => true);
     const resolveByDeletingRevision = vi.fn(async () => AUTO_MERGED);
     const getConflictedRevs = vi.fn(async () => conflictedRevisions);
-    const storeContent = vi.fn(async () => true);
+    const storeWithBaseRevision = vi.fn<DatabaseFileAccess["storeWithBaseRevision"]>(async () => "3-combined");
+    const storeWithLiveBaseRevision = vi.fn<DatabaseFileAccess["storeWithLiveBaseRevision"]>(async () => "3-combined");
     const isSuspended = vi.fn(() => false);
     const getActiveFilePath = vi.fn((): FilePathWithPrefix | undefined => path);
     const replicateUnattendedByEvent = vi.fn(async () => ({ status: "completed" as const }));
-    const currentSettings = vi.fn(() => ({ syncAfterMerge: false }));
+    const currentSettings = vi.fn<InteractiveConflictResolutionOperationsDependencies["currentSettings"]>(() => ({
+        syncAfterMerge: false,
+    }));
     const log = vi.fn();
     const operations = createInteractiveConflictResolutionOperations({
         events: context.events,
         signal: overrides.signal ?? lifetime.signal,
         databaseFileAccess: {
             getConflictedRevs,
-            storeContent,
+            storeWithBaseRevision,
+            storeWithLiveBaseRevision,
         },
         localDatabase: () => ({ getDBEntry, findAllDocs }),
         confirm: {
             askSelectString,
             askInPopup,
         },
-        path: { getPath: vi.fn((entry: { path: FilePathWithPrefix }) => entry.path) },
+        path: { getPath: vi.fn((entry: { path: FilePathWithPrefix }) => entry.path), path2id },
         vault: { getActiveFilePath },
         appLifecycle: { isSuspended },
         conflict: { queueCheckFor, ensureAllProcessed, resolveByDeletingRevision },
@@ -100,6 +157,7 @@ function createOperations(
         },
         findAllDocs,
         getDBEntry,
+        path2id,
         getActiveFilePath,
         getConflictedRevs,
         ensureAllProcessed,
@@ -110,7 +168,8 @@ function createOperations(
         queueCheckFor,
         replicateUnattendedByEvent,
         resolveByDeletingRevision,
-        storeContent,
+        storeWithBaseRevision,
+        storeWithLiveBaseRevision,
         conflictedRevisions,
     };
 }
@@ -166,7 +225,8 @@ function createDialogueConcurrencyHarness() {
         signal: lifetime.signal,
         databaseFileAccess: {
             getConflictedRevs: vi.fn(async () => ["2-right"]),
-            storeContent: vi.fn(async () => true),
+            storeWithBaseRevision: vi.fn(async () => "3-combined"),
+            storeWithLiveBaseRevision: vi.fn(async () => "3-combined"),
         },
         localDatabase: () => ({
             getDBEntry: vi.fn(async () => false),
@@ -191,7 +251,81 @@ function createDialogueConcurrencyHarness() {
     return { abort: () => lifetime.abort(), context, createDialogue, dialogues, emitEvent, operations };
 }
 
+describe("storing concatenated text", () => {
+    it.each([
+        { expected: { status: "matching-paths-required" }, filenameRevision: undefined },
+        {
+            expected: { status: "unsupported-conflict" },
+            filenameRevision: "2-right",
+            options: { leftDeleted: true },
+        },
+        { expected: { status: "filename-revision-unavailable" }, filenameRevision: "unknown" },
+        {
+            expected: { status: "different-document", path: "name.md" },
+            filenameRevision: "2-right",
+            documentId: "other-document" as DocumentID,
+        },
+        {
+            expected: { status: "database-write-refused", path: "name.md" },
+            filenameRevision: "2-right",
+            databaseWriteRefused: true,
+        },
+        { expected: { status: "saved", path: "name.md" }, filenameRevision: "2-right" },
+    ])(
+        "returns $expected.status to the manual operation without logging",
+        async ({ expected, filenameRevision, options, documentId, databaseWriteRefused }) => {
+            const fixture = createOperations();
+            const diff = createFilenameConflict(options);
+            const filename = diff.left.path!;
+            if (databaseWriteRefused) {
+                fixture.storeWithLiveBaseRevision.mockResolvedValue(false);
+            }
+            const dependencies = {
+                databaseFileAccess: fixture,
+                path: fixture,
+                currentSettings: fixture.currentSettings,
+                log: fixture.log,
+            };
+
+            await expect(
+                storeConcatenatedText(
+                    dependencies,
+                    filename,
+                    documentId ?? documentIdFor(filename),
+                    diff,
+                    filenameRevision
+                )
+            ).resolves.toEqual(expected);
+            expect(fixture.log).not.toHaveBeenCalled();
+        }
+    );
+});
+
+function expectConcatenationNotice(log: ReturnType<typeof vi.fn>, message: string) {
+    expect(log.mock.calls.filter(([, level]) => level === LOG_LEVEL_NOTICE)).toEqual([[message, LOG_LEVEL_NOTICE]]);
+}
+
 describe("interactive conflict resolution operations", () => {
+    it("allows concatenation only for differing, non-deleted plain leaves with a filename-only case conflict", () => {
+        expect(canConcatFilenameConflict(createFilenameConflict())).toBe(true);
+        expect(
+            canConcatFilenameConflict(
+                createFilenameConflict({ leftPath: "Folder/Name.md", rightPath: "folder/name.md" })
+            )
+        ).toBe(false);
+        expect(canConcatFilenameConflict(createFilenameConflict({ rightData: "shared\nleft\n" }))).toBe(false);
+        expect(canConcatFilenameConflict(createFilenameConflict({ leftDatatype: "newnote" }))).toBe(false);
+        expect(canConcatFilenameConflict(createFilenameConflict({ rightDatatype: "newnote" }))).toBe(false);
+        expect(canConcatFilenameConflict(createFilenameConflict({ leftDatatype: null }))).toBe(false);
+        expect(canConcatFilenameConflict(createFilenameConflict({ leftDeleted: true }))).toBe(false);
+        expect(canConcatFilenameConflict(createFilenameConflict({ rightDeleted: true }))).toBe(false);
+    });
+
+    it.each([0, 1] as const)("compares parent directory spelling under path identity version %s", (version) => {
+        const diff = createFilenameConflict({ leftPath: "Å/Name.md", rightPath: "\u212b/name.md" });
+        expect(canConcatFilenameConflict(diff, version)).toBe(version === 1);
+    });
+
     it("returns cancellation to the caller waiting for a requested conflict check", async () => {
         const harness = createOperations();
         harness.ensureAllProcessed.mockResolvedValue(false);
@@ -234,7 +368,7 @@ describe("interactive conflict resolution operations", () => {
         expect(createDialogue).toHaveBeenCalledOnce();
         expect(sink).toHaveBeenCalledTimes(logsBeforeDisposal);
         expect(fixture.getDBEntry).not.toHaveBeenCalled();
-        expect(fixture.storeContent).not.toHaveBeenCalled();
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
         expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
         expect(fixture.queueCheckFor).not.toHaveBeenCalled();
@@ -271,7 +405,7 @@ describe("interactive conflict resolution operations", () => {
             expect.anything(),
             expect.anything()
         );
-        expect(fixture.storeContent).not.toHaveBeenCalled();
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
         expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
         expect(fixture.queueCheckFor).not.toHaveBeenCalled();
@@ -303,8 +437,8 @@ describe("interactive conflict resolution operations", () => {
     });
 
     it("logs a failed content store after disposal", async () => {
-        let finishStore!: (stored: boolean) => void;
-        const pendingStore = new Promise<boolean>((resolve) => {
+        let finishStore!: (revision: string | false) => void;
+        const pendingStore = new Promise<string | false>((resolve) => {
             finishStore = resolve;
         });
         const sink = vi.fn();
@@ -315,10 +449,10 @@ describe("interactive conflict resolution operations", () => {
         });
         fixture.dialogueResult.value = LEAVE_TO_SUBSEQUENT;
         fixture.getDBEntry.mockResolvedValue({ _rev: "2-left", _conflicts: ["2-right"] });
-        fixture.storeContent.mockReturnValue(pendingStore);
+        fixture.storeWithBaseRevision.mockReturnValue(pendingStore);
 
         const resolving = fixture.operations.resolveByUserInteraction(path, conflict);
-        await vi.waitFor(() => expect(fixture.storeContent).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(fixture.storeWithBaseRevision).toHaveBeenCalledOnce());
         const logsBeforeDisposal = sink.mock.calls.length;
 
         fixture.abort();
@@ -327,7 +461,7 @@ describe("interactive conflict resolution operations", () => {
         await expect(resolving).resolves.toBe(false);
         expect(sink).toHaveBeenCalledTimes(logsBeforeDisposal + 1);
         expect(sink).toHaveBeenCalledWith(
-            `Concatenated content cannot be stored:${path}`,
+            `Could not save the combined text for '${path}'.`,
             expect.anything(),
             expect.anything()
         );
@@ -337,8 +471,8 @@ describe("interactive conflict resolution operations", () => {
     });
 
     it("continues a selected conflict after content storage succeeds following disposal", async () => {
-        let finishStore!: (stored: boolean) => void;
-        const pendingStore = new Promise<boolean>((resolve) => {
+        let finishStore!: (revision: string | false) => void;
+        const pendingStore = new Promise<string | false>((resolve) => {
             finishStore = resolve;
         });
         const sink = vi.fn();
@@ -349,15 +483,15 @@ describe("interactive conflict resolution operations", () => {
         });
         fixture.dialogueResult.value = LEAVE_TO_SUBSEQUENT;
         fixture.getDBEntry.mockResolvedValue({ _rev: "2-left", _conflicts: ["2-right"] });
-        fixture.storeContent.mockReturnValue(pendingStore);
+        fixture.storeWithBaseRevision.mockReturnValue(pendingStore);
         fixture.currentSettings.mockReturnValue({ syncAfterMerge: true });
 
         const resolving = fixture.operations.resolveByUserInteraction(path, conflict);
-        await vi.waitFor(() => expect(fixture.storeContent).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(fixture.storeWithBaseRevision).toHaveBeenCalledOnce());
         const logsBeforeDisposal = sink.mock.calls.length;
 
         fixture.abort();
-        finishStore(true);
+        finishStore("3-combined");
 
         await expect(resolving).resolves.toBe(false);
         expect(sink).toHaveBeenCalledTimes(logsBeforeDisposal);
@@ -555,7 +689,7 @@ describe("interactive conflict resolution operations", () => {
         await expect(resolving).resolves.toBe(false);
         expect(sink).toHaveBeenCalledTimes(logsBeforeDisposal);
         expect(emit).not.toHaveBeenCalled();
-        expect(fixture.storeContent).not.toHaveBeenCalled();
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
         expect(fixture.queueCheckFor).not.toHaveBeenCalled();
     });
@@ -580,7 +714,7 @@ describe("interactive conflict resolution operations", () => {
 
             const resolving = fixture.operations.resolveByUserInteraction(path, conflict);
             await vi.waitFor(() => expect(fixture.resolveByDeletingRevision).toHaveBeenCalledOnce());
-            expect(fixture.storeContent).toHaveBeenCalledOnce();
+            expect(fixture.storeWithBaseRevision).toHaveBeenCalledOnce();
             const logsBeforeDisposal = sink.mock.calls.length;
             fixture.abort();
             finishDeletion(result);
@@ -590,7 +724,7 @@ describe("interactive conflict resolution operations", () => {
             if (result === MISSING_OR_ERROR) {
                 expect(sink).toHaveBeenCalledTimes(logsBeforeDisposal + 1);
                 expect(sink).toHaveBeenCalledWith(
-                    expect.stringContaining("Concatenated saved, but cannot delete conflicted revisions:"),
+                    expect.stringContaining(`'${path}' may still show an earlier version.`),
                     expect.anything(),
                     expect.anything()
                 );
@@ -857,6 +991,298 @@ describe("interactive conflict resolution operations", () => {
         expect(restartedSession.constructed.value).toBe(1);
     });
 
+    it("keeps both revisions if a dialogue requests concatenation while filename case is unresolved", async () => {
+        const fixture = createOperations();
+        const left = { ...conflict.left, path: "Name.md" as FilePathWithPrefix };
+        const right = { ...conflict.right, path: "name.md" as FilePathWithPrefix };
+        fixture.dialogueResult.value = LEAVE_TO_SUBSEQUENT;
+        fixture.getDBEntry.mockResolvedValue({ _rev: left.rev, _conflicts: [right.rev] });
+
+        await fixture.operations.resolveByUserInteraction(left.path, { left, right, diff: [[0, "Equal contents"]] });
+
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
+        expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
+        expectConcatenationNotice(
+            fixture.log,
+            `Merge: Concat both requires matching recorded filenames for ${left.path}`
+        );
+    });
+
+    it("writes an ordinary concat to the lookup path when the recorded spelling has a different current ID", async () => {
+        const fixture = createOperations();
+        const diff = createFilenameConflict({ leftPath: "Legacy.md", rightPath: "Legacy.md" });
+        const lookupPath = "legacy.md" as FilePathWithPrefix;
+        fixture.dialogueResult.value = LEAVE_TO_SUBSEQUENT;
+        fixture.path2id.mockImplementation(async (candidate) => ("doc:" + candidate) as DocumentID);
+        fixture.getDBEntry.mockResolvedValue({
+            _id: ("doc:" + lookupPath) as DocumentID,
+            _rev: diff.left.rev,
+            _conflicts: [diff.right.rev],
+        });
+
+        await fixture.operations.resolveByUserInteraction(lookupPath, diff);
+
+        expect(fixture.storeWithBaseRevision).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ path: lookupPath }),
+            undefined
+        );
+        await expect(fixture.storeWithBaseRevision.mock.calls[0][0].body.text()).resolves.toBe("shared\nleft\nright\n");
+        expect(fixture.path2id).toHaveBeenCalledExactlyOnceWith(diff.left.path);
+        expect(fixture.resolveByDeletingRevision).toHaveBeenCalledExactlyOnceWith(
+            lookupPath,
+            diff.right.rev,
+            "UI Concatenated"
+        );
+    });
+
+    it("keeps both versions when an explicitly selected concat filename has a different current ID", async () => {
+        const fixture = createOperations();
+        const diff = createFilenameConflict();
+        const lookupPath = diff.right.path!;
+        fixture.dialogueResult.value = { concatWithFilenameFrom: diff.left.rev };
+        fixture.currentSettings.mockReturnValue({ syncAfterMerge: true });
+        fixture.path2id.mockImplementation(async (candidate) => ("doc:" + candidate) as DocumentID);
+        fixture.getDBEntry.mockResolvedValue({
+            _id: ("doc:" + lookupPath) as DocumentID,
+            _rev: diff.left.rev,
+            _conflicts: [diff.right.rev],
+        });
+
+        await fixture.operations.resolveByUserInteraction(lookupPath, diff);
+
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
+        expect(fixture.storeWithLiveBaseRevision).not.toHaveBeenCalled();
+        expect(fixture.path2id).toHaveBeenCalledExactlyOnceWith(diff.left.path);
+        expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
+        expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
+        expect(fixture.queueCheckFor).not.toHaveBeenCalled();
+        expectConcatenationNotice(
+            fixture.log,
+            "Saving as 'Name.md' would write to a different file under the current settings. Both versions are still available for review."
+        );
+    });
+
+    it.each([
+        { label: "left", concatWithFilenameFrom: "2-left", targetPath: "Name.md", expectedIdLookups: [] },
+        { label: "right", concatWithFilenameFrom: "2-right", targetPath: "name.md", expectedIdLookups: [["name.md"]] },
+    ])(
+        "uses the selected $label revision name without changing concatenation order",
+        async ({ concatWithFilenameFrom, targetPath, expectedIdLookups }) => {
+            const fixture = createOperations(["2-third", "2-right"]);
+            const diff = createFilenameConflict();
+            const requestedPath = diff.left.path!;
+            fixture.dialogueResult.value = { concatWithFilenameFrom };
+            fixture.getDBEntry.mockResolvedValue({
+                _id: documentIdFor(requestedPath),
+                _rev: diff.left.rev,
+                _conflicts: ["2-third", diff.right.rev],
+            });
+
+            await fixture.operations.resolveByUserInteraction(requestedPath, diff);
+
+            expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
+            expect(fixture.storeWithLiveBaseRevision).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({ path: targetPath }),
+                diff.left.rev
+            );
+            expect(fixture.path2id.mock.calls).toEqual(expectedIdLookups);
+            const [[file]] = fixture.storeWithLiveBaseRevision.mock.calls;
+            expect(await file.body.text()).toBe("shared\nleft\nright\n");
+            expect(file.stat.size).toBe(file.body.size);
+            expect(fixture.resolveByDeletingRevision).toHaveBeenCalledOnce();
+            expect(fixture.resolveByDeletingRevision).toHaveBeenCalledWith(
+                requestedPath,
+                diff.right.rev,
+                "UI Concatenated"
+            );
+        }
+    );
+
+    it.each([
+        {
+            label: "an unrecognised revision name",
+            concatWithFilenameFrom: "name.md",
+            options: {},
+            notice: "Merge: Choose a displayed revision to name the concatenated file for Name.md",
+        },
+        {
+            label: "a binary leaf",
+            concatWithFilenameFrom: "2-right",
+            options: { leftDatatype: "newnote" },
+            notice: "Merge: Cannot concatenate this filename conflict for Name.md",
+        },
+        {
+            label: "identical contents",
+            concatWithFilenameFrom: "2-right",
+            options: { rightData: "shared\nleft\n" },
+            notice: "Merge: Cannot concatenate this filename conflict for Name.md",
+        },
+        {
+            label: "a leaf without stored datatype",
+            concatWithFilenameFrom: "2-right",
+            options: { leftDatatype: null },
+            notice: "Merge: Cannot concatenate this filename conflict for Name.md",
+        },
+    ] as const)("does not concatenate $label", async ({ concatWithFilenameFrom, options, notice }) => {
+        const fixture = createOperations();
+        const diff = createFilenameConflict(options);
+        fixture.dialogueResult.value = { concatWithFilenameFrom };
+        fixture.getDBEntry.mockResolvedValue({ _rev: diff.left.rev, _conflicts: [diff.right.rev] });
+
+        await fixture.operations.resolveByUserInteraction(diff.left.path!, diff);
+
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
+        expect(fixture.storeWithLiveBaseRevision).not.toHaveBeenCalled();
+        expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
+        expectConcatenationNotice(fixture.log, notice);
+    });
+
+    it("does not write or delete after a named filename concat's revision pair becomes stale", async () => {
+        const fixture = createOperations();
+        const diff = createFilenameConflict();
+        fixture.dialogueResult.value = { concatWithFilenameFrom: diff.right.rev };
+        fixture.getDBEntry.mockResolvedValue({ _rev: "3-new-winner", _conflicts: [diff.right.rev] });
+
+        await fixture.operations.resolveByUserInteraction(diff.left.path!, diff);
+
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
+        expect(fixture.storeWithLiveBaseRevision).not.toHaveBeenCalled();
+        expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
+        expect(fixture.queueCheckFor).toHaveBeenCalledWith(diff.left.path);
+    });
+
+    it("does not delete the displayed conflict when a named filename concat write fails", async () => {
+        const fixture = createOperations();
+        const diff = createFilenameConflict();
+        fixture.dialogueResult.value = { concatWithFilenameFrom: diff.right.rev };
+        fixture.getDBEntry.mockResolvedValue({
+            _id: documentIdFor(diff.left.path!),
+            _rev: diff.left.rev,
+            _conflicts: [diff.right.rev],
+        });
+        fixture.storeWithLiveBaseRevision.mockResolvedValue(false);
+
+        await fixture.operations.resolveByUserInteraction(diff.left.path!, diff);
+
+        expect(fixture.storeWithLiveBaseRevision).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ path: diff.right.path }),
+            diff.left.rev
+        );
+        expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
+        expectConcatenationNotice(fixture.log, `Could not save the combined text for '${diff.right.path}'.`);
+        expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
+        expect(fixture.queueCheckFor).not.toHaveBeenCalled();
+    });
+
+    it("identifies the selected filename when applying the combined text does not finish", async () => {
+        const fixture = createOperations();
+        const diff = createFilenameConflict();
+        fixture.dialogueResult.value = { concatWithFilenameFrom: diff.right.rev };
+        fixture.getDBEntry.mockResolvedValue({
+            _id: documentIdFor(diff.left.path!),
+            _rev: diff.left.rev,
+            _conflicts: [diff.right.rev],
+        });
+        fixture.resolveByDeletingRevision.mockResolvedValue(MISSING_OR_ERROR);
+
+        await fixture.operations.resolveByUserInteraction(diff.left.path!, diff);
+
+        expect(fixture.log).toHaveBeenCalledWith(
+            "The text was combined. However, 'name.md' may still show an earlier version. Please check the file and any remaining conflicts.",
+            LOG_LEVEL_NOTICE
+        );
+    });
+
+    it("warns with the selected filename when local database cleanup is interrupted after concatenation", async () => {
+        const fixture = createOperations();
+        const diff = createFilenameConflict();
+        const error = new ContentReadError({
+            documentId: "name.md" as DocumentID,
+            revision: diff.left.rev,
+            resources: ["local-database"],
+            cause: new Error("local database closed"),
+        });
+        fixture.dialogueResult.value = { concatWithFilenameFrom: diff.right.rev };
+        fixture.getDBEntry.mockResolvedValue({
+            _id: documentIdFor(diff.left.path!),
+            _rev: diff.left.rev,
+            _conflicts: [diff.right.rev],
+        });
+        fixture.resolveByDeletingRevision.mockRejectedValue(error);
+
+        await expect(fixture.operations.resolveByUserInteraction(diff.left.path!, diff)).resolves.toBe(false);
+
+        const warning =
+            "The text was combined. However, 'name.md' may still show an earlier version. Please check the file and any remaining conflicts.";
+        expect(fixture.storeWithLiveBaseRevision).toHaveBeenCalledOnce();
+        const warningLogs = fixture.log.mock.calls.filter(
+            ([message, level]) => message === warning && level === LOG_LEVEL_NOTICE
+        );
+        expect(warningLogs).toHaveLength(1);
+        expect(fixture.log).toHaveBeenCalledWith(error, LOG_LEVEL_VERBOSE);
+        expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
+        expect(fixture.queueCheckFor).not.toHaveBeenCalled();
+    });
+
+    it("rejects unexpected errors from revision cleanup after concatenation", async () => {
+        const fixture = createOperations();
+        const diff = createFilenameConflict();
+        const error = new Error("unexpected cleanup failure");
+        fixture.dialogueResult.value = { concatWithFilenameFrom: diff.right.rev };
+        fixture.getDBEntry.mockResolvedValue({
+            _id: documentIdFor(diff.left.path!),
+            _rev: diff.left.rev,
+            _conflicts: [diff.right.rev],
+        });
+        fixture.resolveByDeletingRevision.mockRejectedValue(error);
+
+        await expect(fixture.operations.resolveByUserInteraction(diff.left.path!, diff)).rejects.toBe(error);
+        expect(fixture.log).not.toHaveBeenCalledWith(
+            expect.stringContaining("The text was combined. However,"),
+            LOG_LEVEL_NOTICE
+        );
+    });
+
+    it("leaves both revisions alone when unnamed concat is requested with an unknown filename", async () => {
+        const fixture = createOperations();
+        const diff = createFilenameConflict();
+        delete diff.right.path;
+        fixture.dialogueResult.value = LEAVE_TO_SUBSEQUENT;
+        fixture.getDBEntry.mockResolvedValue({ _rev: diff.left.rev, _conflicts: [diff.right.rev] });
+
+        await fixture.operations.resolveByUserInteraction(path, diff);
+
+        expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
+        expect(fixture.storeWithLiveBaseRevision).not.toHaveBeenCalled();
+        expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
+    });
+
+    it("writes unnamed concat to the winner's recorded spelling when the NFC paths match", async () => {
+        const fixture = createOperations();
+        const diff = createFilenameConflict({ leftPath: "Cafe\u0301.md", rightPath: "Café.md" });
+        fixture.dialogueResult.value = LEAVE_TO_SUBSEQUENT;
+        fixture.getDBEntry.mockResolvedValue({
+            _id: documentIdFor(diff.right.path!),
+            _rev: diff.left.rev,
+            _conflicts: [diff.right.rev],
+        });
+        fixture.currentSettings.mockReturnValue({ syncAfterMerge: false, pathNormalizationVersion: 1 });
+
+        await fixture.operations.resolveByUserInteraction(diff.right.path!, diff);
+
+        expect(fixture.storeWithBaseRevision).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ path: diff.left.path }),
+            undefined
+        );
+        await expect(fixture.storeWithBaseRevision.mock.calls[0][0].body.text()).resolves.toBe("shared\nleft\nright\n");
+        expect(fixture.path2id).toHaveBeenCalledExactlyOnceWith(diff.left.path);
+        expect(fixture.resolveByDeletingRevision).toHaveBeenCalledExactlyOnceWith(
+            diff.right.path,
+            diff.right.rev,
+            "UI Concatenated"
+        );
+    });
+
     it("stores the exact concatenated diff before deleting a deterministically selected pair", async () => {
         const fixture = createOperations(["2-unrelated", "2-right"]);
         fixture.dialogueResult.value = LEAVE_TO_SUBSEQUENT;
@@ -873,7 +1299,9 @@ describe("interactive conflict resolution operations", () => {
             ],
         });
 
-        expect(fixture.storeContent).toHaveBeenCalledWith(path, "left\nright");
+        expect(fixture.storeWithBaseRevision).toHaveBeenCalledWith(expect.objectContaining({ path }), undefined);
+        await expect(fixture.storeWithBaseRevision.mock.calls[0][0].body.text()).resolves.toBe("left\nright");
+        expect(fixture.path2id).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).toHaveBeenCalledWith(path, "2-right", "UI Concatenated");
     });
 
@@ -892,7 +1320,7 @@ describe("interactive conflict resolution operations", () => {
             ],
         });
 
-        expect(fixture.storeContent).toHaveBeenCalledWith(path, "left\nright");
+        expect(fixture.storeWithBaseRevision).toHaveBeenCalledWith(expect.objectContaining({ path }), undefined);
         expect(fixture.resolveByDeletingRevision).toHaveBeenCalledWith(path, "2-right", "UI Concatenated");
         expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
         expect(fixture.queueCheckFor).not.toHaveBeenCalled();
@@ -916,7 +1344,7 @@ describe("interactive conflict resolution operations", () => {
         const fixture = createOperations();
         fixture.dialogueResult.value = LEAVE_TO_SUBSEQUENT;
         fixture.getDBEntry.mockResolvedValue({ _rev: "2-left", _conflicts: ["2-right"] });
-        fixture.storeContent.mockResolvedValue(false);
+        fixture.storeWithBaseRevision.mockResolvedValue(false);
 
         await fixture.operations.resolveByUserInteraction(path, conflict);
 
@@ -1161,7 +1589,8 @@ function createFeatureHarness(
     const serviceModules = {
         databaseFileAccess: {
             getConflictedRevs,
-            storeContent: vi.fn(async () => true),
+            storeWithBaseRevision: vi.fn(async () => "3-combined"),
+            storeWithLiveBaseRevision: vi.fn(async () => "3-combined"),
         },
     };
     const createDialogue =
