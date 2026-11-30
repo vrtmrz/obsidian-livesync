@@ -27,7 +27,7 @@ import { fireAndForget } from "octagonal-wheels/promises";
 import { withLock } from "octagonal-wheels/concurrency/lock";
 import { withCancellation } from "octagonal-wheels/concurrency/cancellation";
 import { withScope } from "octagonal-wheels/resource/scope";
-import { NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
+import { ContentReadError, NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
 import { EVENT_CONFLICT_CANCELLED, EVENT_ON_UNRESOLVED_ERROR } from "@/common/events.ts";
 import { $msg } from "@/common/translation.ts";
 import { stripAllPrefixes } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
@@ -204,11 +204,16 @@ export function createInteractiveConflictResolutionOperations(
         // Retiring the right revision also reflects the result to the Vault when it resolves the final conflict.
         const { path: targetPath } = result;
 
-        const deletionResult = await dependencies.conflict.resolveByDeletingRevision(
-            filename,
-            reviewed.right.rev,
-            "UI Concatenated"
-        );
+        const deletionResult = await dependencies.conflict
+            .resolveByDeletingRevision(filename, reviewed.right.rev, "UI Concatenated")
+            .catch((error: unknown) => {
+                // The combined text was saved. A local database read can still interrupt cleanup or Vault reflection.
+                if (!(error instanceof ContentReadError) || !error.failure.resources.includes("local-database")) {
+                    throw error;
+                }
+                dependencies.log(error, LOG_LEVEL_VERBOSE);
+                return MISSING_OR_ERROR;
+            });
         if (deletionResult === MISSING_OR_ERROR) {
             dependencies.log(
                 `The text was combined. However, '${targetPath}' may still show an earlier version. Please check the file and any remaining conflicts.`,

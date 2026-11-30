@@ -1,3 +1,4 @@
+import { ContentReadError } from "@vrtmrz/livesync-commonlib/replication";
 import { describe, expect, it, vi } from "vitest";
 import { createServiceContext } from "@vrtmrz/livesync-commonlib/context";
 import { bindableFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/HandlerUtils";
@@ -9,6 +10,7 @@ import {
     DEFAULT_SETTINGS,
     LEAVE_TO_SUBSEQUENT,
     LOG_LEVEL_NOTICE,
+    LOG_LEVEL_VERBOSE,
     MISSING_OR_ERROR,
     type DocumentID,
     type FilePathWithPrefix,
@@ -1187,6 +1189,56 @@ describe("interactive conflict resolution operations", () => {
 
         expect(fixture.log).toHaveBeenCalledWith(
             "The text was combined. However, 'name.md' may still show an earlier version. Please check the file and any remaining conflicts.",
+            LOG_LEVEL_NOTICE
+        );
+    });
+
+    it("warns with the selected filename when local database cleanup is interrupted after concatenation", async () => {
+        const fixture = createOperations();
+        const diff = createFilenameConflict();
+        const error = new ContentReadError({
+            documentId: "name.md" as DocumentID,
+            revision: diff.left.rev,
+            resources: ["local-database"],
+            cause: new Error("local database closed"),
+        });
+        fixture.dialogueResult.value = { concatWithFilenameFrom: diff.right.rev };
+        fixture.getDBEntry.mockResolvedValue({
+            _id: documentIdFor(diff.left.path!),
+            _rev: diff.left.rev,
+            _conflicts: [diff.right.rev],
+        });
+        fixture.resolveByDeletingRevision.mockRejectedValue(error);
+
+        await expect(fixture.operations.resolveByUserInteraction(diff.left.path!, diff)).resolves.toBe(false);
+
+        const warning =
+            "The text was combined. However, 'name.md' may still show an earlier version. Please check the file and any remaining conflicts.";
+        expect(fixture.storeWithLiveBaseRevision).toHaveBeenCalledOnce();
+        const warningLogs = fixture.log.mock.calls.filter(
+            ([message, level]) => message === warning && level === LOG_LEVEL_NOTICE
+        );
+        expect(warningLogs).toHaveLength(1);
+        expect(fixture.log).toHaveBeenCalledWith(error, LOG_LEVEL_VERBOSE);
+        expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
+        expect(fixture.queueCheckFor).not.toHaveBeenCalled();
+    });
+
+    it("rejects unexpected errors from revision cleanup after concatenation", async () => {
+        const fixture = createOperations();
+        const diff = createFilenameConflict();
+        const error = new Error("unexpected cleanup failure");
+        fixture.dialogueResult.value = { concatWithFilenameFrom: diff.right.rev };
+        fixture.getDBEntry.mockResolvedValue({
+            _id: documentIdFor(diff.left.path!),
+            _rev: diff.left.rev,
+            _conflicts: [diff.right.rev],
+        });
+        fixture.resolveByDeletingRevision.mockRejectedValue(error);
+
+        await expect(fixture.operations.resolveByUserInteraction(diff.left.path!, diff)).rejects.toBe(error);
+        expect(fixture.log).not.toHaveBeenCalledWith(
+            expect.stringContaining("The text was combined. However,"),
             LOG_LEVEL_NOTICE
         );
     });
