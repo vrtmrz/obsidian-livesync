@@ -304,6 +304,8 @@ function isCustomisationSet(category: string) {
 }
 
 function comparableFilename(item: Pick<IPluginDataExDisplay, "category" | "files">) {
+    // A partly loaded theme or plug-in set can appear to have only one file.
+    // Picking that member on its own could mix a script or stylesheet with a different version's manifest.
     if (item.files.length === 1 && ["CONFIG", "SNIPPET", "PLUGIN_DATA"].includes(item.category)) {
         return item.files[0].filename;
     }
@@ -704,12 +706,14 @@ export class ConfigSync extends LiveSyncCommands {
             );
         const dataSrc = getDocData(loaded.data);
         const dataStart = dataSrc.indexOf(DUMMY_END);
-        const data = dataSrc.substring(dataStart + DUMMY_END.length);
+        const memberBase64 = dataSrc.substring(dataStart + DUMMY_END.length);
         const file: LoadedEntryPluginDataExFile = {
             ...loaded,
             hash: "",
+            // The V2 document is plain text. After its header, even a CSS or JSON member is stored as base64.
+            // 'newnote' tells the comparison and apply paths to decode the original file bytes.
             datatype: "newnote",
-            data: [data],
+            data: [memberBase64],
             filename: relativeFilename,
             displayName: filename,
         };
@@ -717,7 +721,7 @@ export class ConfigSync extends LiveSyncCommands {
             // Same as previously loaded
             if (this.loadedManifest_mTime.get(confKey) != file.mtime && pluginManifests.get(confKey) == undefined) {
                 try {
-                    const parsedManifest = JSON.parse(base64ToString(data)) as PluginManifest;
+                    const parsedManifest = JSON.parse(base64ToString(memberBase64)) as PluginManifest;
                     setManifest(confKey, parsedManifest);
                     this.pluginList
                         .filter((e) => e instanceof PluginDataExDisplayV2 && e.confKey == confKey)
@@ -936,6 +940,7 @@ export class ConfigSync extends LiveSyncCommands {
             if (data instanceof PluginDataExDisplayV2) {
                 return data.files[0];
             }
+            // The legacy catalogue stores a hash in place of each file's contents. Recheck the filename in the binder.
             const loadDoc = await this.localDatabase.getDBEntry(data.documentPath);
             if (!loadDoc) return false;
             const pluginData = deserialize(getDocDataAsArray(loadDoc.data), {}) as PluginDataEx;
@@ -954,7 +959,9 @@ export class ConfigSync extends LiveSyncCommands {
             );
             return false;
         }
-        const path = filename.split("/").pop() as FilePath;
+        // parseUnifiedPath has already split the V2 key at '%'. Use the member's basename for the dialogue
+        // and keep its full config-relative filename for the write.
+        const displayFilename = filename.split("/").pop() as FilePath;
         if (filename.toLowerCase().endsWith(".json")) {
             return withLock(
                 "config:merge-data",
@@ -964,11 +971,12 @@ export class ConfigSync extends LiveSyncCommands {
                         // const docs = [docA, docB];
                         const modal = new JsonResolveModal(
                             this.app,
-                            path,
+                            displayFilename,
                             [fileA, fileB],
                             async (keep, result) => {
                                 if (result == null) return res(false);
                                 try {
+                                    // An empty JSON result reapplies the local member, as in the original merge dialogue.
                                     res(await this.applyData(dataA, { filename, content: result || undefined }));
                                 } catch (ex) {
                                     this._log("Could not apply merged file");
@@ -1006,8 +1014,9 @@ export class ConfigSync extends LiveSyncCommands {
                 right: { ...fileB, rev: "B", data: docBData },
                 diff: diff,
             };
-            const modal = new ConflictResolveModal(this.app, path, diffResult, true, dataB.term);
+            const modal = new ConflictResolveModal(this.app, displayFilename, diffResult, true, dataB.term);
             modal.open();
+            // The shared conflict dialogue returns the revision to discard. 'Use Local' returns the peer revision.
             const discardedRev = await modal.waitForResult();
             let selected;
             if (discardedRev === diffResult.right.rev) {
@@ -1017,6 +1026,7 @@ export class ConfigSync extends LiveSyncCommands {
             } else {
                 return false;
             }
+            // The diff is rendered as text. Save the selected member's original contents, including an empty file.
             return await this.applyData(dataA, { filename, content: customisationFileContent(selected) });
         }
     }
@@ -1033,6 +1043,7 @@ export class ConfigSync extends LiveSyncCommands {
     private async loadSetFiles(data: PluginDataExDisplayV2): Promise<LoadedEntryPluginDataExFile[]> {
         const prefix = data.documentPath.slice(0, -".md".length) + "%";
         const files: LoadedEntryPluginDataExFile[] = [];
+        // The catalogue can still be loading when the user applies a set. Read all saved members before writing.
         // Member document IDs may be obfuscated. Match the selected device and item by their stored paths.
         const entries = this.localDatabase.findEntries(ICXHeader, `${ICXHeader}\u{10ffff}`, { include_docs: true });
         for await (const entry of entries) {
@@ -1053,13 +1064,17 @@ export class ConfigSync extends LiveSyncCommands {
         return files;
     }
 
+    private getSetApplicationLockKey(data: Pick<IPluginDataExDisplay, "category" | "name">): string {
+        // Different source devices can write to the same receiving set. Identify the lock by its destination.
+        const name = this.isStorageInsensitive() ? data.name.toLowerCase() : data.name;
+        return `config:apply:${this.services.API.getAppID()}:${data.category}/${name}`;
+    }
+
     private async applyUnlessSetBusy(data: IPluginDataExDisplay, apply: () => Promise<boolean>): Promise<boolean> {
         if (!isCustomisationSet(data.category)) {
             return apply();
         }
-        const name = this.isStorageInsensitive() ? data.name.toLowerCase() : data.name;
-        const key = `config:apply:${this.services.API.getAppID()}:${data.category}/${name}`;
-        return (await skipIfDuplicated(key, apply)) ?? false;
+        return (await skipIfDuplicated(this.getSetApplicationLockKey(data), apply)) ?? false;
     }
 
     applyDataV2(data: PluginDataExDisplayV2): Promise<boolean> {
@@ -1122,6 +1137,7 @@ export class ConfigSync extends LiveSyncCommands {
         this._log(`Applying ${data.displayName || data.name}..`);
         const baseDir = this.configDir;
         try {
+            // A catalogue refresh while the dialogue is open can change the selected item's members.
             if (compared && comparableFilename(data) !== compared.filename) return false;
             if (data instanceof PluginDataExDisplayV2) {
                 if (compared?.content === undefined) return await this.applyFilesV2(data);

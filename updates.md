@@ -15,7 +15,10 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 ### Fixed
 
 - When comparing a CSS snippet, Customisation Sync now saves the selected device's version, including an empty snippet.
-- Customisation Sync applies a theme, a plug-in's main files, or its other files as a set from the selected device. It preserves binary contents and keeps files found only on the receiving device. Individual JSON settings can still be compared and merged.
+- Applying theme and plug-in file sets from one device in Customisation Sync
+    - For safety, individual file comparison is disabled within themes and a plug-in's main or other file sets. Picking a script or stylesheet on its own could mix files from different versions.
+    - Select the source device and choose **✓** to apply its saved set. Binary files keep their original bytes, and files found only on the receiving device stay in place.
+    - Individual JSON settings, including a plug-in's `data.json`, can still be compared and merged.
 
 ## 1.0.52
 
