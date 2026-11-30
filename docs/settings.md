@@ -853,7 +853,7 @@ When a saved setting changes whether a normal file can be reflected, LiveSync re
 
 Customisation Sync is a supported, advanced opt-in feature. Its current per-file implementation is covered by a two-Vault real-Obsidian workflow for snippets, configuration files, and plug-in files. Hidden File Sync is a separate feature with different setup, selection, and conflict behaviour; do not use both features to manage the same files.
 
-To apply a theme or a plug-in's main or other files, select the source device and choose **✓** on that row. Customisation Sync writes each file saved in that set to the local Vault. Files found only on the receiving device, such as a plug-in's `styles.css`, stay in place. CSS snippets, individual JSON configuration files, and a plug-in's `data.json` can be compared separately.
+To apply a theme or a plug-in's main or other files, select the source device and choose **✓** on that row. Customisation Sync writes each file saved in that set to the local Vault. While a set is being applied, further requests for the same set are skipped. Files found only on the receiving device, such as a plug-in's `styles.css`, stay in place. CSS snippets, individual JSON configuration files, and a plug-in's `data.json` can be compared separately.
 
 When both Customisation Sync and Hidden File Sync are enabled, **Selective** (including the default state for items without an explicit mode) and **Flagged Selective** stay under Customisation Sync and are not automatically modified by Hidden File Sync, while **Ignore** excludes the item from both features. Disabling Customisation Sync pauses those saved modes and returns matching hidden files to Hidden File Sync's own selectors.
 

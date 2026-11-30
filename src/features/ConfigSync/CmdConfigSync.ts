@@ -44,7 +44,7 @@ import {
     decodeBinary,
     readString,
 } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/convert";
-import { withLock, shareRunningResult } from "octagonal-wheels/concurrency/lock";
+import { withLock, shareRunningResult, skipIfDuplicated } from "octagonal-wheels/concurrency/lock";
 import { LiveSyncCommands } from "@/features/LiveSyncCommands.ts";
 import { stripAllPrefixes } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
 import { cancelTask, EVEN, isCustomisationSyncMetadata, isPluginMetadata, scheduleTask } from "@/common/utils.ts";
@@ -1037,7 +1037,15 @@ export class ConfigSync extends LiveSyncCommands {
         const entries = this.localDatabase.findEntries(ICXHeader, `${ICXHeader}\u{10ffff}`, { include_docs: true });
         for await (const entry of entries) {
             if (entry.deleted || entry._deleted || !entry.path.startsWith(prefix)) continue;
+            // Another separator makes the boundary between the set name and the filename ambiguous.
+            if (entry.path.includes("%", prefix.length)) {
+                continue;
+            }
             const loaded = await this.localDatabase.getDBEntryFromMeta(entry);
+            // A V1 binder such as Slate%Night.md shares its path shape with a V2 Markdown member.
+            if (loaded && entry.path.endsWith(".md") && !getDocData(loaded.data).includes(DUMMY_END)) {
+                continue;
+            }
             const file = loaded && (await this.createPluginDataExFileV2(entry.path, loaded));
             if (!file) throw new LiveSyncError(`Could not load customisation file: ${entry.path}`);
             files.push(file);
@@ -1045,7 +1053,20 @@ export class ConfigSync extends LiveSyncCommands {
         return files;
     }
 
-    async applyDataV2(data: PluginDataExDisplayV2): Promise<boolean> {
+    private async applyUnlessSetBusy(data: IPluginDataExDisplay, apply: () => Promise<boolean>): Promise<boolean> {
+        if (!isCustomisationSet(data.category)) {
+            return apply();
+        }
+        const name = this.isStorageInsensitive() ? data.name.toLowerCase() : data.name;
+        const key = `config:apply:${this.services.API.getAppID()}:${data.category}/${name}`;
+        return (await skipIfDuplicated(key, apply)) ?? false;
+    }
+
+    applyDataV2(data: PluginDataExDisplayV2): Promise<boolean> {
+        return this.applyUnlessSetBusy(data, () => this.applyFilesV2(data));
+    }
+
+    private async applyFilesV2(data: PluginDataExDisplayV2): Promise<boolean> {
         const baseDir = this.configDir;
         try {
             const files = isCustomisationSet(data.category) ? await this.loadSetFiles(data) : [...data.files];
@@ -1093,13 +1114,17 @@ export class ConfigSync extends LiveSyncCommands {
         }
         return true;
     }
-    async applyData(data: IPluginDataExDisplay, compared?: ComparedFile): Promise<boolean> {
+    applyData(data: IPluginDataExDisplay, compared?: ComparedFile): Promise<boolean> {
+        return this.applyUnlessSetBusy(data, () => this.applySelectedFiles(data, compared));
+    }
+
+    private async applySelectedFiles(data: IPluginDataExDisplay, compared?: ComparedFile): Promise<boolean> {
         this._log(`Applying ${data.displayName || data.name}..`);
         const baseDir = this.configDir;
         try {
             if (compared && comparableFilename(data) !== compared.filename) return false;
             if (data instanceof PluginDataExDisplayV2) {
-                if (compared?.content === undefined) return await this.applyDataV2(data);
+                if (compared?.content === undefined) return await this.applyFilesV2(data);
                 const path = `${baseDir}/${compared.filename}` as FilePath;
                 await this.core.storageAccess.ensureDir(path);
                 await this.writeCustomisationFile(path, compared.content);

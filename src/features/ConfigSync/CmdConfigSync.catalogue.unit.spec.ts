@@ -211,6 +211,85 @@ describe("issue #1271: rebuilding a multi-file Customisation Sync item", () => {
         expect(fixture.written.size).toBe(filenames.length);
     });
 
+    it("keeps a percent-named theme out of a different theme's saved set", async () => {
+        const { configSync, localDatabase, written } = await catalogue();
+        const css = ".obsidian/themes/Slate/theme.css";
+        const otherCss = ".obsidian/themes/Slate%Dark/theme.css";
+        const readme = ".obsidian/themes/Slate/README.md";
+        const source = configSync.filenameWithUnifiedKey(css);
+        const other = configSync.filenameWithUnifiedKey(otherCss);
+        await localDatabase.putDBEntry(optionalFileEntry(source, `header\u200b\n\u200c${btoa("selected theme")}`));
+        await localDatabase.putDBEntry(optionalFileEntry(other, `header\u200b\n\u200c${btoa("other theme")}`));
+        await localDatabase.putDBEntry(
+            optionalFileEntry(configSync.filenameWithUnifiedKey(readme), `header\u200b\n\u200c${btoa("theme notes")}`)
+        );
+        const legacy = {
+            category: "THEME",
+            name: "Slate%Night",
+            term: "device",
+            mtime: 1,
+            files: [{ filename: "themes/Slate%Night/theme.css", data: [btoa("night")], mtime: 1, size: 5 }],
+        };
+        await localDatabase.putDBEntry(optionalFileEntry("ix:device/THEME/Slate%Night.md", JSON.stringify(legacy)));
+        await configSync.updatePluginListV2(false, source);
+
+        await expect(configSync.applyData(configSync.pluginList[0])).resolves.toBe(true);
+        expect(written).toEqual(
+            new Map([
+                [css, Buffer.from("selected theme")],
+                [readme, Buffer.from("theme notes")],
+            ])
+        );
+    });
+
+    it("skips a second device's set during application and accepts it once the first has finished", async () => {
+        const { configSync, localDatabase, paths, release, written } = await catalogue();
+        release();
+        await configSync.updatePluginListV2(false, paths[0]);
+        const first = configSync.pluginList[0];
+        const peerFiles = {
+            "example/main.js": "// Second release",
+            "example/manifest.json": '{"id":"example","version":"2.0.0"}',
+        };
+        const otherPlugin = "another/main.js";
+        for (const [filename, body] of Object.entries({ ...peerFiles, [otherPlugin]: "// Another plug-in" })) {
+            const key = configSync.filenameWithUnifiedKey(`.obsidian/plugins/${filename}`, "peer");
+            await localDatabase.putDBEntry(optionalFileEntry(key, `header\u200b\n\u200c${btoa(body)}`));
+            await configSync.updatePluginListV2(false, key);
+        }
+        const peer = configSync.pluginList.find((item) => item.term === "peer" && item.name === "example");
+        const other = configSync.pluginList.find((item) => item.name === "another");
+        if (!(peer instanceof PluginDataExDisplayV2) || !other) {
+            throw new Error("Missing peer plug-in sets");
+        }
+        const firstWrite = deferred();
+        const resume = deferred();
+        vi.spyOn(configSync, "storeCustomisationFileV2").mockImplementationOnce(async () => {
+            firstWrite.resolve();
+            await resume.promise;
+            return true;
+        });
+
+        const applying = configSync.applyData(first);
+        try {
+            await firstWrite.promise;
+            await expect(configSync.applyDataV2(peer)).resolves.toBe(false);
+            expect(configSync.core.storageAccess.writeHiddenFileAuto).toHaveBeenCalledTimes(1);
+            await expect(configSync.applyData(other)).resolves.toBe(true);
+            expect(written.get(`.obsidian/plugins/${otherPlugin}`)?.toString()).toBe("// Another plug-in");
+        } finally {
+            resume.resolve();
+            await expect(applying).resolves.toBe(true);
+        }
+        for (const name of filenames) {
+            expect(written.get(`.obsidian/plugins/example/${name}`)?.toString()).toBe(content[name]);
+        }
+        await expect(configSync.applyData(peer)).resolves.toBe(true);
+        for (const [name, body] of Object.entries(peerFiles)) {
+            expect(written.get(`.obsidian/plugins/${name}`)?.toString()).toBe(body);
+        }
+    });
+
     it("keeps the local stylesheet when the selected plug-in no longer supplies it", async () => {
         const fixture = await catalogue();
         fixture.release();
@@ -236,6 +315,21 @@ describe("issue #1271: rebuilding a multi-file Customisation Sync item", () => {
         expect(fixture.written.get(`${dir}/main.js`)?.toString()).toBe(content["main.js"]);
         expect(fixture.written.get(`${dir}/manifest.json`)?.toString()).toBe(content["manifest.json"]);
         expect(fixture.written.get(`${dir}/styles.css`)?.toString()).toBe(localStyle);
+    });
+
+    it("can retry a set when the receiving Vault's local database becomes available again", async () => {
+        const { configSync, paths, release, written } = await catalogue();
+        release();
+        await configSync.updatePluginListV2(false, paths[0]);
+        const [item] = configSync.pluginList;
+        vi.spyOn(configSync, "localDatabase", "get").mockImplementationOnce(() => {
+            throw new Error("Local database is not ready yet.");
+        });
+
+        await expect(configSync.applyData(item)).resolves.toBe(false);
+        expect(written.size).toBe(0);
+        await expect(configSync.applyData(item)).resolves.toBe(true);
+        expect(written.get(".obsidian/plugins/example/main.js")?.toString()).toBe(content["main.js"]);
     });
 
     it("applies a legacy theme binder as a set and stops on a refused write", async () => {
