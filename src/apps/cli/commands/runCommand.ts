@@ -4,7 +4,6 @@ import {
     DEFAULT_SETTINGS,
     type FilePathWithPrefix,
     type ObsidianLiveSyncSettings,
-    type EntryDoc,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { isRemediationModeActive } from "@vrtmrz/livesync-commonlib/compat/common/utils";
 import { ConnectionStringParser } from "@vrtmrz/livesync-commonlib/compat/common/ConnectionString";
@@ -30,6 +29,8 @@ import {
 } from "@vrtmrz/livesync-commonlib/replication";
 import { withOwnedRemoteResource } from "@/common/core/replication/ownedRemoteResource";
 import { runJournalSkipCommand } from "./journalSkip";
+import { runInfoCommand } from "./info";
+import { runResolveCommand } from "./resolve";
 import {
     isCentralRemoteAdministrationCommand,
     runCentralRemoteAdministrationCommand,
@@ -446,47 +447,7 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
     }
 
     if (options.command === "info") {
-        if (options.commandArgs.length < 1) {
-            throw new Error("info requires one argument: <path>");
-        }
-        const targetPath = toDatabaseRelativePath(options.commandArgs[0], vaultPath);
-
-        for await (const doc of core.services.database.localDatabase.findAllNormalDocs({ conflicts: true })) {
-            if (doc._deleted || doc.deleted) continue;
-            const docPath = stripAllPrefixes(doc.path);
-            if (docPath !== targetPath) continue;
-
-            const filename = path.basename(docPath);
-            const conflictsText = (doc._conflicts?.length ?? 0) > 0 ? doc._conflicts?.join("\n           ") : "N/A";
-            const children = "children" in doc ? doc.children : [];
-            const rawDoc = await core.services.database.localDatabase.getRaw<EntryDoc>(doc._id, {
-                revs_info: true,
-            });
-            const pastRevisions = (rawDoc._revs_info ?? [])
-                .filter((entry: { rev?: string; status?: string }) => {
-                    if (!entry.rev) return false;
-                    if (entry.rev === doc._rev) return false;
-                    return entry.status === "available";
-                })
-                .map((entry: { rev: string }) => entry.rev);
-            const pastRevisionsText = pastRevisions.length > 0 ? pastRevisions.map((rev: string) => `${rev}`) : ["N/A"];
-            const out = {
-                id: doc._id,
-                revision: doc._rev ?? "",
-                conflicts: conflictsText,
-                filename: filename,
-                path: docPath,
-                size: doc.size,
-                revisions: pastRevisionsText,
-                chunks: children.length,
-                children: children,
-            };
-            standardIo.writeStdout(JSON.stringify(out, null, 2) + "\n");
-            return true;
-        }
-
-        standardIo.writeStderr(`[Info] File not found: ${targetPath}\n`);
-        return false;
+        return await runInfoCommand(options, { core, vaultPath });
     }
 
     if (options.command === "rm") {
@@ -499,45 +460,7 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
     }
 
     if (options.command === "resolve") {
-        if (options.commandArgs.length < 2) {
-            throw new Error("resolve requires two arguments: <path> <revision-to-keep>");
-        }
-        const targetPath = toDatabaseRelativePath(options.commandArgs[0], vaultPath) as FilePathWithPrefix;
-        const revisionToKeep = options.commandArgs[1].trim();
-        if (revisionToKeep === "") {
-            throw new Error("resolve requires a non-empty revision-to-keep");
-        }
-
-        const currentMeta = await core.serviceModules.databaseFileAccess.fetchEntryMeta(targetPath, undefined, true);
-        if (currentMeta === false || currentMeta._deleted || currentMeta.deleted) {
-            standardIo.writeStderr(`[Info] File not found: ${targetPath}\n`);
-            return false;
-        }
-
-        const conflicts = await core.serviceModules.databaseFileAccess.getConflictedRevs(targetPath);
-        const candidateRevisions = [currentMeta._rev, ...conflicts];
-        if (!candidateRevisions.includes(revisionToKeep)) {
-            standardIo.writeStderr(`[Info] Revision not found for ${targetPath}: ${revisionToKeep}\n`);
-            return false;
-        }
-
-        if (conflicts.length === 0 && currentMeta._rev === revisionToKeep) {
-            writeStderrLine(standardIo, `[Command] resolve ${targetPath} keep ${revisionToKeep} (already resolved)`);
-            return true;
-        }
-
-        writeStderrLine(standardIo, `[Command] resolve ${targetPath} keep ${revisionToKeep}`);
-        for (const revision of candidateRevisions) {
-            if (revision === revisionToKeep) {
-                continue;
-            }
-            const resolved = await core.services.conflict.resolveByDeletingRevision(targetPath, revision ?? "", "CLI");
-            if (!resolved) {
-                standardIo.writeStderr(`[Info] Failed to delete revision ${revision} for ${targetPath}\n`);
-                return false;
-            }
-        }
-        return true;
+        return await runResolveCommand(options, { core, vaultPath });
     }
 
     if (options.command === "mirror") {

@@ -3,9 +3,21 @@ import PouchDB from "pouchdb-core";
 import MemoryAdapter from "pouchdb-adapter-memory";
 import HttpAdapter from "pouchdb-adapter-http";
 import replication from "pouchdb-replication";
-import type { EntryDoc, FilePathWithPrefix, UXFileInfo } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { DEFAULT_SETTINGS } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type {
+    EntryDoc,
+    FilePath,
+    FilePathWithPrefix,
+    UXFileInfo,
+    UXFileInfoStub,
+} from "@vrtmrz/livesync-commonlib/compat/common/types";
+import {
+    AUTO_MERGED,
+    DEFAULT_SETTINGS,
+    LEAVE_TO_SUBSEQUENT,
+    MISSING_OR_ERROR,
+} from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { compareMTime, createTextBlob, readContent } from "@vrtmrz/livesync-commonlib/compat/common/utils";
+import { getStoragePathComparisonKey } from "@vrtmrz/livesync-commonlib/storage";
 import { createLiveSyncEventHub } from "@vrtmrz/livesync-commonlib/context";
 import { LiveSyncLocalDB, type LiveSyncLocalDBEnv } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 import {
@@ -19,6 +31,10 @@ import {
     createConflictResolutionOperations,
     type ConflictResolutionOperationsDependencies,
 } from "@/serviceFeatures/conflictResolution/operations";
+import {
+    createInteractiveConflictResolutionOperations,
+    type InteractiveConflictResolutionOperationsDependencies,
+} from "@/serviceFeatures/interactiveConflictResolution/operations";
 import { runCommand } from "@/apps/cli/commands/runCommand";
 import type { CLICommandContext } from "@/apps/cli/commands/types";
 
@@ -26,25 +42,52 @@ PouchDB.plugin(MemoryAdapter).plugin(HttpAdapter).plugin(replication);
 const path = "multi-device.txt" as FilePathWithPrefix;
 const old = "Original content\n";
 const oldTime = 1_000_000;
+const caseRenameFromPath = "Tasks/example note.md" as FilePathWithPrefix;
+const caseRenameToPath = "Tasks/Example note.md" as FilePathWithPrefix;
+const caseRenameOriginal = '---\ntitle: "[[example note]]"\n---\n';
+const caseRenameUpdated = '---\ntitle: "[[Example note]]"\n---\n';
 class TestHandler extends ServiceFileHandler {}
 
-function makeFile(body: string, mtime = oldTime): UXFileInfo {
+function makeFile(body: string, mtime = oldTime, filePath: UXFileInfo["path"] = path): UXFileInfo {
     return {
-        name: path,
-        path,
+        name: filePath,
+        path: filePath,
         stat: { type: "file", ctime: oldTime, mtime, size: new Blob([body]).size },
         body: createTextBlob(body),
     };
 }
 
-async function makeDevice(name: string) {
+async function makeDevice(
+    name: string,
+    {
+        handleFilenameCaseSensitive = true,
+        pathNormalizationVersion = 0,
+        initialFile = makeFile(old),
+    }: {
+        handleFilenameCaseSensitive?: boolean;
+        pathNormalizationVersion?: 0 | 1;
+        initialFile?: UXFileInfo | null;
+    } = {}
+) {
     const db = new PouchDB<EntryDoc>(name, { adapter: "memory" });
     const reflection = new Map<FilePathWithPrefix, FileReflectionProvenanceRecord>();
-    let storage = makeFile(old);
-    const settings = { ...DEFAULT_SETTINGS, useOnlyLocalChunk: true, writeDocumentsIfConflicted: false };
+    const storage = new Map<string, UXFileInfo>();
+    const fileKey = (value: string) =>
+        getStoragePathComparisonKey(value as FilePath, { handleFilenameCaseSensitive, pathNormalizationVersion });
+    const setStorage = (file: UXFileInfo) => storage.set(fileKey(file.path), file);
+    if (initialFile) {
+        setStorage(initialFile);
+    }
+    const settings = {
+        ...DEFAULT_SETTINGS,
+        handleFilenameCaseSensitive,
+        pathNormalizationVersion,
+        useOnlyLocalChunk: true,
+        writeDocumentsIfConflicted: false,
+    };
     const setting = { currentSettings: () => settings };
     const pathService = {
-        path2id: (value: string) => Promise.resolve(value),
+        path2id: (value: string) => Promise.resolve(fileKey(value)),
         id2path: (id: string, entry?: { path?: string }) => entry?.path ?? id,
         getPath: (entry: { path: FilePathWithPrefix }) => entry.path,
         compareFileFreshness: (file: UXFileInfo, entry: { mtime: number }) =>
@@ -70,16 +113,31 @@ async function makeDevice(name: string) {
         },
     } as unknown as LiveSyncLocalDBEnv);
     await expect(localDatabase.initializeDatabase()).resolves.toBe(true);
+    const getStub = (value: string): Promise<UXFileInfoStub | null> => {
+        const file = storage.get(fileKey(value));
+        return Promise.resolve(file ? { name: file.name, path: file.path, stat: file.stat } : null);
+    };
     const storageAccess = {
-        getStub: () => Promise.resolve(storage),
-        getFileStub: () => Promise.resolve(storage),
-        readStubContent: () => Promise.resolve(storage),
+        getStub,
+        getFileStub: getStub,
+        readStubContent: (file: UXFileInfoStub) => Promise.resolve(storage.get(fileKey(file.path)) ?? null),
         ensureDir: () => Promise.resolve(true),
-        writeFileAuto: vi.fn((_path: string, body: string, times: { mtime: number }) => {
-            storage = makeFile(body, times.mtime);
+        writeFileAuto: vi.fn((filePath: FilePathWithPrefix, body: string, times: { mtime: number }) => {
+            const existing = storage.get(fileKey(filePath));
+            setStorage(makeFile(body, times.mtime, existing?.path ?? filePath));
             return Promise.resolve(true);
         }),
-        stat: () => Promise.resolve(storage.stat),
+        renameFile: async (file: UXFileInfoStub, newPath: FilePathWithPrefix) => {
+            const current = storage.get(fileKey(file.path));
+            if (!current) {
+                return false;
+            }
+            storage.delete(fileKey(file.path));
+            setStorage({ ...current, name: newPath, path: newPath });
+            return await getStub(newPath);
+        },
+        deleteVaultItem: (value: string) => Promise.resolve(storage.delete(fileKey(value))),
+        stat: (value: string) => Promise.resolve(storage.get(fileKey(value))?.stat ?? null),
         touched: () => Promise.resolve(),
         triggerFileEvent: vi.fn(),
     };
@@ -120,14 +178,42 @@ async function makeDevice(name: string) {
         storageAccess,
         settings,
         services,
-        getStorage: () => storage,
-        setStorage: (file: UXFileInfo) => {
-            storage = file;
+        getStorage: (filePath = path) => {
+            const file = storage.get(fileKey(filePath));
+            if (!file) {
+                throw new Error(`Missing storage file: ${filePath}`);
+            }
+            return file;
         },
+        setStorage,
     };
 }
 
 type Device = Awaited<ReturnType<typeof makeDevice>>;
+
+function unexpectedMergeServiceCall(): never {
+    throw new Error("Unexpected host service call in the merge-save test");
+}
+
+function makeMergeSaveDependencies(device: Device) {
+    return {
+        events: device.services.events,
+        path: device.services.path,
+        databaseFileAccess: device.access,
+        localDatabase: () => device.localDatabase,
+        vault: { getActiveFilePath: () => undefined },
+        appLifecycle: { isSuspended: () => false },
+        replication: { replicateUnattendedByEvent: unexpectedMergeServiceCall },
+        conflict: {
+            queueCheckFor: device.conflict.queueCheckFor,
+            ensureAllProcessed: unexpectedMergeServiceCall,
+            resolveByUserInteraction: unexpectedMergeServiceCall,
+            resolveByDeletingRevision:
+                vi.fn<ConflictResolutionOperationsDependencies["conflict"]["resolveByDeletingRevision"]>(),
+        },
+        log: vi.fn<InteractiveConflictResolutionOperationsDependencies["log"]>(),
+    };
+}
 
 function requiredEnvironment(name: "hostname" | "username" | "password"): string {
     const value = process.env[name];
@@ -136,15 +222,15 @@ function requiredEnvironment(name: "hostname" | "username" | "password"): string
 }
 
 /** Read every non-deleted leaf, including branches which are not the winner. */
-async function leaves(db: PouchDB.Database<EntryDoc>) {
-    const docs = await db.get(path, { open_revs: "all", revs: true });
+async function leaves(db: PouchDB.Database<EntryDoc>, id: string = path) {
+    const docs = await db.get(id, { open_revs: "all", revs: true });
     return docs
         .flatMap((result) => ("ok" in result && !result.ok._deleted ? [result.ok] : []))
         .sort((left, right) => left._rev.localeCompare(right._rev));
 }
 
-async function revisionContent(device: Device, rev: string) {
-    const entry = await device.access.fetchEntry(path, rev, true);
+async function revisionContent(device: Device, rev: string, filePath = path) {
+    const entry = await device.access.fetchEntry(filePath, rev, true);
     if (!entry) throw new Error(`Missing content for ${rev}`);
     return readContent(entry);
 }
@@ -153,6 +239,7 @@ async function revisionContent(device: Device, rev: string) {
 async function resolveFromCLI(device: Device, keep: string) {
     const operations = createConflictResolutionOperations({
         events: device.services.events,
+        path: device.services.path,
         databaseFileAccess: device.access,
         fileHandler: device.handler,
         log: vi.fn(),
@@ -164,6 +251,7 @@ async function resolveFromCLI(device: Device, keep: string) {
             services: {
                 context: { standardIo: { writeStdout: vi.fn(), writeStderr: vi.fn() } },
                 control: { activated: Promise.resolve() },
+                database: device.services.database,
                 conflict: { resolveByDeletingRevision: operations.resolveByDeletingRevision },
             },
             serviceModules: { databaseFileAccess: device.access, fileHandler: device.handler },
@@ -184,21 +272,126 @@ describe("file provenance across multiple devices and real CouchDB", () => {
         for (const result of results) if (result.status === "rejected") throw result.reason;
     });
 
-    /** Replication deliberately precedes file reflection, modelling a delayed storage event. */
-    async function conflictedDevices(count: number) {
-        const name = `livesync-provenance-${crypto.randomUUID()}`;
+    async function makeRemote(name: string) {
         const remote = new PouchDB<EntryDoc>(`${requiredEnvironment("hostname").replace(/\/+$/u, "")}/${name}`, {
             adapter: "http",
             auth: { username: requiredEnvironment("username"), password: requiredEnvironment("password") },
         });
         databases.push(remote);
         await remote.info();
+        return remote;
+    }
+
+    async function registerDevice(...args: Parameters<typeof makeDevice>) {
+        const device = await makeDevice(...args);
+        owners.push(device.localDatabase);
+        databases.push(device.db);
+        return device;
+    }
+
+    it.each([
+        { method: "Sensible merge", filter: "excluded" },
+        { method: "Concat both", filter: "excluded" },
+        { method: "Sensible merge", filter: "included" },
+        { method: "Concat both", filter: "included" },
+    ])("merge save with $method when the recorded filename is $filter", async ({ method, filter }) => {
+        const filtered = filter === "excluded";
+        const queryPath = "Cafe\u0301.md" as FilePathWithPrefix;
+        const recordedPath = "Café.md" as FilePathWithPrefix;
+        const device = await registerDevice(`merge-save-${crypto.randomUUID()}`, {
+            initialFile: null,
+            pathNormalizationVersion: 1,
+        });
+        const revisionContents = ["Title\nEdited left\nRight slot\n", "Title\nLeft slot\nEdited right\n"];
+        const root = await device.access.storeWithBaseRevision(
+            makeFile("Title\nLeft slot\nRight slot\n", oldTime, recordedPath),
+            undefined
+        );
+        if (root === false) throw new Error("Could not store the merge base");
+        const id = await device.services.path.path2id(queryPath);
+        expect(await device.services.path.path2id(recordedPath)).toBe(id);
+        for (const [i, content] of revisionContents.entries()) {
+            expect(
+                await device.access.storeWithBaseRevision(makeFile(content, oldTime + i + 1, recordedPath), root)
+            ).toEqual(expect.any(String));
+        }
+        const revisions = (await leaves(device.db, id)).map(({ _rev }) => _rev);
+        expect(revisions).toHaveLength(2);
+        const winner = await device.db.get(id);
+
+        if (filtered) {
+            device.settings.syncIgnoreRegEx = "^Café[.]md$" as typeof device.settings.syncIgnoreRegEx;
+        }
+        vi.spyOn(device.services.vault, "isTargetFile").mockImplementation((file) =>
+            Promise.resolve(device.localDatabase.isTargetFile(typeof file === "string" ? file : file.path))
+        );
+        expect(await device.services.vault.isTargetFile(queryPath)).toBe(true);
+        expect(await device.services.vault.isTargetFile(recordedPath)).toBe(!filtered);
+
+        const dependencies = makeMergeSaveDependencies(device);
+        const { conflict, log } = dependencies;
+        const operations = createConflictResolutionOperations({
+            ...dependencies,
+            fileHandler: device.handler,
+            storageAccess: { getFileNames: unexpectedMergeServiceCall },
+            currentSettings: () => ({ ...device.settings, disableMarkdownAutoMerge: method === "Concat both" }),
+        });
+        conflict.resolveByDeletingRevision.mockImplementation(operations.resolveByDeletingRevision);
+
+        const result = await operations.checkConflictAndPerformAutoMerge(queryPath);
+        let mergedContent = "Title\nEdited left\nEdited right\n";
+        if (method === "Sensible merge") {
+            expect(result).toBe(filtered ? MISSING_OR_ERROR : AUTO_MERGED);
+        } else {
+            if (typeof result !== "object") {
+                throw new Error("Could not prepare a conflict comparison");
+            }
+            const interactive = createInteractiveConflictResolutionOperations({
+                ...dependencies,
+                signal: new AbortController().signal,
+                confirm: { askSelectString: unexpectedMergeServiceCall, askInPopup: unexpectedMergeServiceCall },
+                currentSettings: () => ({ ...device.settings, syncAfterMerge: false }),
+                createDialogue: () => ({ open: vi.fn(), waitForResult: () => Promise.resolve(LEAVE_TO_SUBSEQUENT) }),
+            });
+            await interactive.resolveByUserInteraction(queryPath, result);
+            mergedContent = result.diff.map(([, fragment]) => fragment).join("");
+        }
+
+        const currentLeaves = await leaves(device.db, id);
+        if (!filtered) {
+            expect(currentLeaves).toHaveLength(1);
+            const current = await device.db.get(id, { revs: true });
+            expect(current).toHaveProperty("path", recordedPath);
+            expect(current._revisions?.ids[1]).toBe(winner._rev.split("-")[1]);
+            expect(revisionContents).not.toContain(mergedContent);
+            expect(await revisionContent(device, current._rev, queryPath)).toBe(mergedContent);
+            expect(conflict.resolveByDeletingRevision).toHaveBeenCalledExactlyOnceWith(
+                queryPath,
+                revisions.find((revision) => revision !== winner._rev),
+                method === "Sensible merge" ? "Sensible" : "UI Concatenated"
+            );
+            return;
+        }
+        expect.soft(currentLeaves.map(({ _rev }) => _rev)).toEqual(revisions);
+        expect.soft(conflict.resolveByDeletingRevision).not.toHaveBeenCalled();
+        const messages = log.mock.calls.map(([message]) => message);
+        expect.soft(messages).toContainEqual(
+            `Could not save the ${method === "Sensible merge" ? "merged" : "combined"} text for '${recordedPath}'.`
+        );
+        expect
+            .soft(messages)
+            .not.toContainEqual(expect.stringMatching(/The text was combined|has been merged automatically/));
+        const currentContents = await Promise.all(revisions.map((rev) => revisionContent(device, rev, queryPath)));
+        expect(currentContents.sort()).toEqual(revisionContents.sort());
+    });
+
+    /** Replication deliberately precedes file reflection, modelling a delayed storage event. */
+    async function conflictedDevices(count: number) {
+        const name = `livesync-provenance-${crypto.randomUUID()}`;
+        const remote = await makeRemote(name);
         const devices: Device[] = [];
         for (let i = 0; i < count; i++) {
-            const device = await makeDevice(`${name}-${i}`);
-            devices.push(device);
-            owners.push(device.localDatabase);
-            databases.push(device.db);
+            devices.push(await registerDevice(`${name}-${i}`));
         }
         const root = await devices[0].access.storeWithBaseRevision(makeFile(old), undefined, true);
         if (!root) throw new Error("Could not create the shared original revision");
@@ -224,6 +417,77 @@ describe("file provenance across multiple devices and real CouchDB", () => {
         expect(await leaves(remote)).toHaveLength(count);
         return { devices, remote, root, revisions };
     }
+
+    async function caseRenameDevices() {
+        const name = `livesync-case-rename-${crypto.randomUUID()}`;
+        const remote = await makeRemote(name);
+        const source = await registerDevice(`${name}-source`, {
+            handleFilenameCaseSensitive: false,
+            initialFile: makeFile(caseRenameOriginal, oldTime, caseRenameFromPath),
+        });
+        const receiver = await registerDevice(`${name}-receiver`, {
+            handleFilenameCaseSensitive: false,
+            initialFile: null,
+        });
+        const id = await source.services.path.path2id(caseRenameFromPath);
+        await expect(source.handler.storeFileToDB(caseRenameFromPath)).resolves.toBe(true);
+        const base = (await source.db.get(id))._rev;
+        await source.db.replicate.to(remote);
+        await receiver.db.replicate.from(remote);
+        await expect(receiver.handler.dbToStorage(caseRenameFromPath, null)).resolves.toBe(true);
+        expect(receiver.reflection.get(caseRenameFromPath)?.revision).toBe(base);
+        expect(receiver.getStorage(caseRenameFromPath).path).toBe(caseRenameFromPath);
+        expect(await receiver.getStorage(caseRenameFromPath).body.text()).toBe(caseRenameOriginal);
+        return { source, receiver, remote, id, base };
+    }
+
+    async function receiveCaseRename({ source, receiver, remote, id, base }: Awaited<ReturnType<typeof caseRenameDevices>>) {
+        const updatedFile = makeFile(caseRenameUpdated, oldTime + 10_000, caseRenameToPath);
+        source.setStorage(updatedFile);
+        await expect(source.handler.renameFileInDB(updatedFile, caseRenameFromPath)).resolves.toBe(true);
+        await source.db.replicate.to(remote);
+        const incoming = await remote.get(id, { revs: true });
+        expect(incoming).toMatchObject({ path: caseRenameToPath });
+        expect(incoming._revisions?.ids[1]).toBe(base.split("-")[1]);
+        await receiver.db.replicate.from(remote);
+        await expect(receiver.handler.dbToStorage(caseRenameToPath, null)).resolves.toBe(true);
+        return incoming._rev;
+    }
+
+    it("reflects a case-only rename with updated content without creating a conflict", async () => {
+        const fixture = await caseRenameDevices();
+        const { receiver, remote, id } = fixture;
+        const incoming = await receiveCaseRename(fixture);
+        expect((await leaves(receiver.db, id)).map((doc) => doc._rev)).toEqual([incoming]);
+        const reflected = receiver.getStorage(caseRenameToPath);
+        expect(reflected.path).toBe(caseRenameToPath);
+        expect(await reflected.body.text()).toBe(caseRenameUpdated);
+        expect(receiver.reflection.get(caseRenameToPath)?.revision).toBe(incoming);
+        expect(receiver.reflection.has(caseRenameFromPath)).toBe(false);
+        await receiver.db.replicate.to(remote);
+        expect((await leaves(remote, id)).map((doc) => doc._rev)).toEqual([incoming]);
+    }, 60_000);
+
+    it("preserves a receiver's edit as a child of its displayed revision across a case-only rename", async () => {
+        const fixture = await caseRenameDevices();
+        const { receiver, id, base } = fixture;
+        const edited = `${caseRenameOriginal}\nAn offline edit on the receiver.\n`;
+        receiver.setStorage(makeFile(edited, oldTime, caseRenameFromPath));
+        const incoming = await receiveCaseRename(fixture);
+
+        const branches = await leaves(receiver.db, id);
+        expect(branches).toHaveLength(2);
+        expect(branches.map((doc) => doc._rev)).toContain(incoming);
+        const preserved = branches.find((doc) => doc._rev !== incoming)!;
+        expect(preserved).toHaveProperty("_revisions.ids.1", base.split("-")[1]);
+        expect(preserved).toMatchObject({ path: caseRenameToPath });
+        expect(await revisionContent(receiver, preserved._rev, caseRenameToPath)).toBe(edited);
+        const reflected = receiver.getStorage(caseRenameToPath);
+        expect(reflected.path).toBe(caseRenameToPath);
+        expect(await reflected.body.text()).toBe(edited);
+        expect(receiver.reflection.get(caseRenameToPath)?.revision).toBe(preserved._rev);
+        expect(receiver.reflection.has(caseRenameFromPath)).toBe(false);
+    }, 60_000);
 
     async function resolveAndReplicate(f: Awaited<ReturnType<typeof conflictedDevices>>) {
         const winner = (await f.devices[0].db.get(path))._rev;

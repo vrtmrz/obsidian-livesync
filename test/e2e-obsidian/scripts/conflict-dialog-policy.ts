@@ -1,8 +1,21 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DoctorRegulation } from "@vrtmrz/livesync-commonlib/compat/common/configForDoc";
 import { discoverObsidianCli, requireObsidianBinary } from "../runner/environment.ts";
 import { evalObsidianJson } from "../runner/cli.ts";
+import {
+    baseContent,
+    conflictDialogue,
+    conflictDialogPath,
+    createAndOpenBaseFile,
+    createManualConflict,
+    readConflictFixture,
+    uiTimeoutMs,
+    waitForConflictChecks,
+    waitForConflictCount,
+    type ConflictFixture,
+} from "./conflict-dialog-fixture.ts";
+import { verifyFilenameCaseSelection } from "./conflict-filename-case-selection.ts";
 import {
     createE2eObsidianDeviceLocalState,
     waitForLiveSyncCoreReady,
@@ -10,10 +23,10 @@ import {
 } from "../runner/liveSyncWorkflow.ts";
 import { startObsidianLiveSyncSession, type ObsidianLiveSyncSession } from "../runner/session.ts";
 import { captureObsidianElement, captureObsidianPage, withObsidianPage } from "../runner/ui.ts";
+import { setObsidianMobileTestMode } from "../runner/mobileUi.ts";
 import { createTemporaryVault } from "../runner/vault.ts";
 
-const path = "conflict-dialog-policy.md";
-const baseContent = "Conflict dialogue policy\n\nShared base.\n";
+const path = conflictDialogPath;
 const leftContent = "Conflict dialogue policy\n\nChanged on the left.\n";
 const rightContent = "Conflict dialogue policy\n\nChanged on the right.\n";
 const thirdContent = "Conflict dialogue policy\n\nChanged on the third branch.\n";
@@ -23,13 +36,6 @@ const waitingPath = "conflict-dialog-waiting.md";
 const externallyResolvedWaitingPath = "conflict-dialog-resolved-while-waiting.md";
 const unloadActivePath = "conflict-dialog-unload-active.md";
 const unloadWaitingPath = "conflict-dialog-unload-waiting.md";
-const uiTimeoutMs = Number(process.env.E2E_OBSIDIAN_CONFLICT_DIALOG_TIMEOUT_MS ?? 10000);
-
-type ConflictFixture = {
-    currentRev: string;
-    currentParentRev?: string;
-    conflicts: string[];
-};
 
 type ObservedConflictService = {
     ensureAllProcessed(): Promise<boolean>;
@@ -98,106 +104,6 @@ async function recordConflictDiagnostics(port: number, label: string) {
     return state;
 }
 
-async function createAndOpenBaseFile(cliBinary: string, env: NodeJS.ProcessEnv, targetPath = path): Promise<void> {
-    await evalObsidianJson<unknown>(
-        cliBinary,
-        [
-            "(async()=>{",
-            `const path=${JSON.stringify(targetPath)};`,
-            `const content=${JSON.stringify(baseContent)};`,
-            "let file=app.vault.getAbstractFileByPath(path);",
-            "if(!file) file=await app.vault.create(path,content);",
-            "await app.workspace.getLeaf(false).openFile(file);",
-            "return JSON.stringify({ok:true});",
-            "})()",
-        ].join(""),
-        env
-    );
-}
-
-async function createManualConflict(
-    cliBinary: string,
-    env: NodeJS.ProcessEnv,
-    baseRev: string,
-    contents: readonly string[],
-    targetPath = path
-): Promise<ConflictFixture> {
-    return await evalObsidianJson<ConflictFixture>(
-        cliBinary,
-        [
-            "(async()=>{",
-            `const path=${JSON.stringify(targetPath)};`,
-            `const baseRev=${JSON.stringify(baseRev)};`,
-            `const contents=${JSON.stringify(contents)};`,
-            "const core=app.plugins.plugins['obsidian-livesync'].core;",
-            "const id=await core.services.path.path2id(path);",
-            "for(const [index,content] of contents.entries()){",
-            "  const blob=new Blob([content],{type:'text/plain'});",
-            "  const now=Date.now()+index;",
-            "  const result=await core.localDatabase.putDBEntry({",
-            "    _id:id,path,data:blob,ctime:now,mtime:now,",
-            "    size:(await blob.arrayBuffer()).byteLength,children:[],",
-            "    datatype:'plain',type:'plain',eden:{},",
-            "  },false,baseRev);",
-            "  if(!result?.ok) throw new Error(`Could not create conflict branch: ${path}`);",
-            "}",
-            "const meta=await core.localDatabase.getDBEntryMeta(path,{conflicts:true},true);",
-            "if(!meta?._rev||!meta._conflicts?.length){",
-            "  throw new Error(`Conflict fixture did not produce multiple live leaves: ${path}`);",
-            "}",
-            "return JSON.stringify({currentRev:meta._rev,conflicts:meta._conflicts});",
-            "})()",
-        ].join(""),
-        env
-    );
-}
-
-async function readConflictFixture(
-    cliBinary: string,
-    env: NodeJS.ProcessEnv,
-    targetPath = path
-): Promise<ConflictFixture> {
-    return await evalObsidianJson<ConflictFixture>(
-        cliBinary,
-        [
-            "(async()=>{",
-            `const path=${JSON.stringify(targetPath)};`,
-            "const core=app.plugins.plugins['obsidian-livesync'].core;",
-            "const meta=await core.localDatabase.getDBEntryMeta(path,{conflicts:true,revs:true},true);",
-            "if(!meta?._rev){",
-            "  throw new Error(`Could not read the conflict fixture: ${path}`);",
-            "}",
-            "const revisions=meta._revisions;",
-            "const currentParentRev=revisions?.ids?.length>1",
-            "  ? `${revisions.start-1}-${revisions.ids[1]}`",
-            "  : undefined;",
-            "return JSON.stringify({currentRev:meta._rev,currentParentRev,conflicts:meta._conflicts??[]});",
-            "})()",
-        ].join(""),
-        env
-    );
-}
-
-async function waitForConflictCount(
-    cliBinary: string,
-    env: NodeJS.ProcessEnv,
-    expectedConflictCount: number,
-    targetPath = path
-): Promise<ConflictFixture> {
-    const deadline = Date.now() + uiTimeoutMs;
-    let fixture = await readConflictFixture(cliBinary, env, targetPath);
-    while (fixture.conflicts.length !== expectedConflictCount && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        fixture = await readConflictFixture(cliBinary, env, targetPath);
-    }
-    if (fixture.conflicts.length !== expectedConflictCount) {
-        throw new Error(
-            `Expected ${expectedConflictCount + 1} live version(s), but found ${fixture.conflicts.length + 1}: ${JSON.stringify(fixture)}`
-        );
-    }
-    return fixture;
-}
-
 async function requestConflictCheck(
     cliBinary: string,
     env: NodeJS.ProcessEnv,
@@ -215,20 +121,6 @@ async function requestConflictCheck(
             "if(waitForCompletion){",
             "  await core.services.conflict.ensureAllProcessed();",
             "}",
-            "return JSON.stringify({ok:true});",
-            "})()",
-        ].join(""),
-        env
-    );
-}
-
-async function waitForConflictChecks(cliBinary: string, env: NodeJS.ProcessEnv): Promise<void> {
-    await evalObsidianJson<unknown>(
-        cliBinary,
-        [
-            "(async()=>{",
-            "const core=app.plugins.plugins['obsidian-livesync'].core;",
-            "await core.services.conflict.ensureAllProcessed();",
             "return JSON.stringify({ok:true});",
             "})()",
         ].join(""),
@@ -273,12 +165,6 @@ async function applyReplicatedConflictResolution(
     );
 }
 
-function conflictDialogue(page: Parameters<Parameters<typeof withObsidianPage>[1]>[0], targetPath?: string) {
-    const dialogues = page.locator(".modal-container").filter({
-        has: page.locator(".modal-title").filter({ hasText: "Conflicting changes" }),
-    });
-    return targetPath === undefined ? dialogues : dialogues.filter({ hasText: targetPath });
-}
 
 async function createTwoVersionConflict(
     cliBinary: string,
@@ -534,6 +420,8 @@ async function main(): Promise<void> {
             localStorageEntries: createE2eObsidianDeviceLocalState(vault.name),
         });
         await waitForLiveSyncCoreReady(cliBinary, session.cliEnv);
+        await verifyFilenameCaseSelection(cliBinary, session, vault.path);
+        await verifyFilenameCaseSelection(cliBinary, session, vault.path, "concat-winner");
         await createAndOpenBaseFile(cliBinary, session.cliEnv);
         const base = await waitForLocalDatabaseEntry(cliBinary, session.cliEnv, path);
         const fixture = await createManualConflict(cliBinary, session.cliEnv, base.rev, [
@@ -942,6 +830,9 @@ async function main(): Promise<void> {
             await modal.waitFor({ state: "hidden", timeout: uiTimeoutMs });
         });
         await waitForConflictChecks(cliBinary, session.cliEnv);
+        await setObsidianMobileTestMode(session.remoteDebuggingPort, true, uiTimeoutMs);
+        await verifyFilenameCaseSelection(cliBinary, session, vault.path, "keep", true);
+        await verifyFilenameCaseSelection(cliBinary, session, vault.path, "concat-other", true);
 
         console.log(
             "Real Obsidian preserved pairwise conflict resolution and dialogue presentation; replaced only stale same-file dialogues; serialised different files; discarded externally resolved waiting requests; and reported cancellation while closing active and waiting requests across unload and reload."

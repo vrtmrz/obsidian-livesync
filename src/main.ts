@@ -16,8 +16,9 @@ import { ModuleObsidianEvents } from "./modules/essentialObsidian/ModuleObsidian
 import { ModuleObsidianSettingDialogue } from "./modules/features/ModuleObsidianSettingTab.ts";
 import { ModuleObsidianDocumentHistory } from "./modules/features/ModuleObsidianDocumentHistory.ts";
 import { ModuleObsidianGlobalHistory } from "./modules/features/ModuleGlobalHistory.ts";
-import { LocalDatabaseMaintenance } from "./features/LocalDatabaseMainte/CmdLocalDatabaseMainte.ts";
 import type { InjectableServiceHub } from "@vrtmrz/livesync-commonlib/compat/services/implements/injectable/InjectableServiceHub";
+import type { PendingStorageEventStore } from "@vrtmrz/livesync-commonlib/compat/managers/adapters";
+import { LocalDatabaseMaintenance } from "./features/LocalDatabaseMainte/CmdLocalDatabaseMainte.ts";
 import { ObsidianServiceHub } from "./modules/services/ObsidianServiceHub.ts";
 import { ObsidianRebuilder } from "@/serviceModules/ObsidianRebuilder.ts";
 import { ServiceDatabaseFileAccess } from "@/serviceModules/DatabaseFileAccess.ts";
@@ -52,7 +53,7 @@ import { useCompatibilityReview } from "./serviceFeatures/compatibilityReview.ts
 import { createObsidianCompatibilityReviewUi } from "./serviceFeatures/compatibilityReviewObsidian.ts";
 import { createFileReflectionProvenance } from "./serviceModules/FileReflectionProvenance.ts";
 import { useInteractiveConflictResolutionFeature } from "./serviceFeatures/interactiveConflictResolution";
-import { ConflictResolveModal } from "./modules/features/InteractiveConflictResolving/ConflictResolveModal.ts";
+import { createConflictResolveDialogueFactory } from "./modules/features/InteractiveConflictResolving/ConflictResolveModal.ts";
 import { useObsidianReplicationRibbonFeature } from "./serviceFeatures/obsidianReplicationRibbon.ts";
 import { useSyncGuardFeature } from "./serviceFeatures/syncGuard";
 import { SyncGuardOverlay } from "./serviceFeatures/syncGuard/SyncGuardOverlay";
@@ -75,7 +76,8 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
      */
     private initialiseServiceModules(
         core: LiveSyncBaseCore<ObsidianServiceContext, LiveSyncCommands>,
-        services: InjectableServiceHub<ObsidianServiceContext>
+        services: InjectableServiceHub<ObsidianServiceContext>,
+        pendingEventStore: PendingStorageEventStore
     ): ServiceModules {
         const storageAccessManager = new StorageAccessManager();
         // If we want to implement to the other platform, implement ObsidianXXXXXService.
@@ -91,6 +93,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             return Promise.resolve(true);
         });
         const storageEventManager = new StorageEventManagerObsidian(this, core, {
+            pendingEventStore,
             fileProcessing: services.fileProcessing,
             setting: services.setting,
             vaultService: services.vault,
@@ -171,12 +174,11 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
         setNoticeClass(Notice);
 
         const serviceHub = new ObsidianServiceHub(this);
+        const pendingEventStore = serviceHub.pendingEventStore;
 
         this.core = new LiveSyncBaseCore(
             serviceHub,
-            (core, serviceHub) => {
-                return this.initialiseServiceModules(core, serviceHub);
-            },
+            (core, services) => this.initialiseServiceModules(core, services, pendingEventStore),
             (core) => {
                 const extraModules = [
                     new ModuleObsidianEvents(this, core),
@@ -229,9 +231,10 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
                 useOfflineScanner(core);
                 useRedFlagFeatures(core);
                 useCheckRemoteSize(core);
-                useInteractiveConflictResolutionFeature(core, (filename, conflictCheckResult) => {
-                    return new ConflictResolveModal(this.app, filename, conflictCheckResult);
-                });
+                useInteractiveConflictResolutionFeature(
+                    core,
+                    createConflictResolveDialogueFactory(this.app, serviceHub.setting)
+                );
                 const compatibilityReview = useCompatibilityReview(
                     core,
                     createObsidianCompatibilityReviewUi(core.confirm)

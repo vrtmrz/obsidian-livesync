@@ -4,6 +4,7 @@
     "test:remote-administration-exit-codes",
     "test:setup-put-cat",
     "test:mirror",
+    "test:logical-deletion-conflict",
     "test:daemon",
     "test:daemon-startup",
     "test:daemon-watch-paths",

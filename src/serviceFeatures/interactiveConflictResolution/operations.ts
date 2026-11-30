@@ -1,15 +1,15 @@
 import {
     CANCELLED,
-    LEAVE_TO_SUBSEQUENT,
     LOG_LEVEL_INFO,
     LOG_LEVEL_NOTICE,
     LOG_LEVEL_VERBOSE,
-    MISSING_OR_ERROR,
     type DocumentID,
     type FilePathWithPrefix,
+    type LoadedEntry,
     type ObsidianLiveSyncSettings,
     type diff_result,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type { PathIdentitySettings } from "@vrtmrz/livesync-commonlib/settings";
 import type { Confirm } from "@vrtmrz/livesync-commonlib/compat/interfaces/Confirm";
 import type { DatabaseFileAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/DatabaseFileAccess";
 import type {
@@ -26,11 +26,11 @@ import { withLock } from "octagonal-wheels/concurrency/lock";
 import { withCancellation } from "octagonal-wheels/concurrency/cancellation";
 import { withScope } from "octagonal-wheels/resource/scope";
 import { NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
-import { displayRev } from "@vrtmrz/livesync-commonlib/compat/common/utils";
 import { EVENT_CONFLICT_CANCELLED, EVENT_ON_UNRESOLVED_ERROR } from "@/common/events.ts";
 import { $msg } from "@/common/translation.ts";
 import { stripAllPrefixes } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
 import type { LogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
+import { applyDialogueSelection } from "./applyDialogueSelection";
 import {
     POSTPONED,
     type ConflictResolveDialogue,
@@ -38,18 +38,25 @@ import {
     type MergeDialogResult,
 } from "./types";
 
+function hasReviewedRevisionPair(doc: Pick<LoadedEntry, "_rev" | "_conflicts">, reviewed: diff_result): boolean {
+    return doc._rev === reviewed.left.rev && doc._conflicts?.includes(reviewed.right.rev) === true;
+}
+
 export interface InteractiveConflictResolutionOperationsDependencies {
     readonly events: Pick<LiveSyncEventHub, "emitEvent">;
     readonly signal: AbortSignal;
-    readonly databaseFileAccess: Pick<DatabaseFileAccess, "getConflictedRevs" | "storeContent">;
+    readonly databaseFileAccess: Pick<
+        DatabaseFileAccess,
+        "getConflictedRevs" | "storeWithBaseRevision" | "storeWithLiveBaseRevision"
+    >;
     readonly localDatabase: () => Pick<LiveSyncLocalDB, "getDBEntry" | "findAllDocs">;
     readonly confirm: Pick<Confirm, "askSelectString" | "askInPopup">;
-    readonly path: Pick<IPathService, "getPath">;
+    readonly path: Pick<IPathService, "getPath" | "path2id">;
     readonly vault: Pick<IVaultService, "getActiveFilePath">;
     readonly appLifecycle: Pick<IAppLifecycleService, "isSuspended">;
     readonly conflict: Pick<IConflictService, "queueCheckFor" | "ensureAllProcessed" | "resolveByDeletingRevision">;
     readonly replication: Pick<IReplicationService, "replicateUnattendedByEvent">;
-    readonly currentSettings: () => Pick<ObsidianLiveSyncSettings, "syncAfterMerge">;
+    readonly currentSettings: () => Pick<ObsidianLiveSyncSettings, "syncAfterMerge"> & Partial<PathIdentitySettings>;
     readonly createDialogue: ConflictResolveDialogueFactory;
     readonly log: LogFunction;
 }
@@ -69,6 +76,7 @@ export interface InteractiveConflictResolutionOperations {
     readonly scanStartupIssues: () => Promise<boolean>;
 }
 
+/** Coordinate the conflict dialogues, postponed files, and manual revisions for this plug-in instance. */
 export function createInteractiveConflictResolutionOperations(
     dependencies: InteractiveConflictResolutionOperationsDependencies
 ): InteractiveConflictResolutionOperations {
@@ -219,23 +227,20 @@ export function createInteractiveConflictResolutionOperations(
                     dependencies.log(`Merge: Cancelled ${filename}`, LOG_LEVEL_INFO);
                     return false;
                 }
-                const testDoc = await dependencies
+                // Recheck the displayed pair before applying the choice.
+                const currentDoc = await dependencies
                     .localDatabase()
                     .getDBEntry(filename, { conflicts: true }, false, true, true);
-                if (testDoc === false) {
+                if (currentDoc === false) {
                     dependencies.log(`Merge: Could not read ${filename} from the local database`, LOG_LEVEL_VERBOSE);
                     return false;
                 }
-                if (!testDoc._conflicts || testDoc._conflicts.length === 0) {
+                if (!currentDoc._conflicts?.length) {
                     dependencies.log(`Merge: Nothing to do ${filename}`, LOG_LEVEL_VERBOSE);
                     await refreshConflictState(filename);
-                    if (dependencies.signal.aborted) return false;
                     return false;
                 }
-                if (
-                    testDoc._rev !== conflictCheckResult.left.rev ||
-                    !testDoc._conflicts.includes(conflictCheckResult.right.rev)
-                ) {
+                if (!hasReviewedRevisionPair(currentDoc, conflictCheckResult)) {
                     dependencies.log(
                         `Merge: The compared revisions changed while the dialogue was open: ${filename}`,
                         LOG_LEVEL_INFO
@@ -245,62 +250,23 @@ export function createInteractiveConflictResolutionOperations(
                     await dependencies.conflict.queueCheckFor(filename);
                     return false;
                 }
-                const toDelete = selected;
-                // const toKeep = conflictCheckResult.left.rev != toDelete ? conflictCheckResult.left.rev : conflictCheckResult.right.rev;
-                if (toDelete === LEAVE_TO_SUBSEQUENT) {
-                    // Concatenate both conflicted revisions.
-                    // Create a new file by concatenating both conflicted revisions.
-                    const p = conflictCheckResult.diff.map((e) => e[1]).join("");
-                    const delRev = conflictCheckResult.right.rev;
-                    const contentStored = await dependencies.databaseFileAccess.storeContent(filename, p);
-                    if (!contentStored) {
-                        dependencies.log(`Concatenated content cannot be stored:${filename}`, LOG_LEVEL_NOTICE);
-                        return false;
-                    }
-                    // 2. As usual, delete the conflicted revision and if there are no conflicts, write the resolved content to the storage.
-                    const deletionResult = await dependencies.conflict.resolveByDeletingRevision(
-                        filename,
-                        delRev,
-                        "UI Concatenated"
-                    );
-                    if (deletionResult == MISSING_OR_ERROR) {
-                        dependencies.log(
-                            `Concatenated saved, but cannot delete conflicted revisions: ${filename}, (${displayRev(delRev)})`,
-                            LOG_LEVEL_NOTICE
-                        );
-                        return false;
-                    }
-                } else if (
-                    typeof toDelete === "string" &&
-                    (toDelete === conflictCheckResult.left.rev || toDelete === conflictCheckResult.right.rev)
-                ) {
-                    // Select one of the conflicted revision to delete.
-                    const deletionResult = await dependencies.conflict.resolveByDeletingRevision(
-                        filename,
-                        toDelete,
-                        "UI Selected"
-                    );
-                    if (deletionResult == MISSING_OR_ERROR) {
-                        dependencies.log(`Merge: Something went wrong: ${filename}, (${toDelete})`, LOG_LEVEL_NOTICE);
-                        return false;
-                    }
-                } else {
-                    dependencies.log(
-                        `Merge: Something went wrong: ${filename}, (${String(toDelete)})`,
-                        LOG_LEVEL_NOTICE
-                    );
+                const selectionApplied = await applyDialogueSelection(
+                    dependencies,
+                    filename,
+                    currentDoc._id,
+                    conflictCheckResult,
+                    selected
+                );
+                if (!selectionApplied) {
                     return false;
                 }
-                // In here, some merge has been processed.
-                // So we have to run replication if configured.
-                // TODO: Make this is as a event request
+                // Synchronise if enabled, then check whether another conflict remains.
                 if (dependencies.currentSettings().syncAfterMerge && !dependencies.appLifecycle.isSuspended()) {
                     await dependencies.replication.replicateUnattendedByEvent({
                         trigger: "merge",
                         interaction: NO_INTERACTION,
                     });
                 }
-                // And, check it again.
                 await dependencies.conflict.queueCheckFor(filename);
                 return false;
             });

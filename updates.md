@@ -12,6 +12,21 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Fixed
+
+- When a filename changes case while synchronisation is stopped and its origin cannot be confirmed, the conflict dialogue shows each spelling beside its revision. Choose a revision to keep its filename and content together. If both versions contain different text, **Concat both as…** opens a menu to choose the filename for the combined text. If the chosen name now refers to a different file, both versions remain available for review.
+- Automatic merges and **Concat both** keep the combined text in the original file when an older spelling now refers to a different file. Both versions stay available if sync exclusions prevent saving the combined text.
+
+### Improved
+
+- Fewer repeated writes while many local file changes are waiting to synchronise in Obsidian. If a group of changes cannot be queued, LiveSync reports it and later changes can still synchronise. ([#1380](https://github.com/vrtmrz/obsidian-livesync/issues/1380))
+    - Once file activity settles, restart Obsidian for its usual Vault scan, or run **Scan storage and database again** with advanced features enabled. If a rename was missed, check both names after scanning. The old name may reappear if its deletion could not be established.
+- Applying a new Database suffix restarts Obsidian before LiveSync opens the selected local database.
+
+### CLI
+
+- Resolve a conflict between a deletion and an edit with the CLI. `info` marks the deletion, and `resolve` accepts either revision.
+
 ## 1.0.52
 
 22nd November, 2026

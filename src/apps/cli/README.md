@@ -68,7 +68,7 @@ livesync-cli [database-path] [command] [args...]
 
 - `database-path`: Path to the directory where `.livesync` folder and `settings.json` are (or will be) located.
     - Note: In previous versions, this was referred to as the "vault" path. Now it is clearly distinguished from the actual vault (the directory containing your `.md` files).
-- `--vault <path>` / `-V <path>`: (daemon/mirror/rebuild/fetch) Path to the Vault directory containing `.md` files.
+- `--vault <path>` / `-V <path>`: (daemon/mirror/rebuild/fetch/resolve) Path to the Vault directory containing `.md` files.
     - Allows the PouchDB database directory and the actual vault directory to be different locations.
     - For `mirror` command, the positional `[vault-path]` argument takes precedence over `--vault`.
 - `--include-db-like-dirs`: Include ordinary directories whose names match the default database-name exclusions. See [database-like directory exclusions](#database-like-directory-exclusions). Hidden entries and user ignore rules remain excluded.
@@ -500,7 +500,7 @@ Options:
   --verbose, -v           Enable verbose logging
   --debug, -d             Enable debug logging (includes verbose)
   --interval <N>, -i <N>  (daemon only) Poll CouchDB every N seconds instead of using the _changes feed
-  --vault <path>, -V <path>  (daemon/mirror/rebuild/fetch) Path to vault directory, decoupled from database-path
+  --vault <path>, -V <path>  (daemon/mirror/rebuild/fetch/resolve) Path to vault directory, decoupled from database-path
   --write-settings         Write setting changes after a successful command
   --compat-remote-admin-exit-zero
                            Preserve the former zero exit code when remote-administration verification fails
@@ -624,6 +624,14 @@ suspended during their execution.
 - `revisions`: Available non-current revisions
 - `chunks`: Number of chunk IDs
 - `children`: Chunk ID list
+- `conflictCandidates`: When conflicts exist, the current winner and each conflicting leaf, with its full `revision` ID and stored `path`. A logically deleted candidate has `deleted: true`. The path is `null` when the revision has no stored path or its metadata is unavailable.
+
+Use `cat-rev <path> <rev>` or `pull-rev <path> <destination> <rev>` to inspect the content of a candidate that represents a file. Then use `resolve <path> <rev>` to keep the chosen revision. The path locates the document. The chosen revision supplies the spelling and content reflected to the Vault, or removes the file if it represents a deletion. If the database directory is separate from the Vault, pass `--vault <vault-directory>` to `resolve` to update the intended files.
+
+`info` lists the candidates even when the current winner is logically deleted. Once a logical deletion is the only current revision, `info` reports the file as absent.
+
+`resolve` exits with status 0 when the specified revision is the only current revision, including when the conflict was already resolved. It exits with status 1 if another revision remains or the result cannot be verified.
+If writing the resolved file to the Vault fails, the command reports a notice on standard error. Once the specified revision is the only one left, the exit status is still 0. Use `mirror` to retry the Vault update.
 
 ##### mirror
 
@@ -644,6 +652,8 @@ In other words, it performs the following actions:
    - **Storage**: all files under the vault path that pass `isTargetFile`.
    - **Local database**: all normal documents (fetched with conflict information) whose paths are valid and pass `isTargetFile`.
    - Both collections build case-insensitive ↔ case-sensitive path maps, controlled by `handleFilenameCaseSensitive`.
+
+With case-insensitive document IDs, an untracked change from `Plan.md` to `plan.md` can meet an incoming `Plan.md` revision. The scan keeps the physical file and preserves both spellings for review, even if the bytes match. Use `info` to list the candidates and `resolve` to select one.
 
 5. **Categorisation and synchronisation** — The union of both file sets is split into three groups and processed concurrently (up to 10 files at a time):
 
