@@ -108,25 +108,38 @@ afterEach(() => {
 
 function createSettingsTab(suffix = "old") {
     const settings = { ...DEFAULT_SETTINGS, additionalSuffixOfDatabaseName: suffix };
+    let activeSettings = settings;
     const events = createLiveSyncEventHub();
     const saveSettingData = vi.fn(async () => undefined);
+    const currentSettings = vi.fn(() => activeSettings);
     const initialiseDatabase = vi.fn(async () => false);
     const performRestart = vi.fn();
-    const plugin = {
-        app: {},
-        core: {
-            settings,
-            services: {
-                context: { events },
-                setting: { saveSettingData, getDeviceAndVaultName: () => "", syncGuardSettings: {} },
-                appLifecycle: { performRestart },
-                databaseEvents: { initialiseDatabase },
-            },
+    const core = {
+        get settings() {
+            return activeSettings;
+        },
+        services: {
+            context: { events },
+            setting: { currentSettings, saveSettingData, getDeviceAndVaultName: () => "", syncGuardSettings: {} },
+            appLifecycle: { performRestart },
+            databaseEvents: { initialiseDatabase },
         },
     };
+    const plugin = { app: {}, core };
     const tab = new ObsidianLiveSyncSettingTab({} as never, plugin as never);
     vi.spyOn(tab, "requestUpdate").mockImplementation(() => undefined);
-    return { tab, settings, saveSettingData, initialiseDatabase, performRestart, events };
+    return {
+        tab,
+        settings,
+        saveSettingData,
+        initialiseDatabase,
+        performRestart,
+        events,
+        currentSettings,
+        replaceSettings: (replacement: typeof settings) => {
+            activeSettings = replacement;
+        },
+    };
 }
 
 function renderPanel(tab: ObsidianLiveSyncSettingTab, panel: string) {
@@ -305,6 +318,35 @@ describe("panePatches", () => {
         await click();
 
         expect(settings.additionalSuffixOfDatabaseName).toBe("newer");
+        expect(performRestart).not.toHaveBeenCalled();
+    });
+
+    it("reads the active settings after the prompt and rolls back the active replacement after a failed save", async () => {
+        const { tab, settings, saveSettingData, performRestart, replaceSettings, currentSettings } =
+            createSettingsTab();
+        const click = renderSuffixControl(tab);
+        const prompt = promiseWithResolvers<string | null>();
+        const save = promiseWithResolvers<undefined>();
+        vi.mocked(promptText).mockReturnValueOnce(prompt.promise);
+        saveSettingData.mockImplementationOnce(async () => await save.promise);
+
+        const confirmation = click();
+        const settingsAfterPrompt = { ...DEFAULT_SETTINGS, additionalSuffixOfDatabaseName: "prompt-current" };
+        replaceSettings(settingsAfterPrompt);
+        prompt.resolve("requested");
+        await vi.waitFor(() => expect(saveSettingData).toHaveBeenCalledOnce());
+
+        expect(currentSettings()).toBe(settingsAfterPrompt);
+        expect(settingsAfterPrompt.additionalSuffixOfDatabaseName).toBe("requested");
+
+        const settingsDuringSave = { ...DEFAULT_SETTINGS, additionalSuffixOfDatabaseName: "requested" };
+        replaceSettings(settingsDuringSave);
+        save.reject(new Error("settings could not be saved"));
+        await confirmation;
+
+        expect(settings.additionalSuffixOfDatabaseName).toBe("old");
+        expect(settingsAfterPrompt.additionalSuffixOfDatabaseName).toBe("requested");
+        expect(settingsDuringSave.additionalSuffixOfDatabaseName).toBe("prompt-current");
         expect(performRestart).not.toHaveBeenCalled();
     });
 

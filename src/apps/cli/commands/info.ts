@@ -20,12 +20,17 @@ type ConflictCandidate = {
     deleted?: true;
 };
 
+/**
+ * Describe an `info` candidate so its full revision ID can be passed to `resolve`.
+ * Show the Vault path recorded on this revision, or null when no path was recorded.
+ */
 function describeCandidate(revision: string, entry: MetaEntry): ConflictCandidate {
     const storedPath = tryGetFilePath(entry);
     const candidate: ConflictCandidate = {
         revision,
         path: storedPath ? splitDocumentPath(parseDocumentPath(storedPath)).path : null,
     };
+    // A LiveSync deletion can be kept with `resolve`. CouchDB uses `_deleted` to mark a tombstone.
     if (!isTombstoneRevision(entry) && isDeletedEntry(entry)) {
         candidate.deleted = true;
     }
@@ -43,6 +48,7 @@ async function readConflictCandidates(
         try {
             return describeCandidate(revision, await database.getRaw<MetaEntry>(current._id, { rev: revision }));
         } catch (error) {
+            // Keep the listed revision ID visible even if its metadata has since disappeared.
             if (isErrorOfMissingDoc(error)) return { revision, path: null };
             throw new ContentReadError({
                 documentId: current._id,
@@ -56,6 +62,7 @@ async function readConflictCandidates(
     return [describeCandidate(current._rev, current), ...(await Promise.all(others.map(readCandidate)))];
 }
 
+/** Write file metadata and the recorded name of each conflict candidate to stdout. Return false for a missing file. */
 export async function runInfoCommand(
     options: Pick<CLIOptions, "commandArgs">,
     context: Pick<CLICommandContext, "core" | "vaultPath">

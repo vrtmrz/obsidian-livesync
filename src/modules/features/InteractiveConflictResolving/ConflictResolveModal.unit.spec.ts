@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { POSTPONED, ConflictResolveModal } from "./ConflictResolveModal.ts";
-import { Menu as ObsidianMenu, Platform as ObsidianPlatform } from "@/deps.ts";
+import { POSTPONED, ConflictResolveModal, createConflictResolveDialogueFactory } from "./ConflictResolveModal.ts";
+import { App, Menu as ObsidianMenu, Platform as ObsidianPlatform } from "@/deps.ts";
 import {
     CANCELLED,
     LEAVE_TO_SUBSEQUENT,
@@ -383,6 +383,31 @@ describe("ConflictResolveModal result lifecycle", () => {
 
         expect(modalUI(modal).createdButtons).toContain(version === 0 ? "Concat both as…" : "Concat both");
         modal.sendResponse(CANCELLED);
+    });
+
+    it("reads current path identity settings when each dialogue is created", () => {
+        let version: 0 | 1 = 0;
+        const readPathIdentitySettings = vi.fn(() => ({ pathNormalizationVersion: version }));
+        const createDialogue = createConflictResolveDialogueFactory(new App(), readPathIdentitySettings);
+        const result = filenameConflict({
+            leftPath: "K.md" as FilePathWithPrefix,
+            rightPath: "\u212a.md" as FilePathWithPrefix,
+            datatype: "plain",
+        });
+        const firstDialogue = createDialogue("first-dialogue.md" as FilePathWithPrefix, result);
+        version = 1;
+        const secondDialogue = createDialogue("second-dialogue.md" as FilePathWithPrefix, result);
+
+        expect(readPathIdentitySettings).toHaveBeenCalledTimes(2);
+
+        firstDialogue.onOpen();
+        secondDialogue.onOpen();
+
+        expect(modalUI(firstDialogue).createdButtons).toContain("Concat both as…");
+        expect(modalUI(secondDialogue).createdButtons).toContain("Concat both");
+
+        firstDialogue.close();
+        secondDialogue.close();
     });
 
     it("uses full revisions when the six-character labels collide", async () => {

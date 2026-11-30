@@ -1,6 +1,7 @@
 import { promptText } from "@vrtmrz/obsidian-plugin-kit";
 import { Logger } from "@vrtmrz/livesync-commonlib/compat/common/logger";
 import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type { ISettingService } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
 import { EVENT_PLUGIN_UNLOADED } from "@/common/events";
 import { $msg } from "@/common/translation";
 import type { ButtonComponent } from "@/deps.ts";
@@ -9,15 +10,21 @@ import type { ObsidianLiveSyncSettingTab } from "./ObsidianLiveSyncSettingTab.ts
 
 const activeSuffixChanges = new WeakSet<ObsidianLiveSyncSettingTab>();
 
-async function saveDatabaseSuffix(tab: ObsidianLiveSyncSettingTab, suffix: string): Promise<boolean> {
-    const previousSuffix = tab.core.settings.additionalSuffixOfDatabaseName;
-    tab.core.settings.additionalSuffixOfDatabaseName = suffix;
+async function saveDatabaseSuffix(
+    settingService: Pick<ISettingService, "currentSettings" | "saveSettingData">,
+    suffix: string
+): Promise<boolean> {
+    const previousSettings = settingService.currentSettings();
+    const previousSuffix = previousSettings.additionalSuffixOfDatabaseName;
+    previousSettings.additionalSuffixOfDatabaseName = suffix;
     try {
-        await tab.services.setting.saveSettingData();
+        await settingService.saveSettingData();
         return true;
     } catch (error) {
-        if (tab.core.settings.additionalSuffixOfDatabaseName === suffix) {
-            tab.core.settings.additionalSuffixOfDatabaseName = previousSuffix;
+        const activeSettings = settingService.currentSettings();
+        // Roll back only the attempted value on the active settings object, preserving any newer edit.
+        if (activeSettings.additionalSuffixOfDatabaseName === suffix) {
+            activeSettings.additionalSuffixOfDatabaseName = previousSuffix;
         }
         Logger(
             $msg("Could not save the Database suffix. Check the log for details, then try again."),
@@ -28,9 +35,16 @@ async function saveDatabaseSuffix(tab: ObsidianLiveSyncSettingTab, suffix: strin
     }
 }
 
+/** Add the suffix control. A confirmed change restarts Obsidian once the new suffix has been saved. */
 export function addDatabaseSuffixSetting(tab: ObsidianLiveSyncSettingTab, parent: HTMLElement): void {
     const setting = new LiveSyncSetting(parent).setAuto("additionalSuffixOfDatabaseName");
-    const value = setting.controlEl.createSpan({ text: tab.core.settings.additionalSuffixOfDatabaseName || '""' });
+    const settingService = tab.services.setting;
+    const app = tab.plugin.app;
+    const events = tab.services.context.events;
+    const appLifecycle = tab.services.appLifecycle;
+    const value = setting.controlEl.createSpan({
+        text: settingService.currentSettings().additionalSuffixOfDatabaseName || '""',
+    });
     let retrySuffix: string | undefined;
 
     async function changeDatabaseSuffix(button: ButtonComponent): Promise<void> {
@@ -39,32 +53,31 @@ export function addDatabaseSuffixSetting(tab: ObsidianLiveSyncSettingTab, parent
         button.setDisabled(true);
 
         const controller = new AbortController();
-        const removeUnloadHandler = tab.services.context.events.onceEvent(EVENT_PLUGIN_UNLOADED, () =>
-            controller.abort()
-        );
+        const removeUnloadHandler = events.onceEvent(EVENT_PLUGIN_UNLOADED, () => controller.abort());
         let restarting = false;
         try {
             const suffix = await promptText(
-                tab.plugin.app,
+                app,
                 {
                     title: $msg("Database suffix"),
                     label: $msg("Database suffix"),
-                    initialValue: retrySuffix ?? tab.core.settings.additionalSuffixOfDatabaseName ?? "",
+                    initialValue: retrySuffix ?? settingService.currentSettings().additionalSuffixOfDatabaseName ?? "",
                     submitLabel: $msg("Apply and restart"),
                     cancelLabel: $msg("Cancel"),
                 },
                 { signal: controller.signal }
             );
             if (controller.signal.aborted || suffix === null) return;
-            if (suffix === (tab.core.settings.additionalSuffixOfDatabaseName ?? "")) return;
+            if (suffix === (settingService.currentSettings().additionalSuffixOfDatabaseName ?? "")) return;
 
-            if (!(await saveDatabaseSuffix(tab, suffix))) {
+            if (!(await saveDatabaseSuffix(settingService, suffix))) {
                 retrySuffix = suffix;
                 return;
             }
             value.textContent = suffix || '""';
+            // Unload can finish while the save is pending.
             if (controller.signal.aborted) return;
-            tab.services.appLifecycle.performRestart();
+            appLifecycle.performRestart();
             restarting = true;
         } finally {
             removeUnloadHandler();

@@ -26,6 +26,7 @@ import {
     type MergeDialogResult,
 } from "./types";
 import { useInteractiveConflictResolutionFeature } from "./index";
+import { storeConcatenatedText } from "./storeConcatenatedText";
 
 const path = "note.md" as FilePathWithPrefix;
 const documentIdFor = (value: string): DocumentID => value.normalize("NFC").toLowerCase() as DocumentID;
@@ -246,6 +247,60 @@ function createDialogueConcurrencyHarness() {
         log: vi.fn(),
     } as unknown as InteractiveConflictResolutionOperationsDependencies);
     return { abort: () => lifetime.abort(), context, createDialogue, dialogues, emitEvent, operations };
+}
+
+describe("storing concatenated text", () => {
+    it.each([
+        { expected: { status: "matching-paths-required" }, filenameRevision: undefined },
+        {
+            expected: { status: "unsupported-conflict" },
+            filenameRevision: "2-right",
+            options: { leftDeleted: true },
+        },
+        { expected: { status: "filename-revision-unavailable" }, filenameRevision: "unknown" },
+        {
+            expected: { status: "different-document", path: "name.md" },
+            filenameRevision: "2-right",
+            documentId: "other-document" as DocumentID,
+        },
+        {
+            expected: { status: "database-write-refused", path: "name.md" },
+            filenameRevision: "2-right",
+            databaseWriteRefused: true,
+        },
+        { expected: { status: "saved", path: "name.md" }, filenameRevision: "2-right" },
+    ])(
+        "returns $expected.status to the manual operation without logging",
+        async ({ expected, filenameRevision, options, documentId, databaseWriteRefused }) => {
+            const fixture = createOperations();
+            const diff = createFilenameConflict(options);
+            const filename = diff.left.path!;
+            if (databaseWriteRefused) {
+                fixture.storeWithLiveBaseRevision.mockResolvedValue(false);
+            }
+            const dependencies = {
+                databaseFileAccess: fixture,
+                path: fixture,
+                currentSettings: fixture.currentSettings,
+                log: fixture.log,
+            };
+
+            await expect(
+                storeConcatenatedText(
+                    dependencies,
+                    filename,
+                    documentId ?? documentIdFor(filename),
+                    diff,
+                    filenameRevision
+                )
+            ).resolves.toEqual(expected);
+            expect(fixture.log).not.toHaveBeenCalled();
+        }
+    );
+});
+
+function expectConcatenationNotice(log: ReturnType<typeof vi.fn>, message: string) {
+    expect(log.mock.calls.filter(([, level]) => level === LOG_LEVEL_NOTICE)).toEqual([[message, LOG_LEVEL_NOTICE]]);
 }
 
 describe("interactive conflict resolution operations", () => {
@@ -945,6 +1000,10 @@ describe("interactive conflict resolution operations", () => {
 
         expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
+        expectConcatenationNotice(
+            fixture.log,
+            `Merge: Concat both requires matching recorded filenames for ${left.path}`
+        );
     });
 
     it("writes an ordinary concat to the lookup path when the recorded spelling has a different current ID", async () => {
@@ -995,18 +1054,18 @@ describe("interactive conflict resolution operations", () => {
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
         expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
         expect(fixture.queueCheckFor).not.toHaveBeenCalled();
-        expect(fixture.log).toHaveBeenCalledWith(
-            "Saving as 'Name.md' would write to a different file under the current settings. Both versions are still available for review.",
-            LOG_LEVEL_NOTICE
+        expectConcatenationNotice(
+            fixture.log,
+            "Saving as 'Name.md' would write to a different file under the current settings. Both versions are still available for review."
         );
     });
 
     it.each([
-        { label: "left", concatWithFilenameFrom: "2-left", targetPath: "Name.md" },
-        { label: "right", concatWithFilenameFrom: "2-right", targetPath: "name.md" },
+        { label: "left", concatWithFilenameFrom: "2-left", targetPath: "Name.md", expectedIdLookups: [] },
+        { label: "right", concatWithFilenameFrom: "2-right", targetPath: "name.md", expectedIdLookups: [["name.md"]] },
     ])(
         "uses the selected $label revision name without changing concatenation order",
-        async ({ concatWithFilenameFrom, targetPath }) => {
+        async ({ concatWithFilenameFrom, targetPath, expectedIdLookups }) => {
             const fixture = createOperations(["2-third", "2-right"]);
             const diff = createFilenameConflict();
             const requestedPath = diff.left.path!;
@@ -1024,6 +1083,7 @@ describe("interactive conflict resolution operations", () => {
                 expect.objectContaining({ path: targetPath }),
                 diff.left.rev
             );
+            expect(fixture.path2id.mock.calls).toEqual(expectedIdLookups);
             const [[file]] = fixture.storeWithLiveBaseRevision.mock.calls;
             expect(await file.body.text()).toBe("shared\nleft\nright\n");
             expect(file.stat.size).toBe(file.body.size);
@@ -1041,23 +1101,27 @@ describe("interactive conflict resolution operations", () => {
             label: "an unrecognised revision name",
             concatWithFilenameFrom: "name.md",
             options: {},
+            notice: "Merge: Choose a displayed revision to name the concatenated file for Name.md",
         },
         {
             label: "a binary leaf",
             concatWithFilenameFrom: "2-right",
             options: { leftDatatype: "newnote" },
+            notice: "Merge: Cannot concatenate this filename conflict for Name.md",
         },
         {
             label: "identical contents",
             concatWithFilenameFrom: "2-right",
             options: { rightData: "shared\nleft\n" },
+            notice: "Merge: Cannot concatenate this filename conflict for Name.md",
         },
         {
             label: "a leaf without stored datatype",
             concatWithFilenameFrom: "2-right",
             options: { leftDatatype: null },
+            notice: "Merge: Cannot concatenate this filename conflict for Name.md",
         },
-    ] as const)("does not concatenate $label", async ({ concatWithFilenameFrom, options }) => {
+    ] as const)("does not concatenate $label", async ({ concatWithFilenameFrom, options, notice }) => {
         const fixture = createOperations();
         const diff = createFilenameConflict(options);
         fixture.dialogueResult.value = { concatWithFilenameFrom };
@@ -1068,6 +1132,7 @@ describe("interactive conflict resolution operations", () => {
         expect(fixture.storeWithBaseRevision).not.toHaveBeenCalled();
         expect(fixture.storeWithLiveBaseRevision).not.toHaveBeenCalled();
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
+        expectConcatenationNotice(fixture.log, notice);
     });
 
     it("does not write or delete after a named filename concat's revision pair becomes stale", async () => {
@@ -1102,14 +1167,7 @@ describe("interactive conflict resolution operations", () => {
             diff.left.rev
         );
         expect(fixture.resolveByDeletingRevision).not.toHaveBeenCalled();
-        expect(fixture.log).toHaveBeenCalledWith(
-            `Could not save the combined text for '${diff.right.path}'.`,
-            LOG_LEVEL_NOTICE
-        );
-        expect(fixture.log).not.toHaveBeenCalledWith(
-            expect.stringContaining("The text was combined."),
-            LOG_LEVEL_NOTICE
-        );
+        expectConcatenationNotice(fixture.log, `Could not save the combined text for '${diff.right.path}'.`);
         expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
         expect(fixture.queueCheckFor).not.toHaveBeenCalled();
     });

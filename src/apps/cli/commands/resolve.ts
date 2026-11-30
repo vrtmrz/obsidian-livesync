@@ -8,6 +8,10 @@ import { writeStderrLine } from "@/apps/cli/cliOutput";
 import type { CLICommandContext, CLIOptions } from "./types";
 import { toDatabaseRelativePath } from "./utils";
 
+/**
+ * Keep the requested revision and retire the other conflict candidates.
+ * Return true once the database confirms the choice, even if the Vault file could not be updated.
+ */
 export async function runResolveCommand(
     options: Pick<CLIOptions, "commandArgs">,
     context: Pick<CLICommandContext, "core" | "vaultPath">

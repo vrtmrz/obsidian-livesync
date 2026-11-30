@@ -13,6 +13,7 @@ const timestampBufferPrefix = `${bufferPrefix}t`;
 const keyPartWidth = 16;
 
 function getBufferTimestamp(key: string): number | undefined {
+    // Only fixed-width timestamp/sequence keys seed the clock. Older buffer keys still load in key order.
     const match = /^storageEventBuffer\/t(\d{16})\.\d{16}$/.exec(key);
     if (!match) {
         return undefined;
@@ -28,6 +29,7 @@ function readBuffer(key: string, value: unknown): PendingStorageEventBuffer {
     return { key, events: value };
 }
 
+/** Keep file-event batches in IndexedDB until the consumer acknowledges each batch. */
 export class ObsidianPendingStorageEventStore implements PendingStorageEventStore {
     private reportedInvalidLegacySnapshot = false;
     // Keep these instance-scoped so database resets cannot reuse pending buffer keys.
@@ -41,6 +43,7 @@ export class ObsidianPendingStorageEventStore implements PendingStorageEventStor
             return this.baseNow;
         }
         const now = Date.now();
+        // New batches must sort after pending batches even if the system clock moved backwards.
         const nextPendingTimestamp = maxPendingTimestamp === undefined ? now : maxPendingTimestamp + 1;
         const baseNow = Math.max(now, nextPendingTimestamp);
         if (!Number.isSafeInteger(baseNow) || baseNow < 0) {
@@ -50,6 +53,7 @@ export class ObsidianPendingStorageEventStore implements PendingStorageEventStor
         return baseNow;
     }
 
+    /** Read the legacy snapshot first, then the pending batches in IndexedDB key order. */
     async load(): Promise<readonly PendingStorageEventBuffer[]> {
         const database = this.database();
         const { buffers, invalidLegacy, maxPendingTimestamp } = await database.withStore("readonly", async (store) => {
@@ -105,6 +109,7 @@ export class ObsidianPendingStorageEventStore implements PendingStorageEventStor
         return buffers;
     }
 
+    /** Append a batch and return its acknowledgement key after the transaction commits. */
     append(events: readonly (FileEventItem | FileEventItemSentinel)[]): Promise<string> {
         return this.database().withStore("readwrite", async (store) => {
             let baseNow = this.baseNow;
@@ -136,6 +141,7 @@ export class ObsidianPendingStorageEventStore implements PendingStorageEventStor
         });
     }
 
+    /** Remove the acknowledged batch by its exact key so later batches remain available for replay. */
     async remove(key: string): Promise<void> {
         if (key !== storageEventSnapshotKey && !key.startsWith(bufferPrefix)) {
             throw new Error("Invalid pending storage event buffer key");

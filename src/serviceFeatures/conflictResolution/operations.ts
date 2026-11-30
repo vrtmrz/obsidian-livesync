@@ -123,15 +123,23 @@ export function createConflictResolutionOperations(
             dependencies.log(`Could not read the resolved revision of ${path}`, LOG_LEVEL_NOTICE);
             return MISSING_OR_ERROR;
         }
-        const storedPath = remaining._rev
-            ? await dependencies.databaseFileAccess.readRevisionPath?.(remaining._id, remaining._rev)
-            : undefined;
+        // Prefer the spelling recorded on the surviving revision when the host can read it.
+        let storedPath: string | undefined;
+        if (remaining._rev && dependencies.databaseFileAccess.readRevisionPath) {
+            storedPath = await dependencies.databaseFileAccess.readRevisionPath(remaining._id, remaining._rev);
+        }
         const documentPath = parseDocumentPath(storedPath || remaining.path || path);
-        // A revision created with case-insensitive IDs can store 'Note.md' under the ID 'note.md'.
-        // With case-sensitive IDs, writing to that name could overwrite an unrelated Vault file.
-        if (documentPath !== path && (await dependencies.path.path2id(documentPath)) !== remaining._id) {
-            dependencies.log(`Skipped writing '${documentPath}' because the document IDs differ.`, LOG_LEVEL_NOTICE);
-            return MISSING_OR_ERROR;
+        // The lookup path already identifies this document. Only a different spelling needs an ID check.
+        if (documentPath !== path) {
+            const documentId = await dependencies.path.path2id(documentPath);
+            // Under case-sensitive IDs the old spelling may now identify another Vault file.
+            if (documentId !== remaining._id) {
+                dependencies.log(
+                    `Skipped writing '${documentPath}' because the document IDs differ.`,
+                    LOG_LEVEL_NOTICE
+                );
+                return MISSING_OR_ERROR;
+            }
         }
         const { path: filePath } = splitDocumentPath(documentPath);
         if (!(await dependencies.fileHandler.dbToStorage(documentPath, filePath, true))) {
@@ -183,7 +191,9 @@ export function createConflictResolutionOperations(
         const settings = dependencies.currentSettings();
         const version = getPathNormalizationVersion(settings);
         const alwaysNewer = settings.resolveConflictsByNewerFile;
-        if ((isSame || isBinary || alwaysNewer) && haveMatchingRevisionPaths(leftLeaf.path, rightLeaf.path, version)) {
+        const canResolveByModificationTime = isSame || isBinary || alwaysNewer;
+        // Leave a choice of recorded names to the user, even when a newer revision could be selected.
+        if (canResolveByModificationTime && haveMatchingRevisionPaths(leftLeaf.path, rightLeaf.path, version)) {
             const result = compareMTime(leftLeaf.mtime, rightLeaf.mtime);
             let loser = leftLeaf;
             // If lMtime > rMtime.

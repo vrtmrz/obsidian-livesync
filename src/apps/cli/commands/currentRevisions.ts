@@ -7,6 +7,7 @@ export function isFileMissing(entry: MetaEntry): boolean {
     return isDeletedEntry(entry) && !entry._conflicts?.length;
 }
 
+/** A selected revision is resolved when it is the sole remaining branch, including a logical deletion. */
 export function isSoleCurrentRevision(entry: MetaEntry, revision: string): boolean {
     return !isTombstoneRevision(entry) && entry._rev === revision && !entry._conflicts?.length;
 }
