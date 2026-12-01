@@ -92,6 +92,69 @@ describe("NodeKeyValueDBService persistence", () => {
         expect(await store.get("checkpoint")).toEqual(new Set(["first"]));
     });
 
+    it("lists namespaced keys in order, applying inclusive bounds before the count", async () => {
+        const filePath = path.join(directory, "state.json");
+        const { service, handlers } = compose(filePath);
+        expect(await handlers.load()).toBe(true);
+        const unrelated = service.openSimpleStore<boolean>("unrelated");
+        await unrelated.set("first", true);
+        await unrelated.set("second", true);
+
+        const observations = service.openSimpleStore<boolean>("observations");
+        for (const key of ["document:z", "document:a", "\uffff.md", "document:b", ""]) {
+            await observations.set(key, true);
+        }
+
+        const reopened = compose(filePath);
+        expect(await reopened.handlers.load()).toBe(true);
+        const store = reopened.service.openSimpleStore("observations");
+        await expect(store.keys("document:b", undefined, 2)).resolves.toEqual(["document:b", "document:z"]);
+        await expect(store.keys("document:b", "document:z")).resolves.toEqual(["document:b", "document:z"]);
+        await expect(store.keys(undefined, undefined)).resolves.toEqual([
+            "",
+            "document:a",
+            "document:b",
+            "document:z",
+            "\uffff.md",
+        ]);
+    });
+
+    it("keeps the last committed state visible after a write fails and permits retry", async () => {
+        const filePath = path.join(directory, "state.json");
+        const { service, handlers } = compose(filePath);
+        expect(await handlers.load()).toBe(true);
+        const store = service.openSimpleStore<string>("observations");
+        await store.set("checkpoint", "committed");
+        await store.set("document:note", "observed");
+
+        const backup = path.join(directory, "previous.json");
+        fs.renameSync(filePath, backup);
+        fs.mkdirSync(filePath);
+        try {
+            await expect(store.set("checkpoint", "next")).rejects.toThrow();
+            await expect(store.get("checkpoint")).resolves.toBe("committed");
+            const anotherHandle = service.openSimpleStore<string>("observations");
+            await expect(anotherHandle.get("checkpoint")).resolves.toBe("committed");
+
+            await expect(store.delete("document:note")).rejects.toThrow();
+            await expect(store.get("document:note")).resolves.toBe("observed");
+            await expect(service.kvDB.clear()).rejects.toThrow();
+            await expect(store.keys(undefined, undefined)).resolves.toEqual(["checkpoint", "document:note"]);
+        } finally {
+            fs.rmdirSync(filePath);
+            fs.renameSync(backup, filePath);
+        }
+
+        await store.set("checkpoint", "next");
+        await store.delete("document:note");
+        await expect(store.get("checkpoint")).resolves.toBe("next");
+        const reopened = compose(filePath);
+        expect(await reopened.handlers.load()).toBe(true);
+        const persisted = reopened.service.openSimpleStore<string>("observations");
+        await expect(persisted.get("checkpoint")).resolves.toBe("next");
+        await expect(persisted.get("document:note")).resolves.toBeUndefined();
+    });
+
     it("does not overwrite newer data when a stale handle closes", async () => {
         const filePath = path.join(directory, "state.json");
         const first = compose(filePath);
