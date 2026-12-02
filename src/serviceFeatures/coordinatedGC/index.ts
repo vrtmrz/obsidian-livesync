@@ -14,8 +14,18 @@ import {
     type LocalObservationSequence,
 } from "./deviceObservationIndex";
 
+import { createDeviceSummaryExchange, type ObservedDeviceSummaries } from "./deviceSyncSummaries";
+
 type PreparationHost = NecessaryServices<
-    "database" | "databaseEvents" | "replication" | "setting" | "appLifecycle" | "keyValueDB" | "path" | "API",
+    | "database"
+    | "databaseEvents"
+    | "replicator"
+    | "replication"
+    | "setting"
+    | "appLifecycle"
+    | "keyValueDB"
+    | "path"
+    | "API",
     never
 >;
 
@@ -28,6 +38,7 @@ export interface PreparedDeviceObservations extends Pick<DeviceObservationIndex,
 
 export interface DeviceSyncPreparationView {
     getPrepared(): PreparedDeviceObservations | undefined;
+    getObservedSummaries(): ObservedDeviceSummaries | undefined;
 }
 
 type Session = {
@@ -65,6 +76,7 @@ async function localDatabaseId(owner: LiveSyncLocalDB): Promise<string> {
 }
 
 const COALESCE_MS = 250;
+const LIVE_SUMMARY_INTERVAL_MS = 60_000;
 
 export const useCoordinatedGC = createServiceFeature(({ services }: PreparationHost): DeviceSyncPreparationView => {
     const log = createInstanceLogFunction("SF:CoordinatedGC", services.API);
@@ -75,6 +87,61 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
     let pending = false;
     let suspended = false;
     let unloaded = false;
+
+    function getPrepared(): PreparedDeviceObservations | undefined {
+        const active = session;
+        if (!active?.data || active.data.through === undefined || eligibleOwner() !== active.owner) {
+            return;
+        }
+        const { databaseId, through, index } = active.data;
+        const checked = async <T>(read: () => Promise<T>): Promise<T> => {
+            assertActive(active);
+            const value = await read();
+            assertActive(active);
+            return value;
+        };
+        return {
+            databaseId,
+            through,
+            readDocument: (id) => checked(() => index.readDocument(id)),
+            listDocumentIds: (after) => checked(() => index.listDocumentIds(after)),
+            async *branchAnchors() {
+                const paths = await checked(() => provenance.listPaths!());
+                for (const path of paths) {
+                    const record = await checked(() => provenance.get(path));
+                    if (!record) {
+                        continue;
+                    }
+                    if (!record.revision) {
+                        throw new Error("File reflection provenance has no revision");
+                    }
+                    const id = await checked(() => services.path.path2id(path));
+                    yield { id, rev: record.revision };
+                }
+            },
+        };
+    }
+
+    const summaries = createDeviceSummaryExchange(
+        getPrepared,
+        () => services.setting.currentSettings(),
+        services.replicator,
+        services.keyValueDB,
+        () => log("Device Sync Summaries could not be refreshed.", LOG_LEVEL_VERBOSE)
+    );
+    const statistics = services.replicator.replicationStatics;
+    const continuous = () => {
+        const { couchDB, syncStatus } = statistics.value;
+        return couchDB?.phase === "continuous" && (syncStatus === "CONNECTED" || syncStatus === "PAUSED");
+    };
+    let wasContinuous = false;
+    const onStatus = () => {
+        const connected = continuous();
+        if (connected && !wasContinuous && eligibleOwner()) summaries.request();
+        if (!connected && wasContinuous) summaries.retire();
+        wasContinuous = connected;
+    };
+    statistics.onChanged(onStatus);
 
     function eligibleOwner() {
         if (unloaded || suspended || !services.database.isDatabaseReady()) {
@@ -87,6 +154,7 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
     }
 
     function retire() {
+        summaries.retire();
         session?.controller.abort();
         session?.unobserve?.();
         session = undefined;
@@ -103,7 +171,10 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
 
     async function prepare(active: Session) {
         assertActive(active);
-        active.unobserve ??= active.owner.managers.changeManager.addCallback(request);
+        active.unobserve ??= active.owner.managers.changeManager.addCallback(() => {
+            request();
+            if (continuous()) summaries.request(LIVE_SUMMARY_INTERVAL_MS);
+        });
         if (!active.data) {
             const databaseId = await localDatabaseId(active.owner);
             assertActive(active);
@@ -116,6 +187,7 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         const result = await index.preparePage(localSource(active.owner), through ?? 0, active.controller.signal);
         assertActive(active);
         active.data.through = result.through;
+        if (continuous() && through !== result.through) summaries.request(LIVE_SUMMARY_INTERVAL_MS);
         if (result.more) {
             pending = true;
         }
@@ -171,9 +243,16 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         retire();
         return requestAndContinue();
     });
-    services.replication.onCheckReplicationReady.addHandler(requestAndContinue);
+    services.replication.onCheckReplicationReady.addHandler(() => {
+        request();
+        if (session) summaries.request();
+        return Promise.resolve(true);
+    });
     services.replication.onFiniteReplicationCompleted.addHandler(requestAndContinue);
-    services.setting.onSettingChanged.addHandler(requestAndContinue);
+    services.setting.onSettingChanged.addHandler(() => {
+        summaries.retire();
+        return requestAndContinue();
+    });
     const close = (owner: LiveSyncLocalDB) => {
         if (owner === session?.owner) {
             retire();
@@ -194,43 +273,10 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
     });
     services.appLifecycle.onBeforeUnload.addHandler(() => {
         unloaded = true;
+        statistics.offChanged(onStatus);
         retire();
         return Promise.resolve(true);
     });
 
-    return {
-        getPrepared() {
-            const active = session;
-            if (!active?.data || active.data.through === undefined || eligibleOwner() !== active.owner) {
-                return;
-            }
-            const { databaseId, through, index } = active.data;
-            const checked = async <T>(read: () => Promise<T>): Promise<T> => {
-                assertActive(active);
-                const value = await read();
-                assertActive(active);
-                return value;
-            };
-            return {
-                databaseId,
-                through,
-                readDocument: (id) => checked(() => index.readDocument(id)),
-                listDocumentIds: (after) => checked(() => index.listDocumentIds(after)),
-                async *branchAnchors() {
-                    const paths = await checked(() => provenance.listPaths!());
-                    for (const path of paths) {
-                        const record = await checked(() => provenance.get(path));
-                        if (!record) {
-                            continue;
-                        }
-                        if (!record.revision) {
-                            throw new Error("File reflection provenance has no revision");
-                        }
-                        const id = await checked(() => services.path.path2id(path));
-                        yield { id, rev: record.revision };
-                    }
-                },
-            };
-        },
-    };
+    return { getPrepared, getObservedSummaries: summaries.getObserved };
 });

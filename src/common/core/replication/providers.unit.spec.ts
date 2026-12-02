@@ -47,6 +47,7 @@ describe("central Replicator provider definitions", () => {
             .toEqual(
                 [
                     "connection",
+                    "device-sync-summaries",
                     "initial-fetch-fast-forward",
                     "joined-devices",
                     "preferred-tweak",
@@ -118,6 +119,12 @@ describe("central Replicator provider definitions", () => {
         const resources = Object.values(REMOTE_RESOURCE_KINDS).sort();
         expect(Object.keys(couchResources ?? {}).sort()).toEqual(resources);
         expect(Object.keys(objectResources ?? {}).sort()).toEqual(resources);
+        expect(couchResources?.[REMOTE_RESOURCE_KINDS.DEVICE_SYNC_SUMMARIES]?.kind).toBe(
+            CAPABILITY_SUPPORT_KINDS.SUPPORTED
+        );
+        expect(objectResources?.[REMOTE_RESOURCE_KINDS.DEVICE_SYNC_SUMMARIES]?.kind).toBe(
+            CAPABILITY_SUPPORT_KINDS.NOT_APPLICABLE
+        );
         expect(couchResources?.[REMOTE_RESOURCE_KINDS.JOINED_DEVICES]?.kind).toBe(CAPABILITY_SUPPORT_KINDS.SUPPORTED);
         expect(objectResources?.[REMOTE_RESOURCE_KINDS.JOINED_DEVICES]?.kind).toBe(CAPABILITY_SUPPORT_KINDS.SUPPORTED);
         expect(couchResources?.[REMOTE_RESOURCE_KINDS.CONNECTION].kind).toBe(CAPABILITY_SUPPORT_KINDS.SUPPORTED);

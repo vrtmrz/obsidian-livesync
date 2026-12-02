@@ -198,6 +198,12 @@ Use relative imports (`./...`) for closely related code in the same directory or
 
 Within the legacy Module layer, `main/` contains application lifecycle wiring, `coreFeatures/` contains core behaviour, `coreObsidian/` contains Obsidian-specific core helpers, `essentialObsidian/` contains required Obsidian Modules and helpers, `features/` contains feature Modules and supporting code, and `extras/` contains development tools. Keep reusable host UI under `src/modules/services/LiveSyncUI/` and feature-owned dialogues with their feature. For example, SetupWizard dialogue contracts belong in `dialogs/setupDialogTypes.ts`, while connection probes and checks belong in `connection/`.
 
+### Device Sync Summaries on CouchDB
+
+The Coordinated GC ServiceFeature prepares the device's observations in the background. At replication preflight it publishes the verified local position and reads the Heads of the Joined devices. In LiveSync mode it also coalesces changes during continuous replication. Ordinary replication can proceed while the exchange is pending.
+
+A branch anchor carries the exact Metadata revision recorded in file reflection provenance. Its Chunk list is present only when the device has observed that revision's references. An empty list records a verified revision with no Chunk references. An omitted list leaves the references unknown. The device remembers the publication number and fingerprint it verified for each participant in that enrolment. The `deviceSyncPreparation` view exposes the latest observations to local consumers.
+
 ### UI commands and dialogue ownership
 
 Declare shared UI requests with `declareUICommand<Request, Result>` from `@vrtmrz/livesync-commonlib/ui-commands`. The host's `services.UI.commands` registry owns one handler per declaration. A serviceFeature registers the handler, releases it on unload, and owns the associated dialogue lifetime. Callers receive a typed result or an explicit `unavailable` result; handler failures propagate.

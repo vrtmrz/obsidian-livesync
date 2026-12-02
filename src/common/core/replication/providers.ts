@@ -29,6 +29,7 @@ import {
 } from "./configurationIdentity";
 import {
     createCouchDBJoinedDevicesResourceFactory,
+    createCouchDBDeviceSyncSummaryResourceFactory,
     createObjectStorageJoinedDevicesResourceFactory,
     createCouchDBConnectionProbeFactory,
     createCouchDBInitialFetchFastForwardResourceFactory,
@@ -105,6 +106,9 @@ export function createCentralReplicatorProviderDefinitions(
             configurationIdentity: getCouchDBReplicatorConfigurationIdentity,
             create: () => Promise.resolve(new LiveSyncCouchDBReplicator(host)),
             remoteResources: {
+                [REMOTE_RESOURCE_KINDS.DEVICE_SYNC_SUMMARIES]: supportedCapability(
+                    createCouchDBDeviceSyncSummaryResourceFactory(host)
+                ),
                 [REMOTE_RESOURCE_KINDS.JOINED_DEVICES]: supportedCapability(
                     createCouchDBJoinedDevicesResourceFactory(host)
                 ),
@@ -137,6 +141,7 @@ export function createCentralReplicatorProviderDefinitions(
             configurationIdentity: getObjectStorageReplicatorConfigurationIdentity,
             create: () => Promise.resolve(new LiveSyncJournalReplicator(host)),
             remoteResources: {
+                [REMOTE_RESOURCE_KINDS.DEVICE_SYNC_SUMMARIES]: CAPABILITY_NOT_APPLICABLE,
                 [REMOTE_RESOURCE_KINDS.JOINED_DEVICES]: supportedCapability(
                     createObjectStorageJoinedDevicesResourceFactory(host)
                 ),
