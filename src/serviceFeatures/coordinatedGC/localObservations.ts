@@ -32,6 +32,10 @@ export type LocalObservationSource = {
 type ExactDocument = Record<string, unknown> & { _id: string; _rev: string };
 type RevisionAvailability = "available" | "missing";
 
+export type LocalRevisionReferenceObservation =
+    | { kind: "metadata"; chunkIds: readonly string[] }
+    | { kind: "non-content" };
+
 const NON_CONTENT_IDS = new Set<string>([VERSIONING_DOCID, SYNCINFO_ID, DOCID_JOURNAL_SYNC_PARAMETERS]);
 const NON_CONTENT_TYPES = new Set<unknown>([
     EntryTypes.CHUNK_PACK,
@@ -189,14 +193,25 @@ function observeMetadataRevision(document: ExactDocument): MetadataRevisionObser
     throw new Error("The local document has an unsupported Metadata format");
 }
 
+export async function readLocalRevisionReferenceObservation(
+    source: LocalObservationSource,
+    id: string,
+    revision: string,
+    signal?: AbortSignal
+): Promise<LocalRevisionReferenceObservation> {
+    const document = await getExactDocument(source, id, { rev: revision }, signal);
+    const observation = observeMetadataRevision(document);
+    return observation ? { kind: "metadata", chunkIds: observation.chunkIds } : { kind: "non-content" };
+}
+
 export async function readLocalRevisionReferences(
     source: LocalObservationSource,
     id: string,
     revision: string,
     signal?: AbortSignal
 ): Promise<readonly string[] | undefined> {
-    const document = await getExactDocument(source, id, { rev: revision }, signal);
-    return observeMetadataRevision(document)?.chunkIds;
+    const observation = await readLocalRevisionReferenceObservation(source, id, revision, signal);
+    return observation.kind === "metadata" ? observation.chunkIds : undefined;
 }
 
 async function readChunkLeaves(

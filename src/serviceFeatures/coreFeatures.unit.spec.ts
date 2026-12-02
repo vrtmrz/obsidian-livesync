@@ -33,6 +33,14 @@ describe("core feature composition", () => {
             getObservedSummaries: () => undefined,
             inspectRemoteCandidates: vi.fn(),
             publishForReadmission: async () => undefined,
+            management: {
+                review: vi.fn(),
+                enrol: vi.fn(),
+                run: vi.fn(),
+                resume: vi.fn(),
+                cancel: vi.fn(),
+                release: vi.fn(),
+            },
         };
         vi.mocked(useCoordinatedGC).mockReturnValue(preparation);
         const core = {

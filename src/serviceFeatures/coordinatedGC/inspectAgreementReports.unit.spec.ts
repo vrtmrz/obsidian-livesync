@@ -192,6 +192,7 @@ describe("read-only agreement report inspection", () => {
             candidates: ["h:discarded", "h:orphan"],
             held: [],
         });
+        expect(result).not.toHaveProperty("planned");
         expect(remote.sessions).toHaveBeenCalledTimes(2);
         expect(readPreviousSummaries).toHaveBeenCalledTimes(2);
         expect(readPreviousSummaries).toHaveBeenNthCalledWith(
@@ -206,6 +207,33 @@ describe("read-only agreement report inspection", () => {
         expect(remote.pending.mock.calls[0][0].owners.map(({ deviceId }) => deviceId)).toEqual(roster);
         expect(remote.write).not.toHaveBeenCalled();
         expect(await source.info()).toEqual(start);
+    });
+
+    it("keeps recoverable candidate projections separate from incomplete pending diagnostics", async () => {
+        const remote = await fixture();
+        remote.pending.mockImplementation(async (scope) =>
+            scope.deviceIds.map((deviceId) => ({
+                deviceId,
+                chunkIds: [],
+                coverage: deviceId === "A" ? ("partial" as const) : ("complete" as const),
+                ...(deviceId === "A" && { localObservation: "complete" as const }),
+            }))
+        );
+
+        const result = await remote.inspect({ plannedCollection: true });
+        expect(result).toMatchObject({
+            status: "partial",
+            protected: ["h:peer-only", "h:x", "h:y"],
+            candidates: [],
+            held: ["h:discarded", "h:orphan"],
+            planned: {
+                historyComplete: true,
+                pendingComplete: false,
+                localObservationComplete: true,
+                stable: true,
+                projectableCandidateIds: ["h:discarded", "h:orphan"],
+            },
+        });
     });
 
     it("keeps earlier verified receipts as the lower bound for current Heads", async () => {

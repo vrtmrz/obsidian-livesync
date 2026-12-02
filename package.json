@@ -220,7 +220,7 @@
         "@smithy/types": "^4.14.3",
         "@smithy/util-retry": "^4.4.5",
         "@vrtmrz/browser-ui-kit": "0.1.0",
-        "@vrtmrz/livesync-commonlib": "file:vendor/livesync-commonlib-35fb68a8baee.tgz",
+        "@vrtmrz/livesync-commonlib": "file:vendor/livesync-commonlib-779a06cf6ad6.tgz",
         "@vrtmrz/obsidian-plugin-kit": "0.1.7",
         "@vrtmrz/ui-interactions": "0.1.2",
         "@vrtmrz/value-store": "0.1.0",

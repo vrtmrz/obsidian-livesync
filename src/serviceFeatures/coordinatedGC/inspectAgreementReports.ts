@@ -15,6 +15,7 @@ import {
     type DeviceSyncSummaryParticipant,
     type DeviceSyncSummaryResource,
     type DeviceSyncSummarySession,
+    type GcGenerationControl,
 } from "@vrtmrz/livesync-commonlib/replication";
 
 type VerifiedSummary = Extract<DeviceSyncSummaryParticipant, { status: "verified" }>;
@@ -22,8 +23,11 @@ type OwnerEdition = DeviceSyncSummaryFingerprint & { deviceId: string };
 
 export interface AgreementReportInspectionScope {
     readonly remoteId: string;
+    readonly observerDeviceId: string;
     /** A null revision confirms pre-GC absence. An undefined revision indicates unavailable authority. */
     readonly controlRevision: string | null | undefined;
+    readonly control: GcGenerationControl | undefined;
+    readonly membershipVerified: boolean;
     readonly deviceIds: readonly string[];
     readonly members: readonly DeviceAgreementMember[];
     readonly owners: readonly OwnerEdition[];
@@ -33,6 +37,34 @@ export interface DevicePendingReferences {
     readonly deviceId: string;
     readonly chunkIds: readonly string[];
     readonly coverage: "complete" | "partial";
+    /** A complete local leaf scan is positive evidence, not proof that no work is pending. */
+    readonly localObservation?: "complete" | "partial";
+}
+
+export interface PlannedCollectionParticipant {
+    readonly deviceId: string;
+    readonly historyCoverage: "complete" | "partial";
+    readonly pendingCoverage: "complete" | "partial";
+    readonly pendingChunkIds: readonly string[];
+    readonly localObservation?: "complete" | "partial";
+    readonly lastAppliedGC: number | null | undefined;
+}
+
+/** Evidence for the explicit 'if recoverable under lock' projection. */
+export interface PlannedCollectionEvidence {
+    readonly scope?: AgreementReportInspectionScope;
+    readonly participants: readonly PlannedCollectionParticipant[];
+    readonly historyComplete: boolean;
+    readonly pendingComplete: boolean;
+    readonly localObservationComplete: boolean;
+    readonly stable: boolean;
+    readonly projectableCandidateIds: readonly string[];
+    readonly changedParticipants: readonly (string | undefined)[];
+}
+
+export interface AgreementReportInspectionResult extends ChunkCandidateResult {
+    /** Present only when the caller explicitly asks for a collection-plan projection. */
+    readonly planned?: PlannedCollectionEvidence;
 }
 
 export interface AgreementReportInspectionOptions extends Pick<
@@ -49,6 +81,8 @@ export interface AgreementReportInspectionOptions extends Pick<
     readPendingReferences?: (
         scope: AgreementReportInspectionScope
     ) => Promise<readonly DevicePendingReferences[] | undefined>;
+    /** Preserve the conservative diagnostic and attach a separate plan projection. */
+    plannedCollection?: boolean;
 }
 
 function sameEdition(left?: DeviceSyncSummaryFingerprint, right?: DeviceSyncSummaryFingerprint): boolean {
@@ -156,7 +190,10 @@ async function readObserverEvidence(options: AgreementReportInspectionOptions) {
             const reports = new Map(reportRows?.map((row) => [row.deviceId, row]));
             const scope: AgreementReportInspectionScope = {
                 remoteId: session.remoteId,
+                observerDeviceId: session.deviceId,
                 controlRevision: authority?.revision,
+                control: authority?.gc,
+                membershipVerified,
                 deviceIds,
                 members: [...members.values()],
                 owners,
@@ -175,7 +212,8 @@ async function readPending(
     const known = new Set(scope.deviceIds);
     const devices = new Map<string, DevicePendingReferences>();
     let onlyExpectedDevices = true;
-    for (const { deviceId, chunkIds, coverage } of (await readIfAvailable(async () => await read?.(scope))) ?? []) {
+    for (const { deviceId, chunkIds, coverage, localObservation } of
+        (await readIfAvailable(async () => await read?.(scope))) ?? []) {
         if (!known.has(deviceId)) {
             onlyExpectedDevices = false;
             continue;
@@ -185,6 +223,16 @@ async function readPending(
             deviceId,
             coverage: previous ? "partial" : coverage,
             chunkIds: [...new Set([...(previous?.chunkIds ?? []), ...chunkIds])].sort(),
+            ...(previous?.localObservation !== undefined || localObservation !== undefined
+                ? {
+                      localObservation:
+                          previous === undefined
+                              ? localObservation
+                              : previous.localObservation === "complete" && localObservation === "complete"
+                                ? "complete"
+                                : "partial",
+                  }
+                : {}),
         });
     }
     return { devices, onlyExpectedDevices };
@@ -222,18 +270,7 @@ function joinFiles(
 
 function participantEvidence(evidence: ObserverEvidence, pending: PendingEvidence): ChunkCandidateParticipant[] {
     return evidence.scope.deviceIds.map((id) => {
-        const member = evidence.members.get(id);
-        const summary = evidence.summaries.get(id);
-        const report = evidence.reports.get(id)?.report;
-        const databaseId = member?.databaseId ?? summary?.databaseId;
-        const matchingSummary = summary?.databaseId === databaseId ? summary : undefined;
-        const matchingReport = databaseId === undefined || report?.owner.databaseId === databaseId ? report : undefined;
-        const qualifies =
-            evidence.membershipVerified &&
-            matchingReport?.coverage === "complete" &&
-            matchingSummary !== undefined &&
-            sameEdition(matchingReport.owner, matchingSummary) &&
-            sameMembers(matchingReport.members, evidence.members);
+        const { matchingSummary, matchingReport, qualifies } = observerHistory(evidence, id);
         const references = pending.devices.get(id);
         const complete = qualifies && pending.onlyExpectedDevices && references?.coverage === "complete";
         return {
@@ -245,6 +282,22 @@ function participantEvidence(evidence: ObserverEvidence, pending: PendingEvidenc
             },
         };
     });
+}
+
+function observerHistory(evidence: ObserverEvidence, id: string) {
+    const member = evidence.members.get(id);
+    const summary = evidence.summaries.get(id);
+    const report = evidence.reports.get(id)?.report;
+    const databaseId = member?.databaseId ?? summary?.databaseId;
+    const matchingSummary = summary?.databaseId === databaseId ? summary : undefined;
+    const matchingReport = databaseId === undefined || report?.owner.databaseId === databaseId ? report : undefined;
+    const qualifies =
+        evidence.membershipVerified &&
+        matchingReport?.coverage === "complete" &&
+        matchingSummary !== undefined &&
+        sameEdition(matchingReport.owner, matchingSummary) &&
+        sameMembers(matchingReport.members, evidence.members);
+    return { matchingSummary, matchingReport, qualifies };
 }
 
 function changedObservers(
@@ -272,15 +325,83 @@ function changedObservers(
             !sameEdition(before.summaries.get(id), after.summaries.get(id)) ||
             before.reports.get(id)?.edition !== after.reports.get(id)?.edition ||
             beforePending?.coverage !== afterPending?.coverage ||
+            beforePending?.localObservation !== afterPending?.localObservation ||
             !sameIds(beforePending?.chunkIds ?? [], afterPending?.chunkIds ?? [])
         );
     });
 }
 
+function plannedCollectionEvidence(
+    result: ChunkCandidateResult,
+    before: ObserverEvidence | undefined,
+    pending: PendingEvidence | undefined,
+    after: ObserverEvidence | undefined,
+    currentPending: PendingEvidence | undefined,
+    changedParticipants: readonly (string | undefined)[]
+): PlannedCollectionEvidence {
+    const current = currentPending ?? pending;
+    const participants = before
+        ? before.scope.deviceIds.map((deviceId): PlannedCollectionParticipant => {
+              const { qualifies, matchingSummary } = observerHistory(before, deviceId);
+              const references = current?.devices.get(deviceId);
+              return {
+                  deviceId,
+                  historyCoverage: qualifies ? "complete" : "partial",
+                  pendingCoverage: references?.coverage ?? "partial",
+                  pendingChunkIds: references?.chunkIds ?? [],
+                  ...(references?.localObservation !== undefined && {
+                      localObservation: references.localObservation,
+                  }),
+                  lastAppliedGC: matchingSummary?.evidence.lastAppliedGC,
+              };
+          })
+        : [];
+    const historyComplete =
+        before !== undefined &&
+        after !== undefined &&
+        before.membershipVerified &&
+        after.membershipVerified &&
+        participants.every(({ historyCoverage }) => historyCoverage === "complete") &&
+        sameMembers(before.scope.members, new Map(after.scope.members.map((member) => [member.deviceId, member]))) &&
+        sameIds(before.scope.deviceIds, after.scope.deviceIds);
+    const pendingComplete =
+        current !== undefined &&
+        current.onlyExpectedDevices &&
+        participants.every(({ pendingCoverage }) => pendingCoverage === "complete");
+    const localObserver = participants.find(({ deviceId }) => deviceId === before?.scope.observerDeviceId);
+    const localObservationComplete = localObserver?.localObservation === "complete";
+    const onlyPendingCoverageIssues =
+        result.issues.length > 0 && result.issues.every(({ reason }) => reason === "participant-coverage");
+    const stable =
+        changedParticipants.length === 0 &&
+        (result.status === "complete" || (result.status === "partial" && onlyPendingCoverageIssues)) &&
+        result.coverage.enumerationComplete &&
+        !result.coverage.changedDuringRun &&
+        result.issues.every(({ reason }) => reason === "participant-coverage");
+    const projectable =
+        historyComplete &&
+        localObservationComplete &&
+        stable &&
+        current?.onlyExpectedDevices === true;
+    const projectableCandidateIds = !projectable
+        ? []
+        : [...new Set(pendingComplete ? result.candidates : [...result.candidates, ...result.held])].sort();
+    return {
+        ...(before && { scope: before.scope }),
+        participants,
+        historyComplete,
+        pendingComplete,
+        localObservationComplete,
+        stable,
+        projectableCandidateIds,
+        changedParticipants,
+    };
+}
+
 /** Inspect the remote using one independently verified history slot per enrolled observer. */
 export async function inspectAgreementReports(
     options: AgreementReportInspectionOptions
-): Promise<ChunkCandidateResult> {
+): Promise<AgreementReportInspectionResult> {
     const { source, range, signal, readMissingRevisionReferences, readPendingReferences } = options;
     const before = signal?.aborted ? undefined : await readObserverEvidence(options);
     const pending = before && (await readPending(readPendingReferences, before.scope));
@@ -293,7 +414,11 @@ export async function inspectAgreementReports(
         participants: participants?.length ? participants : undefined,
     });
     if (!before || !pending) {
-        return result;
+        if (!options.plannedCollection) return result;
+        return {
+            ...result,
+            planned: plannedCollectionEvidence(result, before, pending, undefined, undefined, [undefined]),
+        };
     }
 
     // Reopen the session to check current Milestone membership and owner editions without an exchange cache.
@@ -301,7 +426,11 @@ export async function inspectAgreementReports(
     const after = signal?.aborted ? undefined : await readObserverEvidence(options);
     const changes = signal?.aborted ? [] : changedObservers(before, after, pending, currentPending);
     if (changes.length === 0 && !signal?.aborted) {
-        return result;
+        if (!options.plannedCollection) return result;
+        return {
+            ...result,
+            planned: plannedCollectionEvidence(result, before, pending, after, currentPending, changes),
+        };
     }
     const extraProtection = new Set([...currentPending.devices.values()].flatMap(({ chunkIds }) => chunkIds));
     const protectedIds = [...result.protected];
@@ -309,7 +438,7 @@ export async function inspectAgreementReports(
     for (const id of [...result.held, ...result.candidates]) {
         (extraProtection.has(id) ? protectedIds : held).push(id);
     }
-    return {
+    const partial: ChunkCandidateResult = {
         ...result,
         status: signal?.aborted ? "cancelled" : result.status === "failed" ? "failed" : "partial",
         protected: protectedIds.sort(),
@@ -319,5 +448,10 @@ export async function inspectAgreementReports(
             ...result.issues,
             ...changes.map((participant) => ({ reason: "participant-coverage", participant, scope: "all" }) as const),
         ],
+    };
+    if (!options.plannedCollection) return partial;
+    return {
+        ...partial,
+        planned: plannedCollectionEvidence(partial, before, pending, after, currentPending, changes),
     };
 }
