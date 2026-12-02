@@ -116,6 +116,30 @@ function recordAncestry(document: ExactDocument, ancestry: Map<string, RevisionA
     }
 }
 
+/** Check the exact local branch, including ancestor IDs whose bodies have been compacted. */
+export async function isLocalRevisionDescendant(
+    source: LocalObservationSource,
+    id: string,
+    ancestor: string,
+    descendant: string
+): Promise<boolean | undefined> {
+    const olderGeneration = revisionGeneration(ancestor);
+    const newerGeneration = revisionGeneration(descendant);
+    if (!olderGeneration || !newerGeneration) return;
+    if (newerGeneration <= olderGeneration) return false;
+    try {
+        const document = await getExactDocument(source, id, { rev: descendant, revs_info: true });
+        const ancestry = new Map<string, RevisionAvailability>();
+        recordAncestry(document, ancestry);
+        if (ancestry.has(ancestor)) return true;
+        // A retained entry at the ancestor's generation identifies a different branch.
+        if (newerGeneration - olderGeneration < ancestry.size) return false;
+    } catch {
+        // The local branch may become readable on a later exchange.
+    }
+    return undefined;
+}
+
 function isBareTombstone(document: ExactDocument): boolean {
     return document._deleted === true && Object.keys(document).every((key) => TOMBSTONE_FIELDS.has(key));
 }

@@ -17,6 +17,7 @@ import type {
     ReplicationStatics,
 } from "@vrtmrz/livesync-commonlib/replication";
 import {
+    publishDeviceSyncSummary,
     publishDeviceSyncSummaryForReadmission,
     readDeviceSyncSummaries,
 } from "@vrtmrz/livesync-commonlib/replication";
@@ -496,6 +497,97 @@ describe("Coordinated GC observation preparation", () => {
 });
 
 describe("Coordinated GC summary publication", () => {
+    it("keeps the verified summary available and retries an interrupted agreement write", async () => {
+        const { db, feature, services } = await setup();
+        const file = await db.put({ _id: "f:note.md", type: "plain", children: [] });
+        await createFileReflectionProvenance(services.keyValueDB).set("note.md" as FilePathWithPrefix, {
+            revision: file.rev,
+        });
+        const { resource, dispose, write } = setupSummaryRemote();
+        services.replicator.createRemoteResource.mockResolvedValue(resource);
+        await services.databaseEvents.onDatabaseHasReady();
+        await atPosition(feature, 1);
+        const kv = services.keyValueDB.kvDB;
+        const set = kv.set.bind(kv);
+        const fault = vi.spyOn(kv, "set").mockImplementation(async (key, value) => {
+            if (String(key).startsWith("gc-observer-agreement-points-")) throw new Error("Interrupted write");
+            return set(key, value);
+        });
+
+        expect(await services.replication.onCheckReplicationReady(false)).toBe(true);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+        expect(feature.getObservedSummaries()?.participants[0].status).toBe("verified");
+        expect(feature.getObservedSummaries()?.readAgreementPoints).toBeUndefined();
+        fault.mockRestore();
+
+        expect(await services.replication.onCheckReplicationReady(false)).toBe(true);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(2));
+        expect(await feature.getObservedSummaries()?.readAgreementPoints?.(file.id)).toEqual({ latest: file.rev });
+        expect(write).toHaveBeenCalledOnce();
+    });
+
+    it("retains two agreements from four publications across a pause, a dissenting phone, and an unchanged exchange", async () => {
+        const { db, feature, services } = await setup();
+        const roster = ["laptop", "desktop", "tablet", "phone"];
+        const { remote, resource, write, dispose } = setupSummaryRemote("laptop", roster);
+        services.replicator.createRemoteResource.mockResolvedValue(resource);
+        const path = "note.md" as FilePathWithPrefix;
+        const file = { _id: "f:note.md", path, type: "plain" };
+        const base = await db.put({ ...file, children: ["h:base"] });
+        const shared = await db.put({ ...file, children: ["h:shared"], _rev: base.rev });
+        const tip = await db.put({ ...file, children: ["h:tip"], _rev: shared.rev });
+        const provenance = createFileReflectionProvenance(services.keyValueDB);
+        await services.databaseEvents.onDatabaseHasReady();
+        await atPosition(feature, 3);
+
+        async function publish(deviceId: string, rev: string) {
+            if (deviceId === remote.deviceId) {
+                await provenance.set(path, { revision: rev });
+                return;
+            }
+            const receipt = await publishDeviceSyncSummary(
+                { ...remote, deviceId },
+                { databaseId: deviceId + "-db", through: 3, lastAppliedGC: null, anchors: [{ id: file._id, rev }] }
+            );
+            expect(receipt).toBeDefined();
+        }
+        async function observe() {
+            const expected = dispose.mock.calls.length + 1;
+            expect(await services.replication.onCheckReplicationReady(false)).toBe(true);
+            await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(expected));
+            return feature.getObservedSummaries()?.readAgreementPoints;
+        }
+
+        for (const id of roster.slice(0, 3)) await publish(id, base.rev);
+        expect(await observe()).toBeUndefined();
+        await publish("phone", base.rev);
+        const first = await observe();
+        expect(await first?.(file._id)).toEqual({ latest: base.rev });
+        for (const id of roster.slice(0, 3)) await publish(id, shared.rev);
+        const dissent = await observe();
+        expect(await dissent?.(file._id)).toEqual({ latest: base.rev });
+        expect(await first?.(file._id)).toBeUndefined();
+        await publish("phone", shared.rev);
+        const second = await observe();
+        expect(await second?.(file._id)).toEqual({ latest: shared.rev, previous: base.rev });
+
+        await services.appLifecycle.onSuspending();
+        expect(feature.getObservedSummaries()).toBeUndefined();
+        await services.appLifecycle.onResumed();
+        await atPosition(feature, 3);
+        for (const id of roster) await publish(id, tip.rev);
+        const read = await observe();
+        expect(await read?.(file._id)).toEqual({ latest: tip.rev, previous: shared.rev });
+
+        const stored = vi.spyOn(services.keyValueDB.kvDB, "set");
+        const lookup = vi.spyOn(services.keyValueDB.kvDB, "get");
+        write.mockClear();
+        expect(await observe()).toBeDefined();
+        expect(lookup.mock.calls.some(([key]) => String(key).startsWith("gc-observer-agreement-points-"))).toBe(false);
+        expect(stored).not.toHaveBeenCalled();
+        expect(write).not.toHaveBeenCalled();
+    });
+
     it("publishes current summaries and holds candidates after protected revisions are compacted", async () => {
         const { db, feature, services } = await setup();
         const file = { _id: "f:note.md", path: "note.md", type: "plain" };
@@ -764,10 +856,19 @@ describe("Coordinated GC readmission publication", () => {
             withSession: (use) => use({ ...remote, deviceId: "phone" }),
             dispose: peerDispose,
         });
+        const path = "note.md" as FilePathWithPrefix;
+        const file = { _id: "f:note.md", type: "plain", path };
+        const old = await observer.db.put({ ...file, children: ["h:old"] });
+        const fresh = await observer.db.put({ ...file, _rev: old.rev, children: ["h:fresh"] });
+        await observer.db.replicate.to(returning.db);
+        const returningProvenance = createFileReflectionProvenance(returning.services.keyValueDB);
+        const observerProvenance = createFileReflectionProvenance(observer.services.keyValueDB);
+        await returningProvenance.set(path, { revision: old.rev });
+        await observerProvenance.set(path, { revision: old.rev });
         await returning.services.databaseEvents.onDatabaseHasReady();
         await observer.services.databaseEvents.onDatabaseHasReady();
-        const { databaseId } = await atPosition(returning.feature, 0);
-        await atPosition(observer.feature, 0);
+        const { databaseId } = await atPosition(returning.feature, Number((await returning.db.info()).update_seq));
+        await atPosition(observer.feature, Number((await observer.db.info()).update_seq));
         const scope = { databaseId, remoteId, deviceId, lastAppliedGC: 9 };
         async function observe(count: number) {
             await observer.services.replication.onCheckReplicationReady(false);
@@ -776,17 +877,31 @@ describe("Coordinated GC readmission publication", () => {
 
         expect(await returning.feature.publishForReadmission(scope)).toMatchObject({ publication: 1 });
         await observe(1);
+        expect(await observer.feature.getObservedSummaries()?.readAgreementPoints?.(file._id)).toEqual({
+            latest: old.rev,
+        });
+        await returningProvenance.set(path, { revision: fresh.rev });
         const admitted = await returning.feature.publishForReadmission(scope);
         expect(admitted).toMatchObject({ publication: 2 });
         const findReturning = (floor?: typeof admitted) =>
             observer.feature.getObservedSummaries(floor)?.participants.find((report) => report.deviceId === deviceId);
         expect(findReturning()).toMatchObject({ status: "verified", publication: 1 });
         expect(findReturning(admitted)).toEqual({ deviceId, status: "unknown" });
+        expect(observer.feature.getObservedSummaries(admitted)?.readAgreementPoints).toBeUndefined();
 
         await observe(2);
         expect(findReturning(admitted)).toMatchObject({ status: "verified", publication: 2 });
+        expect(await observer.feature.getObservedSummaries(admitted)?.readAgreementPoints?.(file._id)).toBeUndefined();
         expect(await returning.feature.publishForReadmission(scope)).toMatchObject({ publication: 3 });
+        await observerProvenance.set(path, { revision: fresh.rev });
         await observe(3);
         expect(findReturning(admitted)).toMatchObject({ status: "verified", publication: 3 });
+        expect(await observer.feature.getObservedSummaries(admitted)?.readAgreementPoints?.(file._id)).toEqual({
+            latest: fresh.rev,
+        });
+        expect(await observer.feature.getObservedSummaries()?.readAgreementPoints?.(file._id)).toEqual({
+            latest: fresh.rev,
+            previous: old.rev,
+        });
     });
 });

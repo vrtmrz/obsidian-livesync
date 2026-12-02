@@ -1,7 +1,11 @@
 import PouchDB from "pouchdb-core";
 import MemoryAdapter from "pouchdb-adapter-memory";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readLocalDocumentObservation, type LocalObservationChange } from "./localObservations";
+import {
+    isLocalRevisionDescendant,
+    readLocalDocumentObservation,
+    type LocalObservationChange,
+} from "./localObservations";
 
 PouchDB.plugin(MemoryAdapter);
 
@@ -49,6 +53,17 @@ function metadataRevision(rev: string, chunkIds: string[], embeddedChunkIds: str
 }
 
 describe("local GC document observations", () => {
+    it("proves ancestry through missing bodies and leaves a truncated history unresolved", async () => {
+        const db = createDatabase(3);
+        const id = "note.md";
+        await putRevision(db, id, ["four", "three", "two", "one"], metadata(["h:tip"]));
+        await expect(db.get(id, { rev: "3-three" })).rejects.toMatchObject({ status: 404 });
+        await expect(isLocalRevisionDescendant(db, id, "3-three", "4-four")).resolves.toBe(true);
+        await expect(isLocalRevisionDescendant(db, id, "3-rival", "4-four")).resolves.toBe(false);
+        await expect(isLocalRevisionDescendant(db, id, "1-one", "4-four")).resolves.toBeUndefined();
+        await expect(isLocalRevisionDescendant(db, id, "2-two", "3-three")).resolves.toBeUndefined();
+    });
+
     it("reads local Metadata by stored ID on all branches, including a deletion, without reading Chunk bodies", async () => {
         const db = createDatabase();
         const id = "i:f:stored-id";

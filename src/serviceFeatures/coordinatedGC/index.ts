@@ -8,6 +8,8 @@ import {
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
 import { createFileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
+import type { AgreementPointAncestryCheck } from "./agreementPoints";
+import { isLocalRevisionDescendant } from "./localObservations";
 import {
     openDeviceObservationIndex,
     type DeviceObservationIndex,
@@ -43,6 +45,7 @@ export interface PreparedDeviceObservations extends Pick<DeviceObservationIndex,
     readonly databaseId: string;
     readonly through: LocalObservationSequence;
     branchAnchors(): AsyncIterable<{ id: string; rev: string }>;
+    readonly isDescendant: AgreementPointAncestryCheck;
 }
 
 export interface DeviceSyncPreparationView {
@@ -134,6 +137,8 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
             through,
             readDocument: (id) => checked(() => index.readDocument(id)),
             listDocumentIds: (after) => checked(() => index.listDocumentIds(after)),
+            isDescendant: (id, ancestor, descendant) =>
+                checked(() => isLocalRevisionDescendant(localSource(active.owner), id, ancestor, descendant)),
             async *branchAnchors() {
                 const paths = await checked(() => provenance.listPaths!());
                 for (const path of paths) {
@@ -156,7 +161,7 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         () => services.setting.currentSettings(),
         services.replicator,
         services.keyValueDB,
-        () => log("Device Sync Summaries could not be refreshed.", LOG_LEVEL_VERBOSE)
+        (message) => log(message, LOG_LEVEL_VERBOSE)
     );
     const statistics = services.replicator.replicationStatics;
     const continuous = () => {
