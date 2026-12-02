@@ -402,6 +402,24 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         return Promise.resolve(true);
     });
     services.replication.onFiniteReplicationCompleted.addHandler(requestAndContinue);
+    services.replication.onCouchDBGcApplied?.addHandler(async (scope) => {
+        const active = session;
+        if (!active) return true;
+        try {
+            if ((await localDatabaseId(active.owner)) !== scope.databaseId) return true;
+            await summaries.acknowledgeAppliedGeneration(
+                scope,
+                () => assertActive(active),
+                async () => {
+                    await sessionData(active);
+                    return getPrepared(active, true);
+                }
+            );
+        } catch {
+            log("The applied GC generation could not be published to the remote.", LOG_LEVEL_VERBOSE);
+        }
+        return true;
+    });
     services.setting.onSettingChanged.addHandler(() => {
         summaries.retire();
         return requestAndContinue();

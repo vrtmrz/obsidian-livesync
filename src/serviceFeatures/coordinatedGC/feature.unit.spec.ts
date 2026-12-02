@@ -79,6 +79,9 @@ async function setup(adapter = "idb", config = new MemoryValueStore()) {
     const replication = {
         onCheckReplicationReady: handlers<IReplicationService>().bailFirstFailure("onCheckReplicationReady"),
         onFiniteReplicationCompleted: handlers<IReplicationService>().bailFirstFailure("onFiniteReplicationCompleted"),
+        onCouchDBGcApplied: handlers<Required<Pick<IReplicationService, "onCouchDBGcApplied">>>().allSettled(
+            "onCouchDBGcApplied"
+        ),
     };
     const appLifecycle = new AppLifecycle(context, { settingService: setting as unknown as ISettingService });
     const keyValueDB = new TestKeyValueDBService(context, {
@@ -1067,6 +1070,35 @@ describe("Coordinated GC summary publication", () => {
 });
 
 describe("Coordinated GC readmission publication", () => {
+    it("acknowledges a durable generation while preparation is off without replacing the owner's evidence", async () => {
+        const config = new MemoryValueStore();
+        await config.setValue("prepare-garbage-collection-in-background", "false");
+        const { db, services } = await setup("idb", config);
+        const { remote, resource, write } = setupSummaryRemote("laptop", ["laptop", "phone"]);
+        const databaseId = await (db as PouchDB.Database & { id(): Promise<string> }).id();
+        const scope = { databaseId, remoteId: remote.remoteId, deviceId: remote.deviceId, lastAppliedGC: 1 };
+        const evidence = {
+            databaseId,
+            through: 42,
+            lastAppliedGC: 0,
+            anchors: [{ id: "existing.md", rev: "2-abc", chunkIds: ["h:retained"] }],
+        };
+        expect(await publishDeviceSyncSummary(remote, evidence)).toBeDefined();
+        write.mockClear();
+        remote.readAppliedGC = vi.fn().mockResolvedValueOnce(0).mockResolvedValue(1);
+        services.replicator.createRemoteResource.mockResolvedValue(resource);
+        await services.databaseEvents.onDatabaseHasReady();
+        await services.replication.onCouchDBGcApplied(scope);
+        expect(write).not.toHaveBeenCalled();
+        await services.replication.onCouchDBGcApplied(scope);
+        const [owner] = await readDeviceSyncSummaries(remote);
+        expect(owner).toMatchObject({ status: "verified", evidence: { ...evidence, lastAppliedGC: 1 } });
+        const connections = services.replicator.createRemoteResource.mock.calls.length;
+        await services.replication.onCouchDBGcApplied(scope);
+        expect(services.replicator.createRemoteResource).toHaveBeenCalledTimes(connections);
+        expect(write).toHaveBeenCalledTimes(1);
+    });
+
     it("publishes a conservative summary for explicit readmission while background preparation is off", async () => {
         const config = new MemoryValueStore();
         await config.setValue("prepare-garbage-collection-in-background", "false");

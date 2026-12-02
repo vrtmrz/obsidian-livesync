@@ -1,4 +1,5 @@
 import {
+    publishAppliedDeviceSyncSummary,
     publishDeviceAgreementReport,
     publishDeviceSyncSummary,
     publishDeviceSyncSummaryForReadmission,
@@ -114,12 +115,15 @@ export async function exchangeDeviceSyncSummaries(
     const indexes = openSummaryIndex(storage);
     const key = summaryIndexKey(view.databaseId, remote);
     const previous = (await indexes.get(key)) ?? {};
-    const evidence = await prepareSummary(view, { includeExactReferences: false });
+    const [evidence, lastAppliedGC] = await Promise.all([
+        prepareSummary(view, { includeExactReferences: false }),
+        remote.readAppliedGC?.(),
+    ]);
     check();
     const next = new Map(Object.entries(previous));
     const own = await publishDeviceSyncSummary(
         session,
-        { ...evidence, lastAppliedGC: null },
+        { ...evidence, lastAppliedGC: lastAppliedGC ?? null },
         next.get(session.deviceId)
     );
     if (own) next.set(session.deviceId, own);
@@ -220,6 +224,7 @@ export function createDeviceSummaryExchange(
     let observed: ObservedDeviceSummaries | undefined;
     let recorded: AgreementComparison | undefined;
     let publishedReport: string | undefined;
+    let acknowledged: { key: string; generation: number } | undefined;
 
     function captureConnection(checkCurrent: () => void) {
         const epoch = retired;
@@ -390,6 +395,47 @@ export function createDeviceSummaryExchange(
         }
     }
 
+    async function acknowledgeAppliedGeneration(
+        scope: DeviceSyncReadmissionScope,
+        checkCurrent: () => void,
+        getView: () => Promise<PreparedDeviceObservations | undefined>
+    ) {
+        const connection = captureConnection(checkCurrent);
+        const key = summaryIndexKey(scope.databaseId, scope);
+        await withSemaphore(publishing, async () => {
+            connection.check();
+            if (acknowledged?.key === key && acknowledged.generation === scope.lastAppliedGC) return;
+            await withSummarySession(connection, async (remote) => {
+                if (
+                    remote.remoteId !== scope.remoteId ||
+                    remote.deviceId !== scope.deviceId ||
+                    (await remote.readAppliedGC?.()) !== scope.lastAppliedGC
+                )
+                    return;
+                connection.check();
+                const indexes = openSummaryIndex(storage);
+                const previous = (await indexes.get(key)) ?? {};
+                const own = await publishAppliedDeviceSyncSummary(
+                    { ...remote, store: bindStore(remote.store, connection.check) },
+                    scope,
+                    async () => {
+                        const view = await getView();
+                        if (!view || view.databaseId !== scope.databaseId) {
+                            throw new Error("The local database changed during GC acknowledgement.");
+                        }
+                        return prepareSummary(view, { includeExactReferences: false });
+                    },
+                    Object.prototype.hasOwnProperty.call(previous, scope.deviceId) ? previous[scope.deviceId] : undefined
+                );
+                connection.check();
+                if (!own) return;
+                await indexes.set(key, { ...previous, [scope.deviceId]: own });
+                connection.check();
+                acknowledged = { key, generation: scope.lastAppliedGC };
+            });
+        });
+    }
+
     function retireBackground() {
         backgroundEpoch++;
         timer?.cancel();
@@ -449,11 +495,13 @@ export function createDeviceSummaryExchange(
         },
         retire() {
             retired++;
+            acknowledged = undefined;
             retireBackground();
         },
         retireBackground,
         getObserved,
         publishForReadmission,
+        acknowledgeAppliedGeneration,
         async inspectRemote(
             options: Omit<AgreementReportInspectionOptions, "readPreviousSummaries" | "withSession">,
             databaseId: string,
