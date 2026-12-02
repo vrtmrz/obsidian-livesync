@@ -33,10 +33,15 @@ export type DeviceSyncReadmissionScope = {
 export type VerifiedReadmissionPublication = DeviceSyncReadmissionScope & Readonly<DeviceSyncSummaryFingerprint>;
 
 async function prepareSummary(
-    view: PreparedDeviceObservations
+    view: PreparedDeviceObservations,
+    { includeExactReferences }: { includeExactReferences: boolean }
 ): Promise<Omit<DeviceSyncSummaryEvidence, "lastAppliedGC">> {
     const anchors: DeviceSyncSummaryEvidence["anchors"][number][] = [];
     for await (const anchor of view.branchAnchors()) {
+        if (!includeExactReferences) {
+            anchors.push({ id: anchor.id, rev: anchor.rev });
+            continue;
+        }
         const observation = await view.readDocument(anchor.id);
         const exact = observation?.kind === "metadata" && observation.revisions.find(({ rev }) => rev === anchor.rev);
         anchors.push(exact ? { ...anchor, chunkIds: exact.chunkIds } : anchor);
@@ -98,7 +103,7 @@ export async function exchangeDeviceSyncSummaries(
     const indexes = openSummaryIndex(storage);
     const key = summaryIndexKey(view.databaseId, remote);
     const previous = (await indexes.get(key)) ?? {};
-    const evidence = await prepareSummary(view);
+    const evidence = await prepareSummary(view, { includeExactReferences: false });
     check();
     const next = new Map(Object.entries(previous));
     const own = await publishDeviceSyncSummary(
@@ -152,7 +157,7 @@ async function publishReadmissionSummary(
     const indexes = openSummaryIndex(storage);
     const key = summaryIndexKey(view.databaseId, remote);
     const previous = (await indexes.get(key)) ?? {};
-    const evidence = await prepareSummary(view);
+    const evidence = await prepareSummary(view, { includeExactReferences: true });
     check();
     const own = await publishDeviceSyncSummaryForReadmission(
         remote,

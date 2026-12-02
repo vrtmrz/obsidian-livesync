@@ -4,11 +4,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { delay, promiseWithResolvers } from "octagonal-wheels/promises";
 import { reactiveSource } from "octagonal-wheels/dataobject/reactive";
 import { MemoryValueStore } from "@vrtmrz/value-store";
+import {
+    createLocalDiagnosticSource,
+    inspectChunkCandidates,
+    type ChunkCandidateParticipant,
+} from "@vrtmrz/livesync-commonlib/diagnostics";
 import type {
+    DeviceSyncSummaryEvidence,
     DeviceSyncSummaryResource,
     DeviceSyncSummarySession,
     ReplicationStatics,
 } from "@vrtmrz/livesync-commonlib/replication";
+import { publishDeviceSyncSummary } from "@vrtmrz/livesync-commonlib/replication";
 import { ServiceContext } from "@vrtmrz/livesync-commonlib/context";
 import { createNewVaultSettings } from "@vrtmrz/livesync-commonlib/settings";
 import {
@@ -30,6 +37,7 @@ import { KeyValueDBService } from "@vrtmrz/livesync-commonlib/compat/services/ba
 import { handlers } from "@vrtmrz/livesync-commonlib/compat/services/lib/HandlerUtils";
 import { createBrowserKeyValueDatabaseFactory } from "@/apps/browser/BrowserKeyValueDatabase";
 import { createFileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
+import { exchangeDeviceSyncSummaries } from "./deviceSyncSummaries";
 import { useCoordinatedGC, type DeviceSyncPreparationView } from ".";
 
 class AppLifecycle extends InjectableAppLifecycleService {}
@@ -314,7 +322,7 @@ describe("Coordinated GC observation preparation", () => {
         await atPosition(feature, 2);
     });
 
-    it("admits Periodic sync while exchanging only confirmed anchors with the joined devices", async () => {
+    it("admits Periodic sync while exchanging only confirmed anchors without reading their references", async () => {
         const { db, services, feature } = await setup();
         const file = await db.put({ _id: "f:known.md", type: "plain", children: ["h:on-demand"] });
         const provenance = createFileReflectionProvenance(services.keyValueDB);
@@ -322,6 +330,7 @@ describe("Coordinated GC observation preparation", () => {
         await provenance.set("unread.md" as FilePathWithPrefix, { revision: "2-0123456789abcdef0123456789abcdef" });
         await services.databaseEvents.onDatabaseHasReady();
         const prepared = await atPosition(feature, 1);
+        const readDocument = vi.spyOn(prepared, "readDocument");
         const enter = promiseWithResolvers<void>();
         const release = promiseWithResolvers<void>();
         const documents = new Map<string, { payload: unknown; rev: string }>();
@@ -371,11 +380,13 @@ describe("Coordinated GC observation preparation", () => {
                 through: 1,
                 lastAppliedGC: null,
                 anchors: [
-                    { id: file.id, rev: file.rev, chunkIds: ["h:on-demand"] },
+                    { id: file.id, rev: file.rev },
                     { id: "f:unread.md", rev: "2-0123456789abcdef0123456789abcdef" },
                 ],
             },
         });
+        await exchangeDeviceSyncSummaries(remote, prepared, services.keyValueDB, () => {});
+        expect(readDocument).not.toHaveBeenCalled();
         expect(documents.size).toBe(1);
         rejectWrites = true;
         const edit = await db.put({ _id: file.id, _rev: file.rev, type: "plain", children: ["h:new"] });
@@ -480,6 +491,91 @@ describe("Coordinated GC observation preparation", () => {
     });
 });
 
+describe("Coordinated GC summary publication", () => {
+    it("migrates a full Head once and holds candidates when the remote compacts protected revisions", async () => {
+        const { db, feature, services } = await setup();
+        const file = { _id: "f:note.md", path: "note.md", type: "plain" };
+        const base = await db.put({ ...file, children: ["h:base"] });
+        const shared = await db.put({ ...file, _rev: base.rev, children: ["h:shared"] });
+        const tip = await db.put({ ...file, _rev: shared.rev, children: ["h:tip"] });
+        await db.bulkDocs(["h:base", "h:shared", "h:tip", "h:orphan"].map((_id) => ({ _id, type: "leaf", data: _id })));
+        await createFileReflectionProvenance(services.keyValueDB).set("note.md" as FilePathWithPrefix, {
+            revision: shared.rev,
+        });
+
+        const { remote, resource, write, dispose } = setupSummaryRemote("laptop", ["laptop", "phone"]);
+        services.replicator.createRemoteResource.mockResolvedValue(resource);
+        await services.databaseEvents.onDatabaseHasReady();
+        const prepared = await atPosition(feature, Number((await db.info()).update_seq));
+        const legacyLaptop: DeviceSyncSummaryEvidence = {
+            databaseId: prepared.databaseId,
+            through: prepared.through,
+            lastAppliedGC: null,
+            anchors: [{ id: file._id, rev: shared.rev, chunkIds: ["h:shared"] }],
+        };
+        const legacyPhone: DeviceSyncSummaryEvidence = {
+            ...legacyLaptop,
+            databaseId: crypto.randomUUID(),
+            anchors: [{ id: file._id, rev: tip.rev, chunkIds: ["h:tip"] }],
+        };
+        await publishDeviceSyncSummary(remote, legacyLaptop);
+        await publishDeviceSyncSummary({ ...remote, deviceId: "phone" }, legacyPhone);
+
+        await services.replication.onCheckReplicationReady(false);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1));
+        expect(write).toHaveBeenCalledTimes(3);
+        await services.replication.onCheckReplicationReady(false);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(2));
+        expect(write).toHaveBeenCalledTimes(3);
+        const [laptop, phone] = feature.getObservedSummaries()?.participants ?? [];
+        if (laptop?.status !== "verified" || phone?.status !== "verified") {
+            throw new Error("Expected verified summaries from both devices");
+        }
+        expect(laptop).toMatchObject({ deviceId: "laptop", publication: 2 });
+        expect(laptop.evidence).toEqual({ ...legacyLaptop, anchors: [{ id: file._id, rev: shared.rev }] });
+        expect(phone).toMatchObject({ deviceId: "phone", publication: 1 });
+        expect(phone.evidence).toEqual(legacyPhone);
+
+        // Both devices previously witnessed these agreements. The laptop still works from the shared revision.
+        const agreements = { latest: shared.rev, previous: base.rev };
+        const participants: ChunkCandidateParticipant[] = [laptop, phone].map(({ deviceId, evidence }) => ({
+            id: deviceId,
+            evidence: {
+                coverage: { status: "complete" },
+                files: evidence.anchors.map(({ id, rev, chunkIds }) => ({
+                    id,
+                    anchor: rev,
+                    agreements,
+                    ...(chunkIds === undefined ? {} : { revisions: [{ revision: rev, chunkIds }] }),
+                })),
+            },
+        }));
+        const source = createLocalDiagnosticSource(db);
+        expect(await inspectChunkCandidates({ source, participants })).toMatchObject({
+            status: "complete",
+            protected: ["h:base", "h:shared", "h:tip"],
+            candidates: ["h:orphan"],
+            held: [],
+        });
+
+        await db.compact();
+        await expect(db.get(file._id, { rev: shared.rev })).rejects.toMatchObject({ status: 404 });
+        const result = await inspectChunkCandidates({ source, participants });
+        expect(result).toMatchObject({
+            status: "partial",
+            protected: ["h:tip"],
+            candidates: [],
+            held: ["h:base", "h:orphan", "h:shared"],
+        });
+        expect(result.issues).toEqual(
+            expect.arrayContaining([
+                { reason: "revision-unavailable", id: file._id, revision: base.rev },
+                { reason: "revision-unavailable", id: file._id, revision: shared.rev },
+            ])
+        );
+    });
+});
+
 describe("Coordinated GC readmission publication", () => {
     it("publishes a conservative summary for explicit readmission while background preparation is off", async () => {
         const config = new MemoryValueStore();
@@ -513,12 +609,16 @@ describe("Coordinated GC readmission publication", () => {
     });
 
     it("advances identical readmission evidence while ordinary exchange avoids redundant or unverified writes", async () => {
-        const { feature, services } = await setup();
+        const { db, feature, services } = await setup();
+        const file = await db.put({ _id: "f:readmission.md", type: "plain", children: ["h:prepared"] });
+        await createFileReflectionProvenance(services.keyValueDB).set("readmission.md" as FilePathWithPrefix, {
+            revision: file.rev,
+        });
         const deviceIds = ["laptop", "phone"];
         const { remote, resource, write, dispose } = setupSummaryRemote("laptop", deviceIds);
         services.replicator.createRemoteResource.mockResolvedValue(resource);
         await services.databaseEvents.onDatabaseHasReady();
-        const { databaseId } = await atPosition(feature, 0);
+        const { databaseId } = await atPosition(feature, 1);
         const { remoteId, deviceId } = remote;
         const scope = { databaseId, remoteId, deviceId, lastAppliedGC: 9 };
 
@@ -527,6 +627,7 @@ describe("Coordinated GC readmission publication", () => {
         await services.replication.onCheckReplicationReady(false);
         await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(2));
         expect(write).toHaveBeenCalledOnce();
+        expect((write.mock.calls[0][1] as DeviceSyncSummaryEvidence).anchors).toEqual([{ id: file.id, rev: file.rev }]);
 
         deviceIds.shift();
         const first = await feature.publishForReadmission(scope);
@@ -535,6 +636,9 @@ describe("Coordinated GC readmission publication", () => {
         expect(second).toEqual({ ...first, publication: 3 });
         expect(write).toHaveBeenCalledTimes(3);
         expect(deviceIds).toEqual(["phone"]);
+        expect((write.mock.lastCall?.[1] as DeviceSyncSummaryEvidence).anchors).toEqual([
+            { id: file.id, rev: file.rev, chunkIds: ["h:prepared"] },
+        ]);
 
         deviceIds.unshift(deviceId);
         await services.replication.onCheckReplicationReady(false);
