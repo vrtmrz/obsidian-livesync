@@ -25,6 +25,7 @@ export function initialiseSharedCoreFeatures<T extends ServiceContext, TCommands
         services: core.services,
         serviceModules: core.serviceModules,
         log: createInstanceLogFunction("SF:ConflictResolution", core.services.API),
+        isEventReplicationCoveredByContinuous: () => core.isEventReplicationCoveredByContinuous(),
     });
     useTargetFilters(core);
     usePrepareDatabaseForUse(core);

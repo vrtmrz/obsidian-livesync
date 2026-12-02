@@ -374,4 +374,58 @@ describe("replication scheduling serviceFeature", () => {
         control.setExternalPollingMode(true);
         expect(timer.disable).toHaveBeenCalled();
     });
+
+    it("reports continuous ownership only while continuous replication owns recurring synchronisation", async () => {
+        const handlers: Record<string, () => Promise<boolean>> = {};
+        const addHandler = (name: string) =>
+            vi.fn((handler: () => Promise<boolean>) => {
+                handlers[name] = handler;
+                return () => undefined;
+            });
+        let resolveContinuous!: (outcome: ReplicationOutcome) => void;
+        const startContinuous = vi.fn(
+            () =>
+                new Promise<ReplicationOutcome>((resolve) => {
+                    resolveContinuous = resolve;
+                })
+        );
+        const services = {
+            context: { events: createLiveSyncEventHub() },
+            replicator: { onBeforeReplicatorPublication: { addHandler: addHandler("replicator-change") } },
+            API: { addLog: vi.fn() },
+            appLifecycle: {
+                isReady: vi.fn(() => true),
+                isSuspended: vi.fn(() => false),
+                onResumed: { addHandler: addHandler("resumed") },
+                onSuspending: { addHandler: addHandler("suspending") },
+                onUnload: { addHandler: addHandler("unload") },
+            },
+            control: { hasUnloaded: vi.fn(() => false) },
+            replication: {
+                replicateUnattended: vi.fn(async (): Promise<ReplicationOutcome> => ({ status: "completed" })),
+                startContinuous,
+            },
+            setting: {
+                currentSettings: vi.fn(() => ({ ...DEFAULT_SETTINGS, isConfigured: true, liveSync: true })),
+                onBeforeRealiseSetting: { addHandler: addHandler("before-setting") },
+                onSettingRealised: { addHandler: addHandler("setting-realised") },
+            },
+        };
+        const timer: ReplicationSchedulingTimer = { enable: vi.fn(), disable: vi.fn() };
+
+        const { replicationScheduling: control, readContinuousOwnership } = useReplicationScheduling(
+            { services, serviceModules: {} } as never,
+            () => timer
+        );
+
+        expect(readContinuousOwnership()).toBe(false);
+        await handlers.resumed();
+        await vi.waitFor(() => expect(startContinuous).toHaveBeenCalledOnce());
+        expect(readContinuousOwnership()).toBe(true);
+        resolveContinuous({ status: "completed" });
+        await vi.waitFor(() => expect(readContinuousOwnership()).toBe(true));
+
+        control.setExternalPollingMode(true);
+        expect(readContinuousOwnership()).toBe(false);
+    });
 });

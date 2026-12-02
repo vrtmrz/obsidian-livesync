@@ -39,6 +39,7 @@ vi.mock("@/common/PeriodicProcessor.ts", () => ({
     PeriodicProcessor: class PeriodicProcessor {},
 }));
 vi.mock("@/common/events.ts", () => ({
+    EVENT_COLLECT_CHANGES_FOR_CONTINUOUS: "collect-changes-for-continuous",
     EVENT_REQUEST_OPEN_PLUGIN_SYNC_DIALOG: "open-plugin-sync",
     eventHub: {
         onEvent: vi.fn(),
@@ -52,6 +53,7 @@ vi.mock("@/features/HiddenFileCommon/obsidianCommunityPlugins.ts", () => ({
 }));
 
 import { cancelTask } from "@/common/utils.ts";
+import { EVENT_COLLECT_CHANGES_FOR_CONTINUOUS, eventHub } from "@/common/events.ts";
 import { ConfigSync, PluginDataExDisplayV2, type IPluginDataExDisplay } from "./CmdConfigSync";
 
 describe("ConfigSync commands", () => {
@@ -89,6 +91,30 @@ describe("ConfigSync commands", () => {
         expect(command?.checkCallback?.(true)).toBe(true);
         expect(command?.checkCallback?.(false)).toBe(true);
         expect(showPluginSyncModal).toHaveBeenCalledOnce();
+    });
+
+    it("runs its pre-replication scan when continuous replication carries a saved change", async () => {
+        const configSync = Object.create(ConfigSync.prototype) as ConfigSync;
+        const everyBeforeReplicate = vi.fn(async () => true);
+        Object.assign(configSync, {
+            core: {
+                settings: { usePluginSync: true, autoSweepPlugins: true },
+                services: { API: { addCommand: vi.fn() } },
+            },
+            addRibbonIcon: vi.fn(() => ({ addClass: vi.fn() })),
+            _everyBeforeReplicate: everyBeforeReplicate,
+        });
+
+        configSync.onload();
+        // The mocked hub keeps registrations from earlier tests; use this instance's.
+        const registrations = vi
+            .mocked(eventHub.onEvent)
+            .mock.calls.filter((call) => (call[0] as string) === EVENT_COLLECT_CHANGES_FOR_CONTINUOUS);
+        const registration = registrations[registrations.length - 1];
+        expect(registration).toBeDefined();
+        (registration[1] as () => void)();
+
+        await vi.waitFor(() => expect(everyBeforeReplicate).toHaveBeenCalledWith(false));
     });
 
     it("cancels the pending configuration Notice before releasing its owned UI", async () => {

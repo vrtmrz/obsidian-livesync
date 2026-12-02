@@ -4,7 +4,11 @@ import { UnresolvedErrorManager } from "@vrtmrz/livesync-commonlib/compat/servic
 import type { ServiceContext } from "@vrtmrz/livesync-commonlib/context";
 import { fireAndForget } from "octagonal-wheels/promises";
 import type { IMinimumLiveSyncCommands, LiveSyncBaseCore } from "@/LiveSyncBaseCore";
-import { EVENT_APPLICATION_READY, EVENT_VAULT_REFLECTION_FAILED } from "@/common/events";
+import {
+    EVENT_APPLICATION_READY,
+    EVENT_COLLECT_CHANGES_FOR_CONTINUOUS,
+    EVENT_VAULT_REFLECTION_FAILED,
+} from "@/common/events";
 import { createAutomaticReplicationTriggers } from "./automaticTriggers";
 import { createCentralCompatibilityRecovery } from "./centralCompatibilityRecovery";
 import { createOnlineReplicationPreflight, createSecuritySeedPreflight } from "./preflight";
@@ -127,6 +131,8 @@ export function createReplicationFeature<TContext extends ServiceContext, TComma
         const initialiseAutomaticReplicationTriggers = createAutomaticReplicationTriggers({
             currentSettings: () => services.setting.currentSettings(),
             isSuspended: () => services.appLifecycle.isSuspended(),
+            isEventReplicationCoveredByContinuous: () => core.isEventReplicationCoveredByContinuous(),
+            collectChangesForContinuous: () => services.context.events.emitEvent(EVENT_COLLECT_CHANGES_FOR_CONTINUOUS),
             replicateDatabaseEvent: () =>
                 services.replication.replicateUnattendedByEvent({
                     trigger: "database-event",

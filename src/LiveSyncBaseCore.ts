@@ -31,6 +31,7 @@ import {
     type HostFeatureInitialiser,
 } from "./serviceFeatures/coreFeatures";
 import type { ReplicationSchedulingViews } from "./serviceFeatures/replicationScheduling";
+import { isEventReplicationCoveredByContinuous } from "./serviceFeatures/replication/eventReplicationPolicy";
 
 export type { LiveSyncCoreFeatureViews } from "./serviceFeatures/coreFeatures";
 
@@ -287,7 +288,23 @@ export class LiveSyncBaseCore<
      * (Please refer `serviceFeatures` for more details)
      */
     initialiseServiceFeatures(): ReplicationSchedulingViews {
-        return initialiseSharedCoreFeatures(this);
+        const views = initialiseSharedCoreFeatures(this);
+        this.#readContinuousOwnership = views.readContinuousOwnership;
+        return views;
+    }
+
+    #readContinuousOwnership: (() => boolean) | undefined;
+
+    /**
+     * Whether continuous replication already carries local changes, so that an
+     * event trigger must not request a separate one-shot replication.
+     * Returns false until the shared service features have been initialised.
+     */
+    isEventReplicationCoveredByContinuous(): boolean {
+        return isEventReplicationCoveredByContinuous(
+            this.services.setting.currentSettings(),
+            this.#readContinuousOwnership?.() ?? false
+        );
     }
 }
 

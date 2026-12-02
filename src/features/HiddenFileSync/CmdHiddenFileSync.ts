@@ -48,7 +48,7 @@ import {
     hiddenFilesEventCount,
     hiddenFilesProcessingCount,
 } from "@vrtmrz/livesync-commonlib/compat/mock_and_interop/stores";
-import { EVENT_SETTING_SAVED, eventHub } from "@/common/events.ts";
+import { EVENT_COLLECT_CHANGES_FOR_CONTINUOUS, EVENT_SETTING_SAVED, eventHub } from "@/common/events.ts";
 import { Semaphore } from "octagonal-wheels/concurrency/semaphore";
 import type { LiveSyncCore } from "@/main.ts";
 import { tryGetFilePath } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
@@ -161,6 +161,10 @@ export class HiddenFileSync extends LiveSyncCommands {
         });
         eventHub.onEvent(EVENT_SETTING_SAVED, () => {
             this.updateSettingCache();
+        });
+        // Run the scan which the skipped one-shot would have run before replicating.
+        eventHub.onEvent(EVENT_COLLECT_CHANGES_FOR_CONTINUOUS, () => {
+            fireAndForget(() => this._everyBeforeReplicate(false));
         });
     }
 

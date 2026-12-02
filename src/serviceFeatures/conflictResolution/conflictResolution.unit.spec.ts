@@ -96,7 +96,12 @@ function createHarness(options: HarnessOptions = {}) {
     const log = createInstanceLogFunction("SF:ConflictResolution", services.API as unknown as IAPIService);
 
     if (options.compose !== false) {
-        useConflictResolutionFeature({ services, serviceModules, log } as unknown as ConflictResolutionHost);
+        useConflictResolutionFeature({
+            services,
+            serviceModules,
+            log,
+            isEventReplicationCoveredByContinuous: () => false,
+        } as unknown as ConflictResolutionHost);
     }
 
     return {
@@ -171,6 +176,7 @@ function createOperationsHarness() {
         path: { path2id: vi.fn(async () => "doc-id") },
         conflict: { queueCheckFor, resolveByDeletingRevision, resolveByUserInteraction },
         replication: { replicateUnattendedByEvent },
+        isEventReplicationCoveredByContinuous: () => false,
         appLifecycle: { isSuspended: vi.fn(() => false) },
         vault: { getActiveFilePath: vi.fn(() => undefined) },
         storageAccess: { getFileNames: vi.fn(async () => [] as FilePathWithPrefix[]) },
@@ -239,6 +245,7 @@ describe("conflict resolution serviceFeature", () => {
             services,
             serviceModules: harness.serviceModules,
             log,
+            isEventReplicationCoveredByContinuous: () => false,
         } as unknown as ConflictResolutionHost);
         harness.databaseFileAccess.fetchEntryMeta.mockResolvedValue(false);
 

@@ -56,6 +56,8 @@ export interface ConflictResolutionOperationsDependencies {
         "queueCheckFor" | "resolveByDeletingRevision" | "resolveByUserInteraction"
     >;
     readonly replication: Pick<IReplicationService, "replicateUnattendedByEvent">;
+    /** Whether continuous replication already carries the merged revision. */
+    readonly isEventReplicationCoveredByContinuous: () => boolean;
     readonly appLifecycle: Pick<IAppLifecycleService, "isSuspended">;
     readonly vault: Pick<IVaultService, "getActiveFilePath">;
     readonly storageAccess: Pick<StorageAccess, "getFileNames">;
@@ -227,7 +229,11 @@ export function createConflictResolutionOperations(
                 }
                 if (conflictCheckResult === AUTO_MERGED) {
                     // Auto resolved, but need to check again.
-                    if (dependencies.currentSettings().syncAfterMerge && !dependencies.appLifecycle.isSuspended()) {
+                    if (
+                        dependencies.currentSettings().syncAfterMerge &&
+                        !dependencies.appLifecycle.isSuspended() &&
+                        !dependencies.isEventReplicationCoveredByContinuous()
+                    ) {
                         // Wait for the running replication, if not running replication, run it once.
                         await dependencies.replication.replicateUnattendedByEvent({
                             trigger: "merge",

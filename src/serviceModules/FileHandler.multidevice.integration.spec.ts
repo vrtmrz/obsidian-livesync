@@ -204,6 +204,7 @@ function makeMergeSaveDependencies(device: Device) {
         vault: { getActiveFilePath: () => undefined },
         appLifecycle: { isSuspended: () => false },
         replication: { replicateUnattendedByEvent: unexpectedMergeServiceCall },
+        isEventReplicationCoveredByContinuous: () => false,
         conflict: {
             queueCheckFor: device.conflict.queueCheckFor,
             ensureAllProcessed: unexpectedMergeServiceCall,

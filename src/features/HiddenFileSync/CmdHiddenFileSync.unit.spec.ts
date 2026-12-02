@@ -31,6 +31,7 @@ vi.mock("./configureHiddenFileSyncMode.ts", () => ({
     configureHiddenFileSyncMode: vi.fn(),
 }));
 
+import { EVENT_COLLECT_CHANGES_FOR_CONTINUOUS, eventHub } from "@/common/events.ts";
 import { HiddenFileSync } from "./CmdHiddenFileSync.ts";
 import { configureHiddenFileSyncMode } from "./configureHiddenFileSyncMode.ts";
 
@@ -285,6 +286,26 @@ describe("HiddenFileSync configuration-change notices", () => {
         expect(resetProcessed).not.toHaveBeenCalled();
         expect(processedStorage).toEqual(new Map([[path, "storage-processed"]]));
         expect(processedDatabase).toEqual(new Map([[path, "database-processed"]]));
+    });
+
+    it("runs its pre-replication scan when continuous replication carries a saved change", async () => {
+        const hiddenFileSync = Object.create(HiddenFileSync.prototype) as HiddenFileSync;
+        const everyBeforeReplicate = vi.fn(async () => true);
+        Object.assign(hiddenFileSync, {
+            core: {
+                settings: { syncInternalFiles: true },
+                services: { API: { addCommand: vi.fn() } },
+            },
+            _everyBeforeReplicate: everyBeforeReplicate,
+        });
+
+        hiddenFileSync.onload();
+        try {
+            eventHub.emitEvent(EVENT_COLLECT_CHANGES_FOR_CONTINUOUS);
+            await vi.waitFor(() => expect(everyBeforeReplicate).toHaveBeenCalledWith(false));
+        } finally {
+            eventHub.offAll();
+        }
     });
 
     it("shows manual Hidden File Sync commands only when the feature, Advanced mode, and runtime are ready", () => {

@@ -12,6 +12,14 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Fixed
+
+- Editing a note in LiveSync mode no longer reports 'Replication failed on an unattended path.' ([#1392](https://github.com/vrtmrz/obsidian-livesync/issues/1392))
+    - Once continuous replication has started, **Sync on Save**, **Sync on Editor Save**, **Sync on File Open**, and **Sync after merging file** no longer start a separate synchronisation. Continuous replication already carries each change. These triggers stay enabled but hidden when **Sync Mode** is changed to 'LiveSync' from the dropdown.
+    - With **Sync on Save** enabled, saving a file still runs **Scan for hidden files before replication** and **Scan customization automatically** when they are enabled, so those changes continue to be sent.
+    - The triggers continue to work where continuous replication is not used, such as with a P2P remote or the CLI daemon with an interval.
+    - If continuous replication stops after it has started, for example after a network error, edits are sent when it starts again. This matches LiveSync mode chosen with the 'LiveSync' preset.
+
 ## 1.0.54
 
 4th December, 2026
