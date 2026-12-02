@@ -11,11 +11,15 @@ import {
 } from "@vrtmrz/livesync-commonlib/diagnostics";
 import type {
     DeviceSyncSummaryEvidence,
+    DeviceSyncSummaryReadmissionEvidence,
     DeviceSyncSummaryResource,
     DeviceSyncSummarySession,
     ReplicationStatics,
 } from "@vrtmrz/livesync-commonlib/replication";
-import { publishDeviceSyncSummary } from "@vrtmrz/livesync-commonlib/replication";
+import {
+    publishDeviceSyncSummaryForReadmission,
+    readDeviceSyncSummaries,
+} from "@vrtmrz/livesync-commonlib/replication";
 import { ServiceContext } from "@vrtmrz/livesync-commonlib/context";
 import { createNewVaultSettings } from "@vrtmrz/livesync-commonlib/settings";
 import {
@@ -492,7 +496,7 @@ describe("Coordinated GC observation preparation", () => {
 });
 
 describe("Coordinated GC summary publication", () => {
-    it("migrates a full Head once and holds candidates when the remote compacts protected revisions", async () => {
+    it("publishes current summaries and holds candidates after protected revisions are compacted", async () => {
         const { db, feature, services } = await setup();
         const file = { _id: "f:note.md", path: "note.md", type: "plain" };
         const base = await db.put({ ...file, children: ["h:base"] });
@@ -503,38 +507,44 @@ describe("Coordinated GC summary publication", () => {
             revision: shared.rev,
         });
 
-        const { remote, resource, write, dispose } = setupSummaryRemote("laptop", ["laptop", "phone"]);
+        const { remote, resource, write, dispose } = setupSummaryRemote("laptop", ["laptop"]);
         services.replicator.createRemoteResource.mockResolvedValue(resource);
         await services.databaseEvents.onDatabaseHasReady();
         const prepared = await atPosition(feature, Number((await db.info()).update_seq));
-        const legacyLaptop: DeviceSyncSummaryEvidence = {
-            databaseId: prepared.databaseId,
-            through: prepared.through,
-            lastAppliedGC: null,
-            anchors: [{ id: file._id, rev: shared.rev, chunkIds: ["h:shared"] }],
-        };
-        const legacyPhone: DeviceSyncSummaryEvidence = {
-            ...legacyLaptop,
+        const phoneEvidence: DeviceSyncSummaryReadmissionEvidence = {
             databaseId: crypto.randomUUID(),
+            through: prepared.through,
+            lastAppliedGC: 9,
             anchors: [{ id: file._id, rev: tip.rev, chunkIds: ["h:tip"] }],
         };
-        await publishDeviceSyncSummary(remote, legacyLaptop);
-        await publishDeviceSyncSummary({ ...remote, deviceId: "phone" }, legacyPhone);
 
         await services.replication.onCheckReplicationReady(false);
         await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1));
-        expect(write).toHaveBeenCalledTimes(3);
+        expect(write).toHaveBeenCalledOnce();
         await services.replication.onCheckReplicationReady(false);
         await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(2));
-        expect(write).toHaveBeenCalledTimes(3);
-        const [laptop, phone] = feature.getObservedSummaries()?.participants ?? [];
+        expect(write).toHaveBeenCalledOnce();
+
+        // The phone is absent from the active roster until its explicit readmission is published.
+        const readmittingPhone = { ...remote, deviceId: "phone" };
+        const phonePublication = await publishDeviceSyncSummaryForReadmission(readmittingPhone, phoneEvidence);
+        expect(phonePublication).toMatchObject({ databaseId: phoneEvidence.databaseId, publication: 1 });
+        expect(write).toHaveBeenCalledTimes(2);
+
+        const reports = await readDeviceSyncSummaries({ ...readmittingPhone, deviceIds: ["laptop", "phone"] });
+        const [laptop, phone] = reports;
         if (laptop?.status !== "verified" || phone?.status !== "verified") {
             throw new Error("Expected verified summaries from both devices");
         }
-        expect(laptop).toMatchObject({ deviceId: "laptop", publication: 2 });
-        expect(laptop.evidence).toEqual({ ...legacyLaptop, anchors: [{ id: file._id, rev: shared.rev }] });
+        expect(laptop).toMatchObject({ deviceId: "laptop", publication: 1 });
+        expect(laptop.evidence).toEqual({
+            databaseId: prepared.databaseId,
+            through: prepared.through,
+            lastAppliedGC: null,
+            anchors: [{ id: file._id, rev: shared.rev }],
+        });
         expect(phone).toMatchObject({ deviceId: "phone", publication: 1 });
-        expect(phone.evidence).toEqual(legacyPhone);
+        expect(phone.evidence).toEqual(phoneEvidence);
 
         // Both devices previously witnessed these agreements. The laptop still works from the shared revision.
         const agreements = { latest: shared.rev, previous: base.rev };
