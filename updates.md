@@ -12,6 +12,12 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Fixed
+
+- Fewer repeated 'Could not reconcile' notices when returning to Obsidian on iOS ([#1393](https://github.com/vrtmrz/obsidian-livesync/issues/1393))
+    - After unlocking the device or switching back to Obsidian, an active Vault scan waits for the local database check. If the connection has closed and recovery succeeds, the scan continues with the reopened database.
+    - If individual files still fail, the scan summary shows how many were affected. Their paths are available in the log.
+
 ## 1.0.53
 
 30th November, 2026

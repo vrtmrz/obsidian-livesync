@@ -1385,3 +1385,5 @@ Use it only when the Vault, local database, and remote are healthy, and every re
 Reset the Self-hosted LiveSync settings and local database. This is a hazardous operation; make a backup before using it.
 
 #### Delete local database to reset or uninstall Self-hosted LiveSync
+
+The plug-in clears application readiness before resetting the selected local database. Vault scans waiting to use it stop, and existing Vault files stay in place. To start synchronisation again after this reset, restart Obsidian or run the appropriate [recovery procedure](recovery.md).

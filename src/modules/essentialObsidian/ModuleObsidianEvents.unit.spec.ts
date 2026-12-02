@@ -3,7 +3,11 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { ModuleObsidianEvents } from "./ModuleObsidianEvents";
 import { DEFAULT_SETTINGS, REMOTE_COUCHDB } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { reactiveSource } from "octagonal-wheels/dataobject/reactive";
+import { promiseWithResolvers } from "octagonal-wheels/promises";
 import { LOG_LEVEL_NOTICE } from "octagonal-wheels/common/logger";
+import { createLiveSyncEventHub } from "@vrtmrz/livesync-commonlib/context";
+import { bailFirstFailureFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/HandlerUtils";
+import { EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED } from "@/common/events";
 
 type SetupOptions = {
     settings?: Partial<typeof DEFAULT_SETTINGS>;
@@ -11,40 +15,52 @@ type SetupOptions = {
     isLastHidden?: boolean;
     hasFocus?: boolean;
     isSuspended?: boolean;
+    isReady?: boolean;
+    platform?: string;
     // Platform is read via services.API.isMobile(); default desktop (false) so the feature applies.
     isMobile?: boolean;
 };
 
 function setup(opts: SetupOptions) {
+    const lifecycleMethod = () => {
+        const handler = bailFirstFailureFunction<() => Promise<boolean>>();
+        return Object.assign(vi.fn(handler), { addHandler: handler.addHandler });
+    };
+    const events = createLiveSyncEventHub();
     const appLifecycle = {
-        isReady: vi.fn(() => true),
+        isReady: vi.fn(() => opts.isReady ?? true),
         isSuspended: vi.fn(() => opts.isSuspended ?? false),
-        onSuspending: vi.fn(async () => true),
-        onResuming: vi.fn(async () => true),
+        onSuspending: lifecycleMethod(),
+        onResuming: lifecycleMethod(),
         onResumed: vi.fn(async () => true),
     };
     const fileProcessing = { commitPendingFileEvents: vi.fn(async () => true) };
     const databaseEvents = { onBeforeDatabaseResume: vi.fn(async () => true) };
+    const database = { holdForUse: vi.fn(), databaseUseGeneration: 0 };
     const replication = { replicateUnattendedByEvent: vi.fn(async () => undefined) };
     const conflict = { queueCheckForIfOpen: vi.fn(async () => undefined) };
     const boundedRemoteActivityCount = reactiveSource(0);
     const boundedLocalApplicationActivityCount = reactiveSource(0);
+    const cleanups: Array<() => void> = [];
 
     const core = {
         _services: {
-            context: { isHostActive: () => !activeWindow.document.hidden },
+            context: { events, isHostActive: () => !activeWindow.document.hidden },
             API: {
                 addLog: vi.fn(),
                 addCommand: vi.fn(),
                 registerWindow: vi.fn(),
                 addRibbonIcon: vi.fn(),
                 registerProtocolHandler: vi.fn(),
+                registerCleanup: vi.fn((cleanup: () => void) => cleanups.push(cleanup)),
                 isMobile: vi.fn(() => opts.isMobile ?? false),
+                getPlatform: vi.fn(() => opts.platform ?? "obsidian"),
             },
             setting: { saveSettingData: vi.fn(async () => undefined) },
             appLifecycle,
             fileProcessing,
             databaseEvents,
+            database,
             replication,
             conflict,
             replicator: { boundedRemoteActivityCount, boundedLocalApplicationActivityCount },
@@ -58,18 +74,33 @@ function setup(opts: SetupOptions) {
     } as any;
     Object.defineProperty(core, "services", { get: () => core._services });
 
-    const module = new ModuleObsidianEvents({} as any, core);
+    const domEvents = new Map<string, () => void>();
+    const plugin = {
+        app: { workspace: { on: vi.fn() } },
+        registerEvent: vi.fn(),
+        registerDomEvent: vi.fn((_target: unknown, type: string, callback: () => void) =>
+            domEvents.set(type, callback)
+        ),
+    };
+    const module = new ModuleObsidianEvents(plugin as any, core);
     module.isLastHidden = opts.isLastHidden ?? false;
     module.hasFocus = opts.hasFocus ?? true;
 
     // The host visibility capability reads the current active document.
-    (globalThis as any).activeWindow = { document: { hidden: opts.hidden } };
+    const document = { hidden: opts.hidden };
+    vi.stubGlobal("activeDocument", document);
+    vi.stubGlobal("activeWindow", { document });
 
     return {
         module,
         appLifecycle,
         fileProcessing,
         databaseEvents,
+        database,
+        document,
+        domEvents,
+        events,
+        cleanups,
         replication,
         conflict,
         api: core._services.API,
@@ -77,6 +108,193 @@ function setup(opts: SetupOptions) {
         boundedLocalApplicationActivityCount,
     };
 }
+
+afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+});
+
+describe("iOS database access on document visibility changes", () => {
+    it("holds when registered while hidden and checks before the application is ready", async () => {
+        vi.useFakeTimers();
+        const { module, database, databaseEvents, document, domEvents, fileProcessing, appLifecycle } = setup({
+            hidden: true,
+            platform: "ios",
+            isReady: false,
+        });
+        module.registerWatchEvents();
+        expect(database.holdForUse).toHaveBeenCalledOnce();
+        expect(databaseEvents.onBeforeDatabaseResume).not.toHaveBeenCalled();
+
+        document.hidden = false;
+        domEvents.get("visibilitychange")!();
+        expect(databaseEvents.onBeforeDatabaseResume).toHaveBeenCalledOnce();
+
+        await vi.advanceTimersByTimeAsync(100);
+        expect(fileProcessing.commitPendingFileEvents).not.toHaveBeenCalled();
+        expect(appLifecycle.onResuming).not.toHaveBeenCalled();
+    });
+
+    it("holds on hide and resumes once when both visibility and focus wait for the same check", async () => {
+        vi.useFakeTimers();
+        const { module, database, databaseEvents, document, domEvents, appLifecycle } = setup({
+            hidden: false,
+            platform: "ios",
+        });
+        module.registerWatchEvents();
+        domEvents.get("blur")!();
+        expect(database.holdForUse).not.toHaveBeenCalled();
+        document.hidden = true;
+        domEvents.get("visibilitychange")!();
+        domEvents.get("visibilitychange")!();
+        expect(database.holdForUse).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(100);
+
+        const check = promiseWithResolvers<boolean>();
+        databaseEvents.onBeforeDatabaseResume.mockReturnValueOnce(check.promise);
+        document.hidden = false;
+        domEvents.get("visibilitychange")!();
+        await vi.advanceTimersByTimeAsync(100);
+        domEvents.get("focus")!();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(databaseEvents.onBeforeDatabaseResume).toHaveBeenCalledOnce();
+        expect(appLifecycle.onResuming).not.toHaveBeenCalled();
+
+        check.resolve(true);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(appLifecycle.onResumed).toHaveBeenCalledOnce();
+    });
+
+    it("leaves the Android visibility path on the existing application lifecycle", async () => {
+        vi.useFakeTimers();
+        const { module, database, databaseEvents, document, domEvents } = setup({
+            hidden: true,
+            platform: "android-app",
+            isReady: false,
+        });
+        module.registerWatchEvents();
+        document.hidden = false;
+        domEvents.get("visibilitychange")!();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(database.holdForUse).not.toHaveBeenCalled();
+        expect(databaseEvents.onBeforeDatabaseResume).not.toHaveBeenCalled();
+    });
+
+    it.each(["quick", "bounded", "manually suspended"] as const)(
+        "handles replication paused by iOS recovery after a %s hide",
+        async (mode) => {
+            vi.useFakeTimers();
+            const {
+                module,
+                events,
+                database,
+                document,
+                domEvents,
+                appLifecycle,
+                databaseEvents,
+                boundedLocalApplicationActivityCount,
+            } = setup({ hidden: false, platform: "ios", isMobile: true, isSuspended: mode === "manually suspended" });
+            module.registerWatchEvents();
+            if (mode === "bounded") {
+                boundedLocalApplicationActivityCount.value = 1;
+            }
+            document.hidden = true;
+            domEvents.get("visibilitychange")!();
+            if (mode === "bounded") {
+                await vi.advanceTimersByTimeAsync(100);
+            }
+            expect(appLifecycle.onSuspending).not.toHaveBeenCalled();
+            databaseEvents.onBeforeDatabaseResume.mockImplementationOnce(async () => {
+                events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, database.databaseUseGeneration);
+                return await appLifecycle.onSuspending();
+            });
+
+            document.hidden = false;
+            domEvents.get("visibilitychange")!();
+            await vi.advanceTimersByTimeAsync(100);
+            domEvents.get("focus")!();
+            await vi.advanceTimersByTimeAsync(100);
+
+            expect(appLifecycle.onSuspending).toHaveBeenCalledOnce();
+            expect(appLifecycle.onResuming).toHaveBeenCalledTimes(mode === "manually suspended" ? 0 : 1);
+            expect(appLifecycle.onResumed).toHaveBeenCalledTimes(mode === "manually suspended" ? 0 : 1);
+            if (mode === "quick") {
+                document.hidden = true;
+                domEvents.get("visibilitychange")!();
+                document.hidden = false;
+                domEvents.get("visibilitychange")!();
+                await module.watchWindowVisibilityAsync();
+                expect(appLifecycle.onResuming).toHaveBeenCalledOnce();
+            }
+        }
+    );
+
+    it.each(["settings", "previous database"] as const)(
+        "leaves replication suspended on a short hide and return after a suspension for %s",
+        async (mode) => {
+            const { module, events, database, appLifecycle, document, domEvents } = setup({
+                hidden: false,
+                platform: "ios",
+            });
+            module.registerWatchEvents();
+
+            if (mode === "previous database") {
+                events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, database.databaseUseGeneration);
+            }
+            await appLifecycle.onSuspending();
+            if (mode === "previous database") database.databaseUseGeneration++;
+            document.hidden = true;
+            domEvents.get("visibilitychange")!();
+            document.hidden = false;
+            domEvents.get("visibilitychange")!();
+            await module.watchWindowVisibilityAsync();
+
+            expect(appLifecycle.onResuming).not.toHaveBeenCalled();
+            expect(appLifecycle.onResumed).not.toHaveBeenCalled();
+        }
+    );
+
+    it("stops receiving recovery suspension requests when the plug-in unloads", async () => {
+        const { module, events, document, domEvents, cleanups, appLifecycle } = setup({
+            hidden: true,
+            platform: "ios",
+        });
+        module.registerWatchEvents();
+        for (const cleanup of cleanups) cleanup();
+
+        document.hidden = false;
+        domEvents.get("visibilitychange")!();
+        events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, 0);
+        await module.watchWindowVisibilityAsync();
+
+        expect(appLifecycle.onResuming).not.toHaveBeenCalled();
+        expect(appLifecycle.onResumed).not.toHaveBeenCalled();
+    });
+
+    it("suspends again when iOS hides after resumption has already started", async () => {
+        vi.useFakeTimers();
+        const { module, document, domEvents, appLifecycle } = setup({ hidden: false, platform: "ios", isMobile: true });
+        const resuming = promiseWithResolvers<boolean>();
+        appLifecycle.onResuming.mockReturnValueOnce(resuming.promise);
+        module.registerWatchEvents();
+
+        document.hidden = true;
+        domEvents.get("visibilitychange")!();
+        await vi.advanceTimersByTimeAsync(100);
+        document.hidden = false;
+        domEvents.get("visibilitychange")!();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(appLifecycle.onResuming).toHaveBeenCalledOnce();
+
+        document.hidden = true;
+        domEvents.get("visibilitychange")!();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(appLifecycle.onSuspending).toHaveBeenCalledTimes(2);
+        resuming.resolve(true);
+        await resuming.promise;
+        expect(appLifecycle.onResumed).not.toHaveBeenCalled();
+    });
+});
 
 describe("watchWindowVisibilityAsync — keepReplicationActiveInBackground", () => {
     it("checks the existing database before committing pending events on foreground return", async () => {
@@ -86,12 +304,6 @@ describe("watchWindowVisibilityAsync — keepReplicationActiveInBackground", () 
         expect(databaseEvents.onBeforeDatabaseResume).toHaveBeenCalledOnce();
         expect(fileProcessing.commitPendingFileEvents).not.toHaveBeenCalled();
         expect(appLifecycle.onResuming).not.toHaveBeenCalled();
-    });
-
-    afterEach(() => {
-        // The host visibility capability reads `activeWindow`; clear it between spec
-        // files running in the same worker.
-        delete (globalThis as any).activeWindow;
     });
 
     it("does NOT suspend on hide when enabled in LiveSync mode on the desktop app", async () => {

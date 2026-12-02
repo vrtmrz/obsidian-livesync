@@ -1,5 +1,10 @@
 import { AbstractObsidianModule } from "@/modules/AbstractObsidianModule.ts";
-import { EVENT_FILE_RENAMED, EVENT_LEAF_ACTIVE_CHANGED, eventHub } from "@/common/events.js";
+import {
+    EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED,
+    EVENT_FILE_RENAMED,
+    EVENT_LEAF_ACTIVE_CHANGED,
+    eventHub,
+} from "@/common/events.js";
 import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "octagonal-wheels/common/logger";
 import { scheduleTask } from "octagonal-wheels/concurrency/task";
 import type { TFile } from "@/deps.ts";
@@ -13,6 +18,7 @@ import {
     hiddenFilesProcessingCount,
 } from "@vrtmrz/livesync-commonlib/compat/mock_and_interop/stores";
 import type { LiveSyncCore } from "@/main.ts";
+import { holdsDatabaseWhenHidden } from "@/serviceFeatures/databaseConnectionRecovery";
 import { compatGlobal } from "@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions";
 import { NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
 
@@ -31,6 +37,13 @@ type AppWithInternalCommands = {
 
 type CodeMirrorAdapter = {
     commands: { save: () => void };
+};
+
+type DatabaseVisibilityResume = {
+    readonly check: Promise<boolean>;
+    readonly generation: number;
+    /** Set before flushing file events so only one handler resumes the application for this transition. */
+    lifecycleClaimed: boolean;
 };
 
 export class ModuleObsidianEvents extends AbstractObsidianModule {
@@ -97,16 +110,19 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
     }
 
     registerWatchEvents() {
+        this.registerDatabaseRecoveryLifecycleEvents();
         this.setHasFocus = this.setHasFocus.bind(this);
-        this.watchWindowVisibility = this.watchWindowVisibility.bind(this);
         this.watchWorkspaceOpen = this.watchWorkspaceOpen.bind(this);
         this.watchOnline = this.watchOnline.bind(this);
         // Already bound
         // eslint-disable-next-line @typescript-eslint/unbound-method -- The handler is bound above before registration.
         this.plugin.registerEvent(this.app.workspace.on("file-open", this.watchWorkspaceOpen));
-        // Already bound
-        // eslint-disable-next-line @typescript-eslint/unbound-method -- The handler is bound above before registration.
-        this.plugin.registerDomEvent(activeDocument, "visibilitychange", this.watchWindowVisibility);
+        this.plugin.registerDomEvent(activeDocument, "visibilitychange", () => {
+            // Hold database work immediately, even if the window returns before the debounced handler runs.
+            this.updateDatabaseVisibilityState();
+            this.watchWindowVisibility();
+        });
+        this.updateDatabaseVisibilityState();
         this.plugin.registerDomEvent(compatGlobal, "focus", () => this.setHasFocus(true));
         this.plugin.registerDomEvent(compatGlobal, "blur", () => this.setHasFocus(false));
         // Already bound
@@ -119,8 +135,29 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
 
     hasFocus = true;
     isLastHidden = false;
+    private databaseVisibilityState?: "hidden" | DatabaseVisibilityResume;
+    private recoverySuspensionGeneration?: number;
     private boundedActivityEndHandler?: (value: { readonly value: number }) => unknown;
     private deferredBoundedLifecycle?: "suspend-if-hidden" | "restart-continuous-if-visible";
+
+    private registerDatabaseRecoveryLifecycleEvents() {
+        const { context, appLifecycle } = this.services;
+        const stopObservingRecoverySuspensions = context.events.onEvent(
+            EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED,
+            (generation) => {
+                this.recoverySuspensionGeneration = generation;
+            }
+        );
+        const stopObservingResuming = appLifecycle.onResuming.addHandler(() => {
+            this.recoverySuspensionGeneration = undefined;
+            return Promise.resolve(true);
+        }, -100);
+        this.services.API.registerCleanup(() => {
+            this.recoverySuspensionGeneration = undefined;
+            stopObservingRecoverySuspensions();
+            stopObservingResuming();
+        });
+    }
 
     private get boundedActivityCounts(): ReactiveSource<number>[] {
         const replicator = this.services.replicator as typeof this.services.replicator & {
@@ -183,6 +220,25 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
         this.watchWindowVisibility();
     }
 
+    private updateDatabaseVisibilityState() {
+        const { context, database, databaseEvents } = this.services;
+        if (!holdsDatabaseWhenHidden(this.services)) {
+            return;
+        }
+        if (!context.isHostActive()) {
+            if (this.databaseVisibilityState !== "hidden") {
+                this.databaseVisibilityState = "hidden";
+                database.holdForUse();
+            }
+        } else if (this.databaseVisibilityState === "hidden") {
+            this.databaseVisibilityState = {
+                generation: database.databaseUseGeneration,
+                check: databaseEvents.onBeforeDatabaseResume(),
+                lifecycleClaimed: false,
+            };
+        }
+    }
+
     watchWindowVisibility() {
         scheduleTask("watch-window-visibility", 100, () => fireAndForget(() => this.watchWindowVisibilityAsync()));
     }
@@ -213,29 +269,51 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
         if (!this.settings.isConfigured) return;
         if (!this.services.appLifecycle.isReady()) return;
 
-        if (this.isLastHidden && !this.hasFocus) {
-            // NO OP while non-focused after made hidden;
-            return;
-        }
-
         const isHidden = !this.services.context.isHostActive();
-        if (this.isLastHidden === isHidden) {
-            return;
+        const databaseResume =
+            !isHidden && this.databaseVisibilityState !== "hidden" ? this.databaseVisibilityState : undefined;
+        const isCurrentResume = () =>
+            databaseResume === undefined ||
+            (this.databaseVisibilityState === databaseResume &&
+                this.services.context.isHostActive() &&
+                this.services.database.databaseUseGeneration === databaseResume.generation);
+        if (databaseResume) {
+            const databaseReady = await databaseResume.check;
+            if (!databaseReady) return;
+
+            // A hide or database switch can invalidate the check. A focus handler can also claim this resume first.
+            if (!isCurrentResume() || databaseResume.lifecycleClaimed) return;
+        }
+        // Recovery can request suspension even when a short hide never reached the debounced handler.
+        const recoverySuspensionRequested =
+            databaseResume !== undefined && this.recoverySuspensionGeneration === databaseResume.generation;
+        if (!recoverySuspensionRequested) {
+            if (this.isLastHidden && !this.hasFocus) return;
+            if (this.isLastHidden === isHidden) return;
         }
 
         const boundedActivityInProgress = this.hasBoundedActivity();
-        if (!isHidden && boundedActivityInProgress && this.deferredBoundedLifecycle === "suspend-if-hidden") {
-            this.isLastHidden = false;
+        if (!isHidden && this.deferredBoundedLifecycle === "suspend-if-hidden") {
             this.deferredBoundedLifecycle = undefined;
-            return;
+            if (boundedActivityInProgress && !recoverySuspensionRequested) {
+                this.isLastHidden = false;
+                return;
+            }
         }
-        this.isLastHidden = isHidden;
+        if (databaseResume) {
+            databaseResume.lifecycleClaimed = true;
+        } else {
+            this.isLastHidden = isHidden;
+        }
 
-        if (!isHidden && !(await this.services.databaseEvents.onBeforeDatabaseResume())) {
+        if (!isHidden && !databaseResume && !(await this.services.databaseEvents.onBeforeDatabaseResume())) {
             return;
         }
 
         const pendingFileEventsCommitted = await this.services.fileProcessing.commitPendingFileEvents();
+        if (!isCurrentResume()) {
+            return;
+        }
         if (!pendingFileEventsCommitted) {
             this._log(
                 "Pending file events remain because their commit did not complete before the window visibility changed.",
@@ -258,8 +336,14 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
                 await this.services.appLifecycle.onSuspending();
             }
         } else {
-            // suspend all temporary.
-            if (this.services.appLifecycle.isSuspended()) return;
+            // A checked resume can still be abandoned during the file-event flush. Record it here
+            // so a hide during onResuming runs its suspension hooks.
+            if (databaseResume) {
+                this.isLastHidden = false;
+            }
+            if (this.services.appLifecycle.isSuspended()) {
+                return;
+            }
             if (boundedActivityInProgress && keepActiveInBackground && this.settings.liveSync) {
                 this.deferredBoundedLifecycle = "restart-continuous-if-visible";
                 this.deferLifecycleUntilBoundedActivityEnds();
@@ -279,11 +363,10 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
             if (keepActiveInBackground && this.settings.liveSync) {
                 await this.services.appLifecycle.onSuspending();
             }
-            // Resume is not gated on focus in this branch, but note the top-of-handler check
-            // (isLastHidden && !hasFocus) still defers the whole handler when the window becomes
-            // visible again while unfocused; in that case recovery happens on the next focus.
             await this.services.appLifecycle.onResuming();
-            await this.services.appLifecycle.onResumed();
+            if (isCurrentResume()) {
+                await this.services.appLifecycle.onResumed();
+            }
         }
     }
     watchWorkspaceOpen(file: TFile | null) {
