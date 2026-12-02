@@ -11,7 +11,7 @@ type RecoveryHost = NecessaryServices<
 >;
 
 type RecoveryAttempt = {
-    readonly databaseUse: DatabaseUse;
+    readonly selection: DatabaseUse;
     readonly resumeReplication: boolean;
     readonly databaseOnly: boolean;
     readonly isCurrent: () => boolean;
@@ -23,7 +23,7 @@ export interface DatabaseRecoveryDispatch {
 }
 
 /** Whether this host holds database access while hidden. */
-export function holdsDatabaseWhenHidden(host: Pick<RecoveryHost["services"], "API">): boolean {
+export function holdsDatabaseWhenHidden(host: { API: Pick<RecoveryHost["services"]["API"], "getPlatform"> }): boolean {
     return host.API.getPlatform() === "ios";
 }
 
@@ -211,7 +211,7 @@ async function pauseForReplacement(context: DatabaseConnectionRecoveryContext, a
     context.paused = true;
     const dispatchedWork = context.dispatch.pauseDispatch();
     if (holdsDatabaseWhenHidden(context.services)) {
-        context.services.context.events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, attempt.databaseUse);
+        context.services.context.events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, attempt.selection);
     }
     const suspended = await appLifecycle.onSuspending();
     const retired = attempt.isCurrent() && (await replicator.onCloseActiveReplication());
@@ -232,7 +232,7 @@ export function requestDatabaseConnectionRecovery(
         return context.running;
     }
     const attempt: RecoveryAttempt = {
-        databaseUse: context.services.database.databaseUse.capture(),
+        selection: context.services.database.readiness.capture(),
         resumeReplication,
         // Start-up flushes file events after its first Vault scan. That scan needs only the physical connection here.
         databaseOnly: isCurrentUseCheck !== undefined && !context.services.appLifecycle.isReady(),
@@ -259,7 +259,7 @@ function resetRecoveryAttempt(context: DatabaseConnectionRecoveryContext): void 
 }
 
 function requestDatabaseUseCheck(context: DatabaseConnectionRecoveryContext, source: "foreground" | "operation") {
-    return context.services.database.databaseUse.resume(async (isCurrent) => {
+    return context.services.database.readiness.resume(async (isCurrent) => {
         // A later foreground may need its own probe while obsolete recovery is still draining.
         // Let that work settle before sharing connection replacement or dispatch state again.
         if (context.running) {
@@ -295,7 +295,7 @@ async function handleLocalDatabaseError(
     }
     if (holdsDatabaseWhenHidden(context.services)) {
         if (!context.isHostActive()) {
-            context.services.database.databaseUse.hold();
+            context.services.database.readiness.hold();
             return false;
         }
         return await requestDatabaseUseCheck(context, "operation");
@@ -306,7 +306,7 @@ async function handleLocalDatabaseError(
 function handleBeforeUnload(context: DatabaseConnectionRecoveryContext): Promise<boolean> {
     context.stopping = true;
     if (holdsDatabaseWhenHidden(context.services)) {
-        context.services.database.databaseUse.stop();
+        context.services.database.readiness.stop();
     }
     // Existing shutdown flush must be allowed to settle and retain failed operations.
     if (context.paused) {

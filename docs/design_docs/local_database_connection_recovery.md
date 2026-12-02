@@ -13,7 +13,7 @@ The unreleased change for [#1393](https://github.com/vrtmrz/obsidian-livesync/is
 holds new Vault scan work as soon as the iOS document becomes hidden. A scan
 already in progress can finish work it has started. Before admitting another
 file, it checks readiness through the selection captured from
-`services.database.databaseUse`. The same rule applies during
+`services.database.readiness`. The same rule applies during
 start-up, when the local database can be open and the application is still
 waiting for its first scan to finish.
 
@@ -75,12 +75,16 @@ operations.
 
 ## Resume and retained reflection work
 
-After reopen, accepted local file work is completed before receiver dispatch is
-released, and replication resumes only when the recovery preparation succeeds
-and the app is visible and not suspended. Existing user and settings suspension
-is preserved. The current failed operation is not replayed by the connection
-observer. A failed local completion keeps work held and reports that restarting
-Obsidian is required; recovery is not retried continuously.
+After reopening an active database, the host releases file dispatch so pending
+local file events can run. It waits for the captured batch to finish before
+calling `onAfterDatabaseRecovery`. If the batch fails, the host pauses file
+dispatch again and asks the user to restart Obsidian.
+
+Replication can resume after recovery preparation succeeds, while the app is
+visible and user and settings suspension allow synchronisation. The original
+failed operation's owner controls any retry. During start-up, reopening can
+restore database access for the scan before the normal start-up sequence
+completes pending file events.
 
 An already-started received Metadata reflection retains its known document ID
 and revision when the operation owner reports an incomplete result or throws.

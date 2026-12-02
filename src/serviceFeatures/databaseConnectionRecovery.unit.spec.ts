@@ -20,7 +20,7 @@ function setup(registerRecovery = true, platform = "obsidian") {
     });
     const selected = { isReady: true, stopReads: vi.fn() };
     const selection = { isCurrent: () => true };
-    const databaseUse = {
+    const readiness = {
         capture: vi.fn(() => selection),
         hold: vi.fn(),
         resume: vi.fn((check: (isCurrent: () => boolean) => Promise<boolean>) => check(() => true)),
@@ -28,7 +28,7 @@ function setup(registerRecovery = true, platform = "obsidian") {
     };
     const database = {
         localDatabaseDirect: selected,
-        databaseUse,
+        readiness,
         canReadCurrentDatabaseInfo: vi.fn(async () => true),
         reopenDatabase: vi.fn(async () => {
             database.localDatabaseDirect = { isReady: true, stopReads: vi.fn() };
@@ -74,7 +74,7 @@ describe("local database connection recovery", () => {
 
         await expect(callbacks.foreground()).resolves.toBe(true);
 
-        expect(database.databaseUse.resume).toHaveBeenCalledOnce();
+        expect(database.readiness.resume).toHaveBeenCalledOnce();
         expect(database.canReadCurrentDatabaseInfo).toHaveBeenCalledOnce();
         expect(database.reopenDatabase).not.toHaveBeenCalled();
         expect(services.databaseEvents.onAfterDatabaseRecovery).not.toHaveBeenCalled();
@@ -106,7 +106,7 @@ describe("local database connection recovery", () => {
         database.canReadCurrentDatabaseInfo.mockRejectedValueOnce(closing());
 
         await expect(callbacks.foreground()).resolves.toBe(true);
-        expect(suspensionRequested).toHaveBeenCalledExactlyOnceWith(database.databaseUse.capture());
+        expect(suspensionRequested).toHaveBeenCalledExactlyOnceWith(database.readiness.capture());
         expect(suspensionRequested).toHaveBeenCalledBefore(services.appLifecycle.onSuspending);
     });
 
@@ -138,16 +138,27 @@ describe("local database connection recovery", () => {
         services.appLifecycle.isReady.mockReturnValue(false);
 
         const recovery = callbacks.error(selected, closing());
-        expect(database.databaseUse.resume).toHaveBeenCalledOnce();
+        expect(database.readiness.resume).toHaveBeenCalledOnce();
         await expect(recovery).resolves.toBe(true);
         expect(database.canReadCurrentDatabaseInfo).toHaveBeenCalledOnce();
+        expect(database.reopenDatabase).not.toHaveBeenCalled();
+    });
+
+    it("holds database access after a local read failure while iOS is hidden", async () => {
+        const { callbacks, selected, database, visible } = setup(true, "ios");
+        visible.mockReturnValue(false);
+
+        await expect(callbacks.error(selected, closing())).resolves.toBe(false);
+
+        expect(database.readiness.hold).toHaveBeenCalledOnce();
+        expect(database.canReadCurrentDatabaseInfo).not.toHaveBeenCalled();
         expect(database.reopenDatabase).not.toHaveBeenCalled();
     });
 
     it("terminates iOS database access waiting at the start of unload", async () => {
         const { callbacks, database } = setup(true, "ios");
         await callbacks.unload();
-        expect(database.databaseUse.stop).toHaveBeenCalledOnce();
+        expect(database.readiness.stop).toHaveBeenCalledOnce();
     });
 
     it("leaves dispatch available for unloading when a recovery commit finishes after stop", async () => {
@@ -170,7 +181,7 @@ describe("local database connection recovery", () => {
         const { callbacks, services, database } = setup(true, "ios");
         const oldProbe = promiseWithResolvers<boolean>();
         let foreground = 0;
-        database.databaseUse.resume.mockImplementation((check) => {
+        database.readiness.resume.mockImplementation((check) => {
             const checkForeground = ++foreground;
             return check(() => checkForeground === foreground);
         });
@@ -368,7 +379,7 @@ describe("local database connection recovery", () => {
         await expect(callbacks.error(selected, closing())).resolves.toBe(false);
         expect(services.databaseEvents.onAfterDatabaseRecovery).not.toHaveBeenCalled();
         expect(services.appLifecycle.onResuming).not.toHaveBeenCalled();
-        database.databaseUse.capture.mockReturnValue({ isCurrent: () => true });
+        database.readiness.capture.mockReturnValue({ isCurrent: () => true });
         await expect(callbacks.foreground()).resolves.toBe(false);
         expect(services.fileProcessing.commitPendingFileEvents).toHaveBeenCalledOnce();
     });

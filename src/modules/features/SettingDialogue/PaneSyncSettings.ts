@@ -157,7 +157,7 @@ export function paneSyncSettings(
         }
         // Desktop app only, and only for the sync modes that keep a background replication channel
         // (LiveSync and Periodic). Ignored on mobile, where suspending preserves battery. The
-        // visibility predicate mirrors the runtime guard in ModuleObsidianEvents.
+        // visibility predicate mirrors the runtime guard in the Obsidian visibility lifecycle feature.
         if (!this.services.API.isMobile()) {
             new Setting(paneEl).autoWireToggle("keepReplicationActiveInBackground", {
                 onUpdate: visibleOnly(
