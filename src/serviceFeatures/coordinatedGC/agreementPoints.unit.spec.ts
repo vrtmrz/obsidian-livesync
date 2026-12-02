@@ -9,6 +9,7 @@ const LOCAL_DATABASE_ID = "physical-db-phone";
 type Session = Pick<DeviceSyncSummarySession, "remoteId" | "deviceId" | "deviceIds">;
 type StoreWrite = { kind: string; key: string; value: unknown };
 type StoreRead = { kind: string; key: string };
+type StoreKeys = { kind: string; from?: string; to?: string; count?: number };
 type VerifiedParticipant = Extract<DeviceSyncSummaryParticipant, { status: "verified" }>;
 type Anchor = VerifiedParticipant["evidence"]["anchors"][number];
 
@@ -16,6 +17,15 @@ function createStores() {
     const values = new Map<string, unknown>();
     const write = vi.fn<(entry: StoreWrite) => Promise<void>>().mockResolvedValue(undefined);
     const read = vi.fn<(entry: StoreRead) => Promise<unknown>>();
+    const keys = vi.fn(async ({ kind, from, to, count }: StoreKeys) => {
+        const prefix = `${kind}\u0000`;
+        return [...values.keys()]
+            .filter((key) => key.startsWith(prefix))
+            .map((key) => key.slice(prefix.length))
+            .filter((key) => (from === undefined || key >= from) && (to === undefined || key <= to))
+            .sort()
+            .slice(0, count);
+    });
     const openedKinds: string[] = [];
     read.mockImplementation(async ({ kind, key }) => {
         const value = values.get(`${kind}\u0000${key}`);
@@ -26,6 +36,7 @@ function createStores() {
         values,
         read,
         write,
+        keys,
         openedKinds,
         openSimpleStore<T>(kind: string): SimpleStore<T> {
             openedKinds.push(kind);
@@ -40,8 +51,8 @@ function createStores() {
                 async delete(key) {
                     values.delete(storageKey(key));
                 },
-                async keys() {
-                    return [];
+                async keys(from, to, count) {
+                    return await keys({ kind, from, to, count });
                 },
             };
         },
@@ -120,7 +131,287 @@ async function openHistory(
 
 const descendant = async (): Promise<boolean | undefined> => true;
 
+function admittedReport(deviceId: string, publication: number, lastAppliedGC: number, anchors: readonly Anchor[] = []) {
+    const summary = report(deviceId, `physical-db-${deviceId}`, anchors, publication);
+    return { ...summary, evidence: { ...summary.evidence, lastAppliedGC } };
+}
+
+function membersFrom(reports: readonly VerifiedParticipant[], admissions: readonly VerifiedParticipant[] = []) {
+    return reports.map(({ deviceId, databaseId }) => {
+        const witness = admissions.find((admitted) => admitted.deviceId === deviceId);
+        if (witness && witness.evidence.lastAppliedGC !== null) {
+            const {
+                publication,
+                fingerprint,
+                evidence: { lastAppliedGC },
+            } = witness;
+            return { deviceId, databaseId, floor: { publication, fingerprint, lastAppliedGC } };
+        }
+        return { deviceId, databaseId };
+    });
+}
+
 describe("observer agreement point history", () => {
+    it("exports every stored Metadata ID in bounded pages, including files absent from every current Head", async () => {
+        const stores = createStores();
+        const fileIds = [
+            'a"',
+            ...Array.from({ length: 35 }, (_, index) => `note-${index.toString().padStart(2, "0")}`),
+        ];
+        const allAnchors = fileIds.map((id) => ({ id, rev: "1-agreed" }));
+        const deviceIds = ["phone"];
+        const session = makeSession(deviceIds);
+        const initial = makeReports(deviceIds, { phone: allAnchors });
+        const history = await openAgreementPointHistory(stores, session, LOCAL_DATABASE_ID, initial);
+        await history!.record(() => {}, descendant);
+
+        const changed = makeReports(deviceIds, { phone: [] }, {}, 10);
+        const reopened = await openAgreementPointHistory(
+            stores,
+            session,
+            LOCAL_DATABASE_ID,
+            changed,
+            membersFrom(changed)
+        );
+        await reopened!.record(() => {}, descendant);
+        const result = await reopened!.exportReport(
+            () => {},
+            async (id) => (id === 'a"' ? [] : undefined)
+        );
+
+        expect(result).toMatchObject({
+            owner: { databaseId: LOCAL_DATABASE_ID, publication: changed[0].publication },
+            members: membersFrom(changed),
+            coverage: "complete",
+        });
+        expect(result.files).toEqual(
+            fileIds.map((id) => ({
+                id,
+                agreements: { latest: "1-agreed" },
+                ...(id === 'a"' ? { revisions: [{ revision: "1-agreed", chunkIds: [] }] } : {}),
+            }))
+        );
+        expect(stores.keys).toHaveBeenCalledTimes(2);
+        for (const [page] of stores.keys.mock.calls) {
+            expect(page).toMatchObject({
+                from: expect.stringMatching(/^file:/),
+                to: "file;",
+                count: expect.any(Number),
+            });
+            expect(page.count).toBeLessThan(fileIds.length);
+        }
+
+        const readPage = stores.keys.getMockImplementation()!;
+        stores.keys.mockImplementation(async (range) => {
+            const keys = await readPage(range);
+            return range.from === "file:" ? keys : keys.slice(1);
+        });
+        const incomplete = await reopened!.exportReport(() => {});
+        expect(incomplete.coverage).toBe("partial");
+        expect(incomplete.files.map(({ id }) => id)).toEqual(fileIds.slice(0, 32));
+    });
+
+    it("retains two points across successive floors and restarts, including same-revision qualification", async () => {
+        const stores = createStores();
+        const deviceIds = ["phone", "laptop"];
+        const session = makeSession(deviceIds);
+        const openAt = async (revision: string, publication: number, floors: readonly VerifiedParticipant[] = []) => {
+            const heads = deviceIds.map((id) => admittedReport(id, publication, 9, filePoints("note", revision)));
+            return await openAgreementPointHistory(
+                stores,
+                session,
+                LOCAL_DATABASE_ID,
+                heads,
+                membersFrom(heads, floors)
+            );
+        };
+        const base = await openAt("1-base", 1);
+        const baseComparison = await base!.record(() => {}, descendant);
+        const second = await openAt("2-base", 2);
+        const secondComparison = await second!.record(() => {}, descendant, baseComparison);
+        await expect(second!.read("note")).resolves.toEqual({ latest: "2-base", previous: "1-base" });
+
+        const phoneFloor = admittedReport("phone", 3, 9);
+        const firstReadmitted = await openAt("2-base", 3, [phoneFloor]);
+        await firstReadmitted!.record(() => {}, descendant, secondComparison);
+        await expect(firstReadmitted!.read("note")).resolves.toEqual({ latest: "2-base" });
+        await expect(
+            firstReadmitted!.exportReport(
+                () => {},
+                async () => []
+            )
+        ).resolves.toMatchObject({
+            files: [
+                {
+                    id: "note",
+                    agreements: { latest: "2-base" },
+                    revisions: [
+                        { revision: "1-base", chunkIds: [] },
+                        { revision: "2-base", chunkIds: [] },
+                    ],
+                },
+            ],
+        });
+
+        const sameScope = await openAt("4-admitted", 4, [phoneFloor]);
+        await sameScope!.record(() => {}, descendant);
+        await expect(sameScope!.read("note")).resolves.toEqual({ latest: "4-admitted", previous: "2-base" });
+
+        const laptopFloor = admittedReport("laptop", 5, 9);
+        const changedScope = await openAt("5-shared", 5, [phoneFloor, laptopFloor]);
+        await changedScope!.record(
+            () => {},
+            async () => undefined
+        );
+        const restarted = await openAt("5-shared", 6, [laptopFloor, phoneFloor]);
+        await expect(restarted!.read("note")).resolves.toBeUndefined();
+        await expect(
+            restarted!.exportReport(
+                () => {},
+                async (_id, revision) => (revision === "2-base" ? ["h:older"] : undefined)
+            )
+        ).resolves.toMatchObject({
+            coverage: "complete",
+            files: [
+                {
+                    id: "note",
+                    revisions: [{ revision: "2-base", chunkIds: ["h:older"] }, { revision: "4-admitted" }],
+                },
+            ],
+        });
+        await restarted!.record(() => {}, descendant);
+        await expect(restarted!.read("note")).resolves.toEqual({ latest: "5-shared" });
+        await expect(restarted!.exportReport(() => {})).resolves.toMatchObject({
+            files: [{ id: "note", agreements: { latest: "5-shared" }, revisions: [{ revision: "4-admitted" }] }],
+        });
+
+        const advancedPhoneFloor = admittedReport("phone", 7, 9);
+        const thirdScope = await openAt("4-admitted", 7, [laptopFloor, advancedPhoneFloor]);
+        await thirdScope!.record(() => {}, descendant);
+        await expect(thirdScope!.read("note")).resolves.toEqual({ latest: "4-admitted" });
+        await expect(thirdScope!.exportReport(() => {})).resolves.toMatchObject({
+            files: [{ id: "note", agreements: { latest: "4-admitted" }, revisions: [{ revision: "5-shared" }] }],
+        });
+        const missingFloors = await openAt("6-unbound", 8);
+        stores.write.mockClear();
+        await missingFloors!.record(() => {}, descendant);
+        expect(stores.write).not.toHaveBeenCalled();
+        await expect(missingFloors!.exportReport(() => {})).resolves.toMatchObject({
+            coverage: "partial",
+            files: [{ id: "note", revisions: [{ revision: "4-admitted" }, { revision: "5-shared" }] }],
+        });
+        expect(stores.values.size).toBe(1);
+    });
+
+    it("keeps a requalified older point after recording its verified descendant in the same admission scope", async () => {
+        const stores = createStores();
+        const deviceIds = ["phone"];
+        const session = makeSession(deviceIds);
+        async function openAt(revision: string, publication: number, floor?: VerifiedParticipant) {
+            const heads = [admittedReport("phone", publication, 9, filePoints("note", revision))];
+            return await openAgreementPointHistory(
+                stores,
+                session,
+                LOCAL_DATABASE_ID,
+                heads,
+                membersFrom(heads, floor ? [floor] : [])
+            );
+        }
+
+        const original = await openAt("1-base", 1);
+        await original!.record(() => {}, descendant);
+        const newer = await openAt("2-base", 2);
+        await newer!.record(() => {}, descendant);
+
+        const floor = admittedReport("phone", 3, 9);
+        const returning = await openAt("1-base", 3, floor);
+        await returning!.record(() => {}, descendant);
+        await expect(returning!.read("note")).resolves.toEqual({ latest: "1-base" });
+
+        const advanced = await openAt("3-shared", 4, floor);
+        const ancestry = vi.fn(descendant);
+        await advanced!.record(() => {}, ancestry);
+        expect(ancestry).toHaveBeenCalledWith("note", "2-base", "3-shared");
+
+        const restarted = await openAt("3-shared", 5, floor);
+        const pair = { latest: "3-shared", previous: "1-base" };
+        await expect(restarted!.read("note")).resolves.toEqual(pair);
+        expect((await restarted!.exportReport(() => {})).files).toEqual([{ id: "note", agreements: pair }]);
+        expect(stores.values.size).toBe(1);
+    });
+
+    it("holds the scope when any admission floor or physical enrolment does not match the witness Heads", async () => {
+        const stores = createStores();
+        const deviceIds = ["phone", "laptop"];
+        const session = makeSession(deviceIds);
+        const heads = [admittedReport("phone", 4, 9), admittedReport("laptop", 4, 9)];
+        const validMembers = membersFrom(heads, heads);
+        const invalidRosters = [
+            membersFrom(heads, [admittedReport("phone", 5, 9)]),
+            membersFrom(heads, [admittedReport("laptop", 4, 10)]),
+            membersFrom(heads, [{ ...heads[0], fingerprint: "other-head" }]),
+            [{ ...validMembers[0], databaseId: "replacement-db" }, validMembers[1]],
+            [validMembers[0], validMembers[0]],
+        ];
+        for (const members of invalidRosters) {
+            await expect(
+                openAgreementPointHistory(stores, session, LOCAL_DATABASE_ID, heads, members)
+            ).resolves.toBeUndefined();
+        }
+        expect(stores.openedKinds).toEqual([]);
+    });
+
+    it("reports incomplete history reads as partial while preserving the records that could be read", async () => {
+        const stores = createStores();
+        const deviceIds = ["phone"];
+        const heads = makeReports(deviceIds, { phone: pairAnchors("1-a", "1-b") });
+        const history = await openAgreementPointHistory(
+            stores,
+            makeSession(deviceIds),
+            LOCAL_DATABASE_ID,
+            heads,
+            membersFrom(heads)
+        );
+        await history!.record(() => {}, descendant);
+        const kind = stores.openedKinds[0];
+        stores.values.set(`${kind}\u0000file:"broken"`, { latest: "1-broken", previous: "1-broken" });
+        stores.values.set(`${kind}\u0000file:missing`, { latest: "1-malformed-key" });
+        stores.values.set(`${kind}\u0000file:"gone"`, undefined);
+
+        await expect(history!.exportReport(() => {})).resolves.toMatchObject({
+            coverage: "partial",
+            files: [
+                { id: "a", agreements: { latest: "1-a" } },
+                { id: "b", agreements: { latest: "1-b" } },
+            ],
+        });
+    });
+
+    it("does not return an edition after its exchange is retired during an exact reference read", async () => {
+        const stores = createStores();
+        const deviceIds = ["phone"];
+        const heads = makeReports(deviceIds, { phone: filePoints("note", "1-agreed") });
+        const history = await openAgreementPointHistory(
+            stores,
+            makeSession(deviceIds),
+            LOCAL_DATABASE_ID,
+            heads,
+            membersFrom(heads)
+        );
+        let active = true;
+        const check = () => {
+            if (!active) {
+                throw new Error("Exchange retired");
+            }
+        };
+        await history!.record(check, descendant);
+        const result = history!.exportReport(check, async () => {
+            active = false;
+            return [];
+        });
+        await expect(result).rejects.toThrow("Exchange retired");
+    });
+
     it("opens only for a complete verified roster bound to the observer database", async () => {
         const stores = createStores();
         const complete = makeReports();

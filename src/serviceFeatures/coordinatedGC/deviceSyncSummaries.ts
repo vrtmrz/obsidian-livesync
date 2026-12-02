@@ -1,4 +1,5 @@
 import {
+    publishDeviceAgreementReport,
     publishDeviceSyncSummary,
     publishDeviceSyncSummaryForReadmission,
     readDeviceSyncSummaries,
@@ -16,8 +17,15 @@ import { cancelableDelay } from "octagonal-wheels/promises";
 import { getCouchDBReplicatorConfigurationIdentity } from "@/common/core/replication/configurationIdentity";
 import { withOwnedRemoteResource } from "@/common/core/replication/ownedRemoteResource";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
-import { openAgreementPointHistory, type AgreementComparison, type AgreementPointReader } from "./agreementPoints";
+import {
+    openAgreementPointHistory,
+    type AgreementComparison,
+    type AgreementPointHistory,
+    type AgreementPointReader,
+} from "./agreementPoints";
+import { matchesAgreementMember, membersForAuthority } from "./agreementMembership";
 import type { PreparedDeviceObservations } from "./index";
+import type { AgreementReportInspectionOptions } from "./inspectAgreementReports";
 
 export type ObservedDeviceSummaries = {
     readonly remoteId: string;
@@ -177,15 +185,23 @@ async function publishReadmissionSummary(
     return { ...scope, ...own };
 }
 
-function meetsAdmissionFloor(report: DeviceSyncSummaryParticipant, floor: VerifiedReadmissionPublication): boolean {
-    return (
-        report.status === "verified" &&
-        report.databaseId === floor.databaseId &&
-        report.evidence.lastAppliedGC !== null &&
-        report.evidence.lastAppliedGC >= floor.lastAppliedGC &&
-        (report.publication > floor.publication ||
-            (report.publication === floor.publication && report.fingerprint === floor.fingerprint))
-    );
+async function publishObservedHistory(
+    remote: DeviceSyncSummarySession,
+    view: PreparedDeviceObservations,
+    history: AgreementPointHistory,
+    checkAuthority: () => Promise<boolean>,
+    check: () => void
+): Promise<"complete" | "partial" | "stale"> {
+    const report = await history.exportReport(check, async (id, revision, qualified) => {
+        if (qualified) return;
+        const doc = await view.readDocument(id);
+        return doc?.kind === "metadata" ? doc.revisions.find((item) => item.rev === revision)?.chunkIds : undefined;
+    });
+    if (!(await checkAuthority())) return "stale";
+    check();
+    const stored = await publishDeviceAgreementReport({ ...remote, store: bindStore(remote.store, check) }, report);
+    check();
+    return stored ? report.coverage : "partial";
 }
 
 export function createDeviceSummaryExchange(
@@ -203,6 +219,7 @@ export function createDeviceSummaryExchange(
     let timer: ReturnType<typeof cancelableDelay> | undefined;
     let observed: ObservedDeviceSummaries | undefined;
     let recorded: AgreementComparison | undefined;
+    let publishedReport: string | undefined;
 
     function captureConnection(checkCurrent: () => void) {
         const epoch = retired;
@@ -238,19 +255,61 @@ export function createDeviceSummaryExchange(
     }
 
     async function refresh(remote: DeviceSyncSummarySession, view: PreparedDeviceObservations, check: () => void) {
-        const reports = await exchangeDeviceSyncSummaries(remote, view, storage, check);
+        const [reports, authority] = await Promise.all([
+            exchangeDeviceSyncSummaries(remote, view, storage, check),
+            remote.readAgreementAuthority?.().catch((): undefined => undefined),
+        ]);
+        check();
+        const members = authority && membersForAuthority(authority, remote, reports.participants);
+        if (remote.readAgreementAuthority && !members) {
+            recorded = undefined;
+            publishedReport = undefined;
+            return reports;
+        }
         let read: AgreementPointReader;
         try {
-            const history = await openAgreementPointHistory(storage, remote, view.databaseId, reports.participants);
+            const history = await openAgreementPointHistory(
+                storage,
+                remote,
+                view.databaseId,
+                reports.participants,
+                members
+            );
             check();
             if (!history) return reports;
             const comparison = await history.record(check, view.isDescendant, recorded);
             check();
             recorded = comparison;
             read = history.read;
+            const owner = reports.participants.find((participant) => participant.deviceId === remote.deviceId);
+            if (authority && owner?.status === "verified") {
+                const binding = JSON.stringify([comparison.scopeDigest, owner.publication, owner.fingerprint]);
+                if (comparison.changed || publishedReport !== binding) {
+                    publishedReport = undefined;
+                    const result = await publishObservedHistory(
+                        remote,
+                        view,
+                        history,
+                        async () => {
+                            const current = await remote.readAgreementAuthority?.();
+                            return (
+                                current?.revision === authority.revision &&
+                                !!membersForAuthority(current, remote, reports.participants)
+                            );
+                        },
+                        check
+                    );
+                    if (result === "stale") {
+                        recorded = undefined;
+                        return reports;
+                    }
+                    if (result === "complete") publishedReport = binding;
+                }
+            }
         } catch {
             check();
             recorded = undefined;
+            publishedReport = undefined;
             reportFailure("The local agreement points could not be updated.");
             return reports;
         }
@@ -338,6 +397,7 @@ export function createDeviceSummaryExchange(
         pending = false;
         observed = undefined;
         recorded = undefined;
+        publishedReport = undefined;
     }
 
     function getObserved(admitted?: VerifiedReadmissionPublication): ObservedDeviceSummaries | undefined {
@@ -348,7 +408,7 @@ export function createDeviceSummaryExchange(
             return;
         }
         const returning = observed.participants.find((peer) => peer.deviceId === admitted.deviceId);
-        if (returning && meetsAdmissionFloor(returning, admitted)) {
+        if (returning && matchesAgreementMember(returning, { ...admitted, floor: admitted })) {
             const read = observed.readAgreementPoints;
             const agreements = recorded?.settled;
             if (!read || !agreements) return observed;
@@ -394,5 +454,27 @@ export function createDeviceSummaryExchange(
         retireBackground,
         getObserved,
         publishForReadmission,
+        async inspectRemote(
+            options: Omit<AgreementReportInspectionOptions, "readPreviousSummaries" | "withSession">,
+            databaseId: string,
+            checkCurrent: () => void
+        ) {
+            const connection = captureConnection(checkCurrent);
+            const fingerprints = openSummaryIndex(storage);
+            const { inspectAgreementReports } = await import("./inspectAgreementReports");
+            return await inspectAgreementReports({
+                ...options,
+                readPreviousSummaries: (remote) => fingerprints.get(summaryIndexKey(databaseId, remote)),
+                withSession: async (use) => {
+                    const value = await withSummarySession(connection, async (remote) => {
+                        const result = await use(remote);
+                        connection.check();
+                        return { result };
+                    });
+                    if (!value) throw new Error("The remote is unavailable for Garbage Collection inspection.");
+                    return value.result;
+                },
+            });
+        },
     };
 }

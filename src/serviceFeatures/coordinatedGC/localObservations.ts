@@ -8,6 +8,7 @@ import {
 import { CHeader } from "@vrtmrz/livesync-commonlib/compat/common/models/fileaccess.const";
 import { isChunk } from "@vrtmrz/livesync-commonlib/compat/common/typeUtils";
 import { isNotFoundError } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
+import { isDeviceAgreementControlDocument } from "@vrtmrz/livesync-commonlib/replication";
 import { isPathProbablyObfuscated } from "octagonal-wheels/encryption/obfuscatePath";
 
 type MetadataRevisionObservation = { rev: string; chunkIds: string[]; embeddedChunkIds: string[] };
@@ -160,7 +161,7 @@ function hasUnreadableMetadataBody(document: ExactDocument): boolean {
 
 function observeMetadataRevision(document: ExactDocument): MetadataRevisionObservation | undefined {
     const { _rev: rev, type, children, eden, data } = document;
-    if (NON_CONTENT_TYPES.has(type)) {
+    if (NON_CONTENT_TYPES.has(type) || isDeviceAgreementControlDocument(document)) {
         return undefined;
     }
     if (hasUnreadableMetadataBody(document)) {
@@ -186,6 +187,16 @@ function observeMetadataRevision(document: ExactDocument): MetadataRevisionObser
         return { rev, chunkIds: [], embeddedChunkIds: [] };
     }
     throw new Error("The local document has an unsupported Metadata format");
+}
+
+export async function readLocalRevisionReferences(
+    source: LocalObservationSource,
+    id: string,
+    revision: string,
+    signal?: AbortSignal
+): Promise<readonly string[] | undefined> {
+    const document = await getExactDocument(source, id, { rev: revision }, signal);
+    return observeMetadataRevision(document)?.chunkIds;
 }
 
 async function readChunkLeaves(

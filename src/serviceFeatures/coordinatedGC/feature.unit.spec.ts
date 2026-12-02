@@ -1,11 +1,13 @@
 import "fake-indexeddb/auto";
 import { PouchDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/pouchdb-browser";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { delay, promiseWithResolvers } from "octagonal-wheels/promises";
 import { reactiveSource } from "octagonal-wheels/dataobject/reactive";
 import { MemoryValueStore } from "@vrtmrz/value-store";
 import {
+    createCouchDBDiagnosticSource,
     createLocalDiagnosticSource,
+    DiagnosticReadError,
     inspectChunkCandidates,
     type ChunkCandidateParticipant,
 } from "@vrtmrz/livesync-commonlib/diagnostics";
@@ -19,6 +21,7 @@ import type {
 import {
     publishDeviceSyncSummary,
     publishDeviceSyncSummaryForReadmission,
+    readDeviceAgreementReports,
     readDeviceSyncSummaries,
 } from "@vrtmrz/livesync-commonlib/replication";
 import { ServiceContext } from "@vrtmrz/livesync-commonlib/context";
@@ -44,6 +47,11 @@ import { createBrowserKeyValueDatabaseFactory } from "@/apps/browser/BrowserKeyV
 import { createFileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
 import { exchangeDeviceSyncSummaries } from "./deviceSyncSummaries";
 import { useCoordinatedGC, type DeviceSyncPreparationView } from ".";
+
+vi.mock("@vrtmrz/livesync-commonlib/diagnostics", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@vrtmrz/livesync-commonlib/diagnostics")>();
+    return { ...actual, createCouchDBDiagnosticSource: vi.fn(actual.createCouchDBDiagnosticSource) };
+});
 
 class AppLifecycle extends InjectableAppLifecycleService {}
 class TestKeyValueDBService extends KeyValueDBService {}
@@ -158,6 +166,7 @@ function blockNextWrite(kv: KeyValueDatabase) {
 
 function setupSummaryRemote(deviceId = "laptop", deviceIds = [deviceId]) {
     const documents = new Map<string, { payload: unknown; rev: string }>();
+    const read = vi.fn(async (id: string) => documents.get(id));
     const write = vi.fn(async (id: string, payload: unknown) => {
         documents.set(id, { payload, rev: "0-1" });
     });
@@ -166,14 +175,14 @@ function setupSummaryRemote(deviceId = "laptop", deviceIds = [deviceId]) {
         deviceIds,
         remoteId: "remote",
         store: {
-            read: async (id) => documents.get(id),
+            read,
             prepare: async (id, payload) => ({ bytes: 250, write: () => write(id, payload) }),
             remove: async () => {},
         },
     };
     const dispose = vi.fn(async () => {});
     const resource: DeviceSyncSummaryResource = { withSession: (use) => use(remote), dispose };
-    return { remote, resource, write, dispose };
+    return { remote, resource, read, write, dispose };
 }
 
 type TestHost = Awaited<ReturnType<typeof setup>>;
@@ -218,7 +227,9 @@ async function setupFourObserverFixture() {
         }
     }
 
-    const remote = setupSummaryRemote("A", roster).remote;
+    const { remote, read, write } = setupSummaryRemote("A", roster);
+    const readAgreementAuthority = vi.fn(async () => ({ revision: null, deviceIds: roster }));
+    remote.readAgreementAuthority = readAgreementAuthority;
     const observers: GCObserver[] = [];
     async function addObserver(deviceId: string, host: TestHost) {
         const provenance = createFileReflectionProvenance(host.services.keyValueDB);
@@ -282,6 +293,9 @@ async function setupFourObserverFixture() {
         chunkIds,
         revisions,
         remote,
+        read,
+        write,
+        readAgreementAuthority,
         hostA,
         byId,
         snapshots,
@@ -738,26 +752,64 @@ describe("Coordinated GC summary publication", () => {
     });
 
     it("combines four observers' asymmetric points and keeps uncertain readmission partial", async () => {
-        const { roster, file, chunkIds, revisions, remote, hostA, byId, snapshots, publishHead, publishAll, observe } =
-            await setupFourObserverFixture();
+        const {
+            roster,
+            file,
+            chunkIds,
+            revisions,
+            remote,
+            hostA,
+            byId,
+            snapshots,
+            publishHead,
+            publishAll,
+            observe,
+            read,
+            write,
+            readAgreementAuthority,
+        } = await setupFourObserverFixture();
         const source = createLocalDiagnosticSource(hostA.db);
         const sourceBefore = await source.info();
         const documentBefore = await hostA.db.get(file._id);
+        const createRemoteSource = vi.mocked(createCouchDBDiagnosticSource);
+        onTestFinished(() => createRemoteSource.mockRestore());
+        const inspect = (withPending: boolean, get = source.get) => {
+            createRemoteSource.mockReturnValueOnce({ ...source, get, close: async () => {} });
+            return hostA.feature.inspectRemoteCandidates({
+                readPendingReferences: withPending
+                    ? async ({ deviceIds }) =>
+                          deviceIds.map((deviceId) => ({ deviceId, chunkIds: [], coverage: "complete" }))
+                    : undefined,
+            });
+        };
 
         await publishAll(revisions.root);
-        const onePointParticipants: ChunkCandidateParticipant[] = [];
-        // The fixture has no pending work; every owner verifies the same membership and reads its own first point.
+        readAgreementAuthority.mockRejectedValueOnce(new Error("The control document is unavailable"));
+        write.mockClear();
+        expect((await observe("A")).readAgreementPoints).toBeUndefined();
+        expect(write).not.toHaveBeenCalled();
+        expect(
+            (await readDeviceAgreementReports(remote)).find(({ deviceId }) => deviceId === "A")?.report
+        ).toBeUndefined();
+
         for (const deviceId of roster) {
             const view = await observe(deviceId);
             expect(view.participants.map(({ deviceId: id }) => id)).toEqual(roster);
-            const report = verifiedSummary(view, deviceId);
+            const summary = verifiedSummary(view, deviceId);
             const point = await view.readAgreementPoints?.(file._id);
-            expect(report.evidence.anchors).toEqual([{ id: file._id, rev: revisions.root }]);
+            expect(summary.evidence.anchors).toEqual([{ id: file._id, rev: revisions.root }]);
             expect(point).toEqual({ latest: revisions.root });
-            onePointParticipants.push(inspectorParticipant(file._id, deviceId, report, point, "complete"));
         }
-        expect(onePointParticipants.map(({ id }) => id)).toEqual(roster);
-        const onePoint = await inspectChunkCandidates({ source, participants: onePointParticipants });
+        const reportIds = new Map(
+            write.mock.calls.flatMap(([id, payload]) => {
+                const report = payload as { kind: string; deviceId: string };
+                return report.kind === "agreement-report" ? [[report.deviceId, id] as const] : [];
+            })
+        );
+        expect([...reportIds.keys()]).toEqual(roster);
+        const reportDocumentIds = new Set(reportIds.values());
+        const readReportDocumentIds = () => read.mock.calls.map(([id]) => id).filter((id) => reportDocumentIds.has(id));
+        const onePoint = await inspect(true);
         expect(onePoint).toMatchObject({
             status: "complete",
             protected: ["h:discarded", "h:x", "h:y"],
@@ -788,6 +840,8 @@ describe("Coordinated GC summary publication", () => {
 
         const bReceipt = await publishHead("B", revisions.latest);
         expect(bReceipt.publication).toBeGreaterThan(bBefore.publication);
+        read.mockClear();
+        write.mockClear();
         const aAfterView = await observe("A");
         const aAfter = verifiedSummary(aAfterView, "A");
         expect(aAfter).toMatchObject({
@@ -796,29 +850,65 @@ describe("Coordinated GC summary publication", () => {
             evidence: { anchors: [{ id: file._id, rev: revisions.latest }] },
         });
         expect((await aAfterView.readAgreementPoints?.(file._id))?.latest).toBe(aAfter.evidence.anchors[0]?.rev);
+        expect(write).toHaveBeenCalledTimes(1);
+        expect(write.mock.calls[0]).toEqual([
+            reportIds.get("A"),
+            expect.objectContaining({ kind: "agreement-report", deviceId: "A" }),
+        ]);
+        expect(readReportDocumentIds()).toEqual([reportIds.get("A")]);
+
+        read.mockClear();
+        write.mockClear();
+        await observe("A");
+        expect(write).not.toHaveBeenCalled();
+        expect(readReportDocumentIds()).toEqual([]);
+
         await observe("B");
         await observe("C");
         await observe("D");
 
         const previous: Record<string, string> = { A: revisions.RA, B: revisions.RB, C: revisions.RC, D: revisions.RC };
-        // Complete coverage is explicit only after every owner's own verified point pair was read.
-        const completeParticipants: ChunkCandidateParticipant[] = [];
-        for (const deviceId of roster) {
-            const report = verifiedSummary(snapshots.get(deviceId)!, deviceId);
+        const published = await readDeviceAgreementReports(remote);
+        expect(published.map(({ deviceId }) => deviceId)).toEqual(roster);
+        for (const { deviceId, report } of published) {
+            const summary = verifiedSummary(snapshots.get(deviceId)!, deviceId);
             const points = await snapshots.get(deviceId)!.readAgreementPoints?.(file._id);
-            expect(report.evidence.anchors).toEqual([{ id: file._id, rev: revisions.latest }]);
+            expect(summary.evidence.anchors).toEqual([{ id: file._id, rev: revisions.latest }]);
             expect(points).toEqual({ latest: revisions.latest, previous: previous[deviceId] });
-            completeParticipants.push(inspectorParticipant(file._id, deviceId, report, points, "complete"));
+            expect(report?.owner).toEqual({
+                databaseId: summary.databaseId,
+                fingerprint: summary.fingerprint,
+                publication: summary.publication,
+            });
+            expect(report?.files).toEqual([{ id: file._id, agreements: points }]);
+            expect(report?.coverage).toBe("complete");
         }
-        expect(completeParticipants.map(({ id }) => id)).toEqual(roster);
-        expect(completeParticipants.every(({ evidence }) => evidence?.files[0]?.revisions === undefined)).toBe(true);
-        const union = await inspectChunkCandidates({ source, participants: completeParticipants });
+        const union = await inspect(true);
         expect(union).toMatchObject({
             status: "complete",
             protected: ["h:x", "h:y"],
             candidates: ["h:discarded", "h:orphan"],
             held: [],
             coverage: { documentsInspected: 1, documentsRetainingAllAvailableHistory: 0 },
+        });
+        const getCompactedRemote = vi.fn<typeof source.get>(async (id, options) => {
+            if (id === file._id && options?.rev === revisions.RA) {
+                throw new DiagnosticReadError("revision-unavailable", true);
+            }
+            return await source.get(id, options);
+        });
+        expect(await inspect(true, getCompactedRemote)).toMatchObject({
+            status: "complete",
+            protected: ["h:x", "h:y"],
+            candidates: ["h:discarded", "h:orphan"],
+            held: [],
+        });
+        expect(getCompactedRemote).toHaveBeenCalledWith(file._id, expect.objectContaining({ rev: revisions.RA }));
+        expect(await inspect(false)).toMatchObject({
+            status: "partial",
+            protected: ["h:x", "h:y"],
+            candidates: [],
+            held: ["h:discarded", "h:orphan"],
         });
 
         const returning = byId.get("B")!;
@@ -831,6 +921,14 @@ describe("Coordinated GC summary publication", () => {
         if (!admitted) {
             throw new Error("B's readmission Head was not verified");
         }
+        expect(await inspect(true)).toMatchObject({
+            status: "partial",
+            protected: ["h:discarded", "h:x", "h:y"],
+            candidates: [],
+            held: ["h:orphan"],
+        });
+        // The remaining assertions exercise the legacy readmission view without an authoritative control fixture.
+        remote.readAgreementAuthority = undefined;
         const floorViews = new Map<string, SummaryObservation>();
         for (const deviceId of roster) {
             await observe(deviceId);

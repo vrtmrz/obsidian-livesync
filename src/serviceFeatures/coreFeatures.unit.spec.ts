@@ -31,6 +31,7 @@ describe("core feature composition", () => {
             setBackgroundPreparationEnabled: async () => {},
             getPrepared: () => undefined,
             getObservedSummaries: () => undefined,
+            inspectRemoteCandidates: vi.fn(),
             publishForReadmission: async () => undefined,
         };
         vi.mocked(useCoordinatedGC).mockReturnValue(preparation);

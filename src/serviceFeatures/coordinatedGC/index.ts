@@ -6,10 +6,12 @@ import {
     type NecessaryServices,
 } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
+import type { ChunkCandidateResult } from "@vrtmrz/livesync-commonlib/diagnostics";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
 import { createFileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
 import type { AgreementPointAncestryCheck } from "./agreementPoints";
-import { isLocalRevisionDescendant } from "./localObservations";
+import { isLocalRevisionDescendant, readLocalRevisionReferences } from "./localObservations";
+import type { AgreementReportInspectionOptions } from "./inspectAgreementReports";
 import {
     openDeviceObservationIndex,
     type DeviceObservationIndex,
@@ -56,6 +58,10 @@ export interface DeviceSyncPreparationView {
     getObservedSummaries(admitted?: VerifiedReadmissionPublication): ObservedDeviceSummaries | undefined;
     /** The management caller supplies the durable applied GC generation of the identified local database. */
     publishForReadmission(scope: DeviceSyncReadmissionScope): Promise<VerifiedReadmissionPublication | undefined>;
+    /** Inspect this configured CouchDB remote. Pending local work requires independent evidence from its owners. */
+    inspectRemoteCandidates(
+        options?: Pick<AgreementReportInspectionOptions, "range" | "signal" | "readPendingReferences">
+    ): Promise<ChunkCandidateResult>;
 }
 
 type BackgroundPreparation = {
@@ -443,6 +449,53 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         },
         getPrepared,
         getObservedSummaries: summaries.getObserved,
+        async inspectRemoteCandidates(options = {}) {
+            const active = session;
+            if (!active) throw new Error("The local database is unavailable for Garbage Collection inspection.");
+            assertActive(active);
+            const [{ createCouchDBDiagnosticSource }, databaseId] = await Promise.all([
+                import("@vrtmrz/livesync-commonlib/diagnostics"),
+                localDatabaseId(active.owner),
+            ]);
+            assertActive(active);
+            const settings = { ...services.setting.currentSettings() };
+            const source = createCouchDBDiagnosticSource({
+                settings,
+                signal: options.signal,
+                fetch: (request, init) =>
+                    settings.useRequestAPI
+                        ? services.API.nativeFetch(request, init)
+                        : services.API.webCompatFetch(request, init),
+            });
+            try {
+                return await summaries.inspectRemote(
+                    {
+                        ...options,
+                        source,
+                        async readMissingRevisionReferences(id, revision) {
+                            assertActive(active);
+                            const indexed = await getPrepared(active, true)?.readDocument(id);
+                            const known =
+                                indexed?.kind === "metadata" && indexed.revisions.find((item) => item.rev === revision);
+                            const references = known
+                                ? known.chunkIds
+                                : await readLocalRevisionReferences(
+                                      localSource(active.owner),
+                                      id,
+                                      revision,
+                                      options.signal
+                                  );
+                            assertActive(active);
+                            return references;
+                        },
+                    },
+                    databaseId,
+                    () => assertActive(active)
+                );
+            } finally {
+                await source.close();
+            }
+        },
         async publishForReadmission(scope) {
             const active = session;
             if (!active) {

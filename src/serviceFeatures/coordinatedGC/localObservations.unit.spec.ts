@@ -247,6 +247,23 @@ describe("local GC document observations", () => {
         await expect(readLocalDocumentObservation(db, await changeFor(db, id))).rejects.toThrow();
     });
 
+    it("recognises the GC control record and retains file references at the same ID", async () => {
+        const db = createDatabase();
+        const id = "livesync-gc-control-v1";
+        const control = await db.put({
+            _id: id,
+            version: 1,
+            remoteId: "a".repeat(64),
+            members: [{ deviceId: "a", databaseId: "db-a" }],
+        });
+        expect(await readLocalDocumentObservation(db, await changeFor(db, id))).toBeUndefined();
+        const file = await db.put({ _id: id, _rev: control.rev, ...metadata(["h:kept"]) });
+        expect(await readLocalDocumentObservation(db, await changeFor(db, id))).toEqual({
+            kind: "metadata",
+            revisions: [metadataRevision(file.rev, ["h:kept"])],
+        });
+    });
+
     it("omits an unverified ancestor compacted after reading the leaf's revision history", async () => {
         const db = createDatabase();
         const id = "note.md";
