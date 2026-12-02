@@ -64,6 +64,94 @@ export const liveSyncProvisionalEnglishMessages = {
         "Minimum number of Vault files required for SyncGuard protection to apply.",
     "Skip stopped Journal and resume": "Skip stopped Journal and resume",
     "Coordinated garbage collection": "Coordinated garbage collection",
+    "Review remote Chunks": "Review remote Chunks",
+    "Inspect the active CouchDB remote and review a bounded Chunk collection batch.":
+        "Inspect the active CouchDB remote and review a bounded Chunk collection batch.",
+    "Set up an active CouchDB connection before reviewing remote Chunks.":
+        "Set up an active CouchDB connection before reviewing remote Chunks.",
+    "Coordinated Garbage Collection is not enabled for this remote.":
+        "Coordinated Garbage Collection is not enabled for this remote.",
+    "Synchronise ${PARTICIPANTS} to update their history reports, then review again.":
+        "Synchronise ${PARTICIPANTS} to update their history reports, then review again.",
+    "Synchronise the enrolled devices to update their history reports, then review again.":
+        "Synchronise the enrolled devices to update their history reports, then review again.",
+    "Pending changes could not be checked completely for these participants: ${PARTICIPANTS}.":
+        "Pending changes could not be checked completely for these participants: ${PARTICIPANTS}.",
+    "Pending changes could not be checked completely. ${COUNT} Chunks are being held.":
+        "Pending changes could not be checked completely. ${COUNT} Chunks are being held.",
+    "Waiting for ${PARTICIPANTS} to confirm the current GC generation. Synchronise these devices, then review again.":
+        "Waiting for ${PARTICIPANTS} to confirm the current GC generation. Synchronise these devices, then review again.",
+    "Waiting for the enrolled devices to confirm the current GC generation.": "Waiting for the enrolled devices to confirm the current GC generation.",
+    "A previous collection still owns the remote lock.": "A previous collection still owns the remote lock.",
+    "The remote membership changed during review. Review the remote again.":
+        "The remote membership changed during review. Review the remote again.",
+    "The remote or local history could not be inspected. Check the connection, then review again.":
+        "The remote or local history could not be inspected. Check the connection, then review again.",
+    "Some selected Chunks changed or could not be verified. Review the remote again.":
+        "Some selected Chunks changed or could not be verified. Review the remote again.",
+    "Collection generation ${GENERATION} completed. ${DELETED} Chunks were deleted and ${KEPT} candidates were kept after rechecking.":
+        "Collection generation ${GENERATION} completed. ${DELETED} Chunks were deleted and ${KEPT} candidates were kept after rechecking.",
+    "The previous collection was cancelled.": "The previous collection was cancelled.",
+    "The collection was interrupted. Review the recovery options on the owning device.":
+        "The collection was interrupted. Review the recovery options on the owning device.",
+    "The collection could not continue: ${REASON}${PARTICIPANTS}.":
+        "The collection could not continue: ${REASON}${PARTICIPANTS}.",
+    "Chunks selected for deletion in this bounded batch: ${COUNT} (maximum ${LIMIT}). Current live Chunks: ${LIVE}. Intended survivors after this batch: ${SURVIVORS}.":
+        "Chunks selected for deletion in this bounded batch: ${COUNT} (maximum ${LIMIT}). Current live Chunks: ${LIVE}. Intended survivors after this batch: ${SURVIVORS}.",
+    "The collector rechecks the candidates before deletion and may keep them if evidence changes.":
+        "The collector rechecks the candidates before deletion and may keep them if evidence changes.",
+    "This provisional review could not check all pending changes. Review the listed blockers before proceeding.":
+        "This provisional review could not check all pending changes. Review the listed blockers before proceeding.",
+    "Review reads the remote and may transfer Chunk data. A stable connection is recommended. Use a device with the most complete readable local history. Older revisions may become unreadable after collection.":
+        "Review reads the remote and may transfer Chunk data. A stable connection is recommended. Use a device with the most complete readable local history. Older revisions may become unreadable after collection.",
+    "This enables coordinated Garbage Collection for this CouchDB remote and its verified existing device roster. Existing joined devices publish their generation-zero (G0) summaries the next time they sync. Older plug-in versions that do not support this capability may need updating before they can sync again. This action does not delete Chunks. Continue?":
+        "This enables coordinated Garbage Collection for this CouchDB remote and its verified existing device roster. Existing joined devices publish their generation-zero (G0) summaries the next time they sync. Older plug-in versions that do not support this capability may need updating before they can sync again. This action does not delete Chunks. Continue?",
+    "Collect unused Chunks": "Collect unused Chunks",
+    "Enable Coordinated GC for this remote": "Enable Coordinated GC for this remote",
+    "Reviewing remote Chunks…": "Reviewing remote Chunks…",
+    "The remote Chunk review or collection action failed.": "The remote Chunk review or collection action failed.",
+    "Collection is on hold for this review.": "Collection is on hold for this review.",
+    "This is a provisional review. Some pending changes could not be checked.":
+        "This is a provisional review. Some pending changes could not be checked.",
+    "The review is ready.": "The review is ready.",
+    "No candidate Chunks were found. No remote data was changed.": "No candidate Chunks were found. No remote data was changed.",
+    "Chunks selected for deletion in this bounded batch: ${COUNT} of at most ${LIMIT}. Current live Chunks: ${LIVE}. Intended survivors after this batch: ${SURVIVORS}.":
+        "Chunks selected for deletion in this bounded batch: ${COUNT} of at most ${LIMIT}. Current live Chunks: ${LIVE}. Intended survivors after this batch: ${SURVIVORS}.",
+    "${COUNT} additional candidates are deferred to later bounded reviews.":
+        "${COUNT} additional candidates are deferred to later bounded reviews.",
+    "At least ${COUNT} live Chunks were inspected; the remote enumeration is incomplete.":
+        "At least ${COUNT} live Chunks were inspected; the remote enumeration is incomplete.",
+    "Collection ${STATE} since ${STARTED} (owner ${OWNER}).":
+        "Collection ${STATE} since ${STARTED} (owner ${OWNER}).",
+    "Open Maintenance on the owning device to continue this collection.": "Open Maintenance on the owning device to continue this collection.",
+    "Recovery copies may remain until every enrolled device has acknowledged this collection. Synchronise the participating devices, then finish recovery when their acknowledgements are recorded.":
+        "Recovery copies may remain until every enrolled device has acknowledged this collection. Synchronise the participating devices, then finish recovery when their acknowledgements are recorded.",
+    "This remote has not enabled coordinated Garbage Collection. Enabling it declares the existing verified device roster for future collection reviews. Joined devices publish generation-zero (G0) summaries the next time they sync.":
+        "This remote has not enabled coordinated Garbage Collection. Enabling it declares the existing verified device roster for future collection reviews. Joined devices publish generation-zero (G0) summaries the next time they sync.",
+    "Collection was not started. No remote Chunks were changed.": "Collection was not started. No remote Chunks were changed.",
+    "The result is shown above, but the remote could not be refreshed.":
+        "The result is shown above, but the remote could not be refreshed.",
+    "Enabling Coordinated GC was cancelled. No Chunks were changed.":
+        "Enabling Coordinated GC was cancelled. No Chunks were changed.",
+    "Coordinated GC was enabled for this remote. Refreshing the review.":
+        "Coordinated GC was enabled for this remote. Refreshing the review.",
+    "Could not enable Coordinated GC for this remote.": "Could not enable Coordinated GC for this remote.",
+    "Resume previous collection": "Resume previous collection",
+    "Could not resume the previous collection.": "Could not resume the previous collection.",
+    "Could not resume the previous collection. Review the remote again.":
+        "Could not resume the previous collection. Review the remote again.",
+    "Cancel previous collection": "Cancel previous collection",
+    "Could not cancel the previous collection.": "Could not cancel the previous collection.",
+    "Could not cancel the previous collection. Review the remote again.":
+        "Could not cancel the previous collection. Review the remote again.",
+    "Finish collection recovery": "Finish collection recovery",
+    "Recovery copies were released after the remote confirmed the required acknowledgements.":
+        "Recovery copies were released after the remote confirmed the required acknowledgements.",
+    "Recovery copies are still required. Synchronise the enrolled devices and try again.":
+        "Recovery copies are still required. Synchronise the enrolled devices and try again.",
+    "Could not finish collection recovery.": "Could not finish collection recovery.",
+    "Could not finish collection recovery. Synchronise the enrolled devices and try again.":
+        "Could not finish collection recovery. Synchronise the enrolled devices and try again.",
     "Prepare for garbage collection in the background": "Prepare for garbage collection in the background",
     "Prepare local observations and exchange Device Sync Summaries for this Vault on this device.":
         "Prepare local observations and exchange Device Sync Summaries for this Vault on this device.",

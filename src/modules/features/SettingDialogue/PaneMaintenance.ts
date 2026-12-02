@@ -1,5 +1,7 @@
 import { EVENT_REQUEST_PERFORM_GC_V3, eventHub } from "@/common/events.ts";
 import { $msg } from "@/common/translation";
+import type { ButtonComponent } from "@/deps.ts";
+import type { CoordinatedGcBlocker, CoordinatedGcReview } from "@/serviceFeatures/coordinatedGC/managementView";
 import {
     createCoreSettingsAfterFullReset,
     createEditingSettingsAfterFullReset,
@@ -10,10 +12,107 @@ import { fireAndForget } from "@vrtmrz/livesync-commonlib/compat/common/utils";
 import { LiveSyncCouchDBReplicator } from "@vrtmrz/livesync-commonlib/compat/replication/couchdb/LiveSyncReplicator";
 import { isLiveSyncJournalReplicator } from "@vrtmrz/livesync-commonlib/compat/replication/journal/LiveSyncJournalReplicator";
 import type { StoppedJournal } from "@vrtmrz/livesync-commonlib/compat/replication/journal/JournalSyncTypes";
+import type { GcCancellationOutcome, GcCollectionOutcome } from "@vrtmrz/livesync-commonlib/replication";
 import { LiveSyncSetting as Setting } from "./LiveSyncSetting.ts";
 import type { ObsidianLiveSyncSettingTab } from "./ObsidianLiveSyncSettingTab";
 import { visibleOnly, type PageFunctions } from "./SettingPane";
 import { setButtonDestructiveState } from "./settingComponentStyles.ts";
+import { runConfirmedGcCollection, summariseCoordinatedGcReview } from "./coordinatedGcMaintenance.ts";
+
+function coordinatedGcBlockerDescription(blocker: CoordinatedGcBlocker): string {
+    const participants = blocker.participantIds.join(", ");
+    switch (blocker.code) {
+        case "unconfigured":
+            return $msg("Set up an active CouchDB connection before reviewing remote Chunks.");
+        case "gc-not-enabled":
+            return $msg("Coordinated Garbage Collection is not enabled for this remote.");
+        case "participants-unverified":
+            return participants
+                ? $msg("Synchronise ${PARTICIPANTS} to update their history reports, then review again.", {
+                      PARTICIPANTS: participants,
+                  })
+                : $msg("Synchronise the enrolled devices to update their history reports, then review again.");
+        case "retention-unknown":
+            return participants
+                ? $msg("Pending changes could not be checked completely for these participants: ${PARTICIPANTS}.", {
+                      PARTICIPANTS: participants,
+                  })
+                : $msg("Pending changes could not be checked completely. ${COUNT} Chunks are being held.", {
+                      COUNT: String(blocker.count),
+                  });
+        case "pending-generation":
+            return participants
+                ? $msg("Waiting for ${PARTICIPANTS} to confirm the current GC generation. Synchronise these devices, then review again.", {
+                      PARTICIPANTS: participants,
+                  })
+                : $msg("Waiting for the enrolled devices to confirm the current GC generation.");
+        case "remote-locked":
+            return $msg("A previous collection still owns the remote lock.");
+        case "remote-scope-changed":
+            return $msg("The remote membership changed during review. Review the remote again.");
+        case "source-unavailable":
+            return $msg("The remote or local history could not be inspected. Check the connection, then review again.");
+        case "candidate-unavailable":
+            return $msg("Some selected Chunks changed or could not be verified. Review the remote again.");
+    }
+}
+
+function coordinatedGcOutcomeMessage(outcome: GcCollectionOutcome | GcCancellationOutcome): string {
+    switch (outcome.kind) {
+        case "completed":
+            return $msg(
+                "Collection generation ${GENERATION} completed. ${DELETED} Chunks were deleted and ${KEPT} candidates were kept after rechecking.",
+                {
+                    GENERATION: String(outcome.generation),
+                    DELETED: String(outcome.deletions.length),
+                    KEPT: String(outcome.skipped.length),
+                }
+            );
+        case "cancelled":
+            return $msg("The previous collection was cancelled.");
+        case "interrupted":
+            return $msg("The collection was interrupted. Review the recovery options on the owning device.");
+        case "blocked":
+            return $msg("The collection could not continue: ${REASON}${PARTICIPANTS}.", {
+                REASON: outcome.reason,
+                PARTICIPANTS: outcome.deviceIds?.length ? ` (${outcome.deviceIds.join(", ")})` : "",
+            });
+    }
+}
+
+function coordinatedGcConfirmationMessage(review: CoordinatedGcReview): string {
+    const counts = summariseCoordinatedGcReview(review);
+    const sections: string[] = [
+        $msg(
+            "Chunks selected for deletion in this bounded batch: ${COUNT} (maximum ${LIMIT}). Current live Chunks: ${LIVE}. Intended survivors after this batch: ${SURVIVORS}.",
+            {
+                COUNT: String(counts.candidateCount),
+                LIMIT: String(counts.candidateLimit),
+                LIVE: String(counts.liveChunkCount),
+                SURVIVORS: String(counts.intendedSurvivorCount),
+            }
+        ),
+        $msg("The collector rechecks the candidates before deletion and may keep them if evidence changes."),
+    ];
+    if (review.kind === "provisional") {
+        sections.push(
+            $msg("This provisional review could not check all pending changes. Review the listed blockers before proceeding.")
+        );
+    }
+    sections.push(
+        $msg(
+            "Review reads the remote and may transfer Chunk data. A stable connection is recommended. Use a device with the most complete readable local history. Older revisions may become unreadable after collection."
+        )
+    );
+    return sections.join("\n\n");
+}
+
+function coordinatedGcEnablementConfirmationMessage(): string {
+    return $msg(
+        "This enables coordinated Garbage Collection for this CouchDB remote and its verified existing device roster. Existing joined devices publish their generation-zero (G0) summaries the next time they sync. Older plug-in versions that do not support this capability may need updating before they can sync again. This action does not delete Chunks. Continue?"
+    );
+}
+
 export function paneMaintenance(
     this: ObsidianLiveSyncSettingTab,
     paneEl: HTMLElement,
@@ -274,6 +373,7 @@ export function paneMaintenance(
     });
     void addPanel(paneEl, $msg("Coordinated garbage collection"), (e) => e, this.onlyOnCouchDB).then((paneEl) => {
         const preparation = this.plugin.deviceSyncPreparation;
+        const management = preparation.management;
         new Setting(paneEl)
             .setName($msg("Prepare for garbage collection in the background"))
             .setDesc(
@@ -306,6 +406,297 @@ export function paneMaintenance(
                     .catch(() => {
                         Logger($msg("Could not read the background garbage collection preference."), LOG_LEVEL_NOTICE);
                     });
+            });
+
+        const statusEl = this.createEl(paneEl, "div", { cls: "sls-gc-management-status" });
+        statusEl.hidden = true;
+        statusEl.setAttribute("role", "status");
+        statusEl.setAttribute("aria-live", "polite");
+        let reviewButton!: ButtonComponent;
+        let enrolButton!: ButtonComponent;
+        let resumeButton!: ButtonComponent;
+        let cancelButton!: ButtonComponent;
+        let releaseButton!: ButtonComponent;
+        let latestReview: CoordinatedGcReview | undefined;
+        let busy = false;
+        let releasedGeneration: number | undefined;
+
+        const recoveryButtons = (): ButtonComponent[] => [enrolButton, resumeButton, cancelButton, releaseButton];
+        const setBusy = (value: boolean) => {
+            busy = value;
+            reviewButton.setDisabled(value);
+            for (const button of recoveryButtons()) button.setDisabled(value);
+        };
+        const setVisible = (button: ButtonComponent, visible: boolean) => {
+            button.buttonEl.toggle(visible);
+        };
+        const hideRecoveryActions = () => {
+            latestReview = undefined;
+            for (const button of recoveryButtons()) setVisible(button, false);
+        };
+        const addStatusLine = (text: string, tag: "p" | "strong" = "p") => {
+            statusEl.createEl(tag, { text });
+        };
+        const showRefreshFailure = () => {
+            hideRecoveryActions();
+            addStatusLine($msg("The result is shown above, but the remote could not be refreshed."));
+        };
+        const renderReview = (review: CoordinatedGcReview, actionMessage?: string) => {
+            latestReview = review;
+            const summary = summariseCoordinatedGcReview(review);
+            statusEl.empty();
+            statusEl.hidden = false;
+            if (actionMessage) addStatusLine(actionMessage, "strong");
+
+            if (review.kind === "blocked") {
+                addStatusLine($msg("Collection is on hold for this review."));
+            } else if (review.kind === "provisional") {
+                addStatusLine($msg("This is a provisional review. Some pending changes could not be checked."));
+            } else {
+                addStatusLine(
+                    review.candidateCount > 0
+                        ? $msg("The review is ready.")
+                        : $msg("No candidate Chunks were found. No remote data was changed.")
+                );
+            }
+
+            if (review.diagnostics.coverage.enumerationComplete) {
+                addStatusLine(
+                    $msg(
+                        "Chunks selected for deletion in this bounded batch: ${COUNT} of at most ${LIMIT}. Current live Chunks: ${LIVE}. Intended survivors after this batch: ${SURVIVORS}.",
+                        {
+                            COUNT: String(summary.candidateCount),
+                            LIMIT: String(summary.candidateLimit),
+                            LIVE: String(summary.liveChunkCount),
+                            SURVIVORS: String(summary.intendedSurvivorCount),
+                        }
+                    )
+                );
+                if (review.deferredCandidateCount > 0) {
+                    addStatusLine(
+                        $msg("${COUNT} additional candidates are deferred to later bounded reviews.", {
+                            COUNT: String(review.deferredCandidateCount),
+                        })
+                    );
+                }
+            } else if (review.counts.live > 0) {
+                addStatusLine(
+                    $msg("At least ${COUNT} live Chunks were inspected; the remote enumeration is incomplete.", {
+                        COUNT: String(review.counts.live),
+                    })
+                );
+            }
+
+            for (const blocker of review.blockers) addStatusLine(coordinatedGcBlockerDescription(blocker));
+
+            const control = review.control;
+            if (control && control.state !== "open") {
+                const started = Number.isFinite(control.started) ? new Date(control.started).toLocaleString() : $msg("Not recorded");
+                addStatusLine(
+                    $msg("Collection ${STATE} since ${STARTED} (owner ${OWNER}).", {
+                        STATE: control.state,
+                        OWNER: control.owner,
+                        STARTED: started,
+                    })
+                );
+                if (control.owner !== review.scope?.observerDeviceId) {
+                    addStatusLine($msg("Open Maintenance on the owning device to continue this collection."));
+                }
+            } else if (summary.canRelease) {
+                addStatusLine(
+                    $msg(
+                        "Recovery copies may remain until every enrolled device has acknowledged this collection. Synchronise the participating devices, then finish recovery when their acknowledgements are recorded."
+                    )
+                );
+            }
+
+            if (summary.canEnableRemoteGc) {
+                addStatusLine(
+                    $msg(
+                        "This remote has not enabled coordinated Garbage Collection. Enabling it declares the existing verified device roster for future collection reviews. Joined devices publish generation-zero (G0) summaries the next time they sync."
+                    )
+                );
+            }
+
+            setVisible(enrolButton, summary.canEnableRemoteGc);
+            setVisible(resumeButton, summary.canResume);
+            setVisible(cancelButton, summary.canCancel);
+            setVisible(
+                releaseButton,
+                summary.canRelease && releasedGeneration !== review.control?.completedGeneration
+            );
+        };
+        const refreshReview = async (actionMessage?: string) => {
+            const review = await management.review();
+            renderReview(review, actionMessage);
+            return review;
+        };
+        const renderFailure = (message: string) => {
+            hideRecoveryActions();
+            statusEl.empty();
+            statusEl.hidden = false;
+            addStatusLine(message, "strong");
+        };
+
+        new Setting(paneEl)
+            .setName($msg("Review remote Chunks"))
+            .setDesc($msg("Inspect the active CouchDB remote and review a bounded Chunk collection batch."))
+            .addButton((button) => {
+                reviewButton = button
+                    .setButtonText($msg("Review remote Chunks"))
+                    .setDisabled(false)
+                    .onClick(async () => {
+                        if (busy) return;
+                        setBusy(true);
+                        statusEl.hidden = false;
+                        statusEl.empty();
+                        addStatusLine($msg("Reviewing remote Chunks…"));
+                        try {
+                            const review = await refreshReview();
+                            const result = await runConfirmedGcCollection(management, review, async () => {
+                                return await this.core.confirm.askYesNoDialog(
+                                    coordinatedGcConfirmationMessage(review),
+                                    { title: $msg("Collect unused Chunks"), defaultOption: "No" }
+                                );
+                            });
+                            if (result.kind === "cancelled") {
+                                renderReview(review, $msg("Collection was not started. No remote Chunks were changed."));
+                            } else if (result.kind === "outcome") {
+                                const outcomeMessage = coordinatedGcOutcomeMessage(result.outcome);
+                                renderReview(review, outcomeMessage);
+                                try {
+                                    await refreshReview(outcomeMessage);
+                                } catch {
+                                    showRefreshFailure();
+                                }
+                            }
+                        } catch {
+                            Logger($msg("The remote Chunk review or collection action failed."), LOG_LEVEL_NOTICE);
+                            renderFailure($msg("The remote Chunk review or collection action failed."));
+                        } finally {
+                            setBusy(false);
+                        }
+                    });
+            })
+            .addButton((button) => {
+                enrolButton = button
+                    .setButtonText($msg("Enable Coordinated GC for this remote"))
+                    .setDisabled(false)
+                    .onClick(async () => {
+                        const review = latestReview;
+                        if (busy || !review || !summariseCoordinatedGcReview(review).canEnableRemoteGc) return;
+                        setBusy(true);
+                        try {
+                            const confirmed = await this.core.confirm.askYesNoDialog(
+                                coordinatedGcEnablementConfirmationMessage(),
+                                { title: $msg("Enable Coordinated GC for this remote"), defaultOption: "No" }
+                            );
+                            if (confirmed !== "yes") {
+                                renderReview(review, $msg("Enabling Coordinated GC was cancelled. No Chunks were changed."));
+                                return;
+                            }
+                            await management.enrol();
+                            const message = $msg("Coordinated GC was enabled for this remote. Refreshing the review.");
+                            renderReview(review, message);
+                            try {
+                                await refreshReview(message);
+                            } catch {
+                                showRefreshFailure();
+                            }
+                        } catch {
+                            Logger($msg("Could not enable Coordinated GC for this remote."), LOG_LEVEL_NOTICE);
+                            renderFailure($msg("Could not enable Coordinated GC for this remote."));
+                        } finally {
+                            setBusy(false);
+                        }
+                    });
+                setVisible(enrolButton, false);
+            })
+            .addButton((button) => {
+                resumeButton = button
+                    .setButtonText($msg("Resume previous collection"))
+                    .setDisabled(false)
+                    .onClick(async () => {
+                        const review = latestReview;
+                        const control = review?.control;
+                        const summary = review && summariseCoordinatedGcReview(review);
+                        if (busy || !review || !control || control.state === "open" || !summary?.canResume) return;
+                        setBusy(true);
+                        try {
+                            const outcome = await management.resume(control.runId);
+                            const message = coordinatedGcOutcomeMessage(outcome);
+                            renderReview(review, message);
+                            try {
+                                await refreshReview(message);
+                            } catch {
+                                showRefreshFailure();
+                            }
+                        } catch {
+                            Logger($msg("Could not resume the previous collection."), LOG_LEVEL_NOTICE);
+                            renderFailure($msg("Could not resume the previous collection. Review the remote again."));
+                        } finally {
+                            setBusy(false);
+                        }
+                    });
+                setVisible(resumeButton, false);
+            })
+            .addButton((button) => {
+                cancelButton = setButtonDestructiveState(button)
+                    .setButtonText($msg("Cancel previous collection"))
+                    .setDisabled(false)
+                    .onClick(async () => {
+                        const review = latestReview;
+                        const control = review?.control;
+                        const summary = review && summariseCoordinatedGcReview(review);
+                        if (busy || !review || !control || control.state === "open" || !summary?.canCancel) return;
+                        setBusy(true);
+                        try {
+                            const outcome = await management.cancel(control.runId);
+                            const message = coordinatedGcOutcomeMessage(outcome);
+                            renderReview(review, message);
+                            try {
+                                await refreshReview(message);
+                            } catch {
+                                showRefreshFailure();
+                            }
+                        } catch {
+                            Logger($msg("Could not cancel the previous collection."), LOG_LEVEL_NOTICE);
+                            renderFailure($msg("Could not cancel the previous collection. Review the remote again."));
+                        } finally {
+                            setBusy(false);
+                        }
+                    });
+                setVisible(cancelButton, false);
+            })
+            .addButton((button) => {
+                releaseButton = button
+                    .setButtonText($msg("Finish collection recovery"))
+                    .setDisabled(false)
+                    .onClick(async () => {
+                        const review = latestReview;
+                        const summary = review && summariseCoordinatedGcReview(review);
+                        if (busy || !review || !summary?.canRelease) return;
+                        setBusy(true);
+                        try {
+                            const released = await management.release();
+                            const message = released
+                                ? $msg("Recovery copies were released after the remote confirmed the required acknowledgements.")
+                                : $msg("Recovery copies are still required. Synchronise the enrolled devices and try again.");
+                            if (released) releasedGeneration = review.control?.completedGeneration;
+                            renderReview(review, message);
+                            try {
+                                await refreshReview(message);
+                            } catch {
+                                showRefreshFailure();
+                            }
+                        } catch {
+                            Logger($msg("Could not finish collection recovery."), LOG_LEVEL_NOTICE);
+                            renderFailure($msg("Could not finish collection recovery. Synchronise the enrolled devices and try again."));
+                        } finally {
+                            setBusy(false);
+                        }
+                    });
+                setVisible(releaseButton, false);
             });
     });
     void addPanel(paneEl, $msg("Garbage Collection V3 (Beta)"), (e) => e, this.onlyOnCouchDB).then((paneEl) => {
