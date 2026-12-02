@@ -272,6 +272,42 @@ export function paneMaintenance(
             )
             .addOnUpdate(this.onlyOnMinIO);
     });
+    void addPanel(paneEl, $msg("Coordinated garbage collection"), (e) => e, this.onlyOnCouchDB).then((paneEl) => {
+        const preparation = this.plugin.deviceSyncPreparation;
+        new Setting(paneEl)
+            .setName($msg("Prepare for garbage collection in the background"))
+            .setDesc(
+                $msg("Prepare local observations and exchange Device Sync Summaries for this Vault on this device.")
+            )
+            .addToggle((toggle) => {
+                toggle.setDisabled(true);
+                void preparation
+                    .getBackgroundPreparationEnabled()
+                    .then((enabled) => {
+                        toggle
+                            .setValue(enabled)
+                            .setDisabled(false)
+                            .onChange(async (value) => {
+                                toggle.setDisabled(true);
+                                try {
+                                    await preparation.setBackgroundPreparationEnabled(value);
+                                    enabled = value;
+                                } catch {
+                                    toggle.setValue(enabled);
+                                    Logger(
+                                        $msg("Could not save the background garbage collection preference."),
+                                        LOG_LEVEL_NOTICE
+                                    );
+                                } finally {
+                                    toggle.setDisabled(false);
+                                }
+                            });
+                    })
+                    .catch(() => {
+                        Logger($msg("Could not read the background garbage collection preference."), LOG_LEVEL_NOTICE);
+                    });
+            });
+    });
     void addPanel(paneEl, $msg("Garbage Collection V3 (Beta)"), (e) => e, this.onlyOnCouchDB).then((paneEl) => {
         new Setting(paneEl)
             .setName($msg("Perform Garbage Collection"))

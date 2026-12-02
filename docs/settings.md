@@ -1378,6 +1378,18 @@ Garbage Collection V3 identifies Chunk documents which are not reachable from an
 
 Use it only when the Vault, local database, and remote are healthy, and every relevant device has synchronised. It can make an ordinary superseded file revision unreadable when no current state still needs its Chunks. It does not repair corruption or replace a deliberate rebuild. See the [Garbage Collection V3 specification](specs_garbage_collection.md).
 
+### Coordinated garbage collection (CouchDB only)
+
+#### Prepare for garbage collection in the background
+
+| Scope | Default |
+|---|---|
+| This Vault on this device | On |
+
+LiveSync prepares local observations and exchanges Device Sync Summaries with CouchDB to report which revisions and Chunks may still be needed. Turn this off to stop those background tasks on this device. Turning it back on resumes preparation from the last verified position.
+
+**Perform Garbage Collection** remains a separate maintenance action with its own safety checks.
+
 ### 7. Reset
 
 #### Discard existing settings and databases

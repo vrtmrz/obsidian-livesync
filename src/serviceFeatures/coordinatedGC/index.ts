@@ -1,4 +1,5 @@
 import { LOG_LEVEL_VERBOSE, REMOTE_COUCHDB } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import { Semaphore, withSemaphore } from "octagonal-wheels/concurrency/semaphore";
 import { cancelableDelay } from "octagonal-wheels/promises";
 import {
     createServiceFeature,
@@ -14,7 +15,14 @@ import {
     type LocalObservationSequence,
 } from "./deviceObservationIndex";
 
-import { createDeviceSummaryExchange, type ObservedDeviceSummaries } from "./deviceSyncSummaries";
+import {
+    createDeviceSummaryExchange,
+    type DeviceSyncReadmissionScope,
+    type ObservedDeviceSummaries,
+    type VerifiedReadmissionPublication,
+} from "./deviceSyncSummaries";
+
+export type { DeviceSyncReadmissionScope, VerifiedReadmissionPublication } from "./deviceSyncSummaries";
 
 type PreparationHost = NecessaryServices<
     | "database"
@@ -22,6 +30,7 @@ type PreparationHost = NecessaryServices<
     | "replicator"
     | "replication"
     | "setting"
+    | "config"
     | "appLifecycle"
     | "keyValueDB"
     | "path"
@@ -37,15 +46,28 @@ export interface PreparedDeviceObservations extends Pick<DeviceObservationIndex,
 }
 
 export interface DeviceSyncPreparationView {
+    getBackgroundPreparationEnabled(): Promise<boolean>;
+    setBackgroundPreparationEnabled(enabled: boolean): Promise<void>;
     getPrepared(): PreparedDeviceObservations | undefined;
-    getObservedSummaries(): ObservedDeviceSummaries | undefined;
+    /** Apply the admitted publication floor to that device's latest observation. */
+    getObservedSummaries(admitted?: VerifiedReadmissionPublication): ObservedDeviceSummaries | undefined;
+    /** The management caller supplies the durable applied GC generation of the identified local database. */
+    publishForReadmission(scope: DeviceSyncReadmissionScope): Promise<VerifiedReadmissionPublication | undefined>;
 }
+
+type BackgroundPreparation = {
+    controller: AbortController;
+    unobserveStatus: () => void;
+    unobserveChanges?: () => void;
+};
+
+type ObservationData = { databaseId: string; index: DeviceObservationIndex; through?: LocalObservationSequence };
 
 type Session = {
     owner: LiveSyncLocalDB;
-    controller: AbortController;
-    unobserve?: () => void;
-    data?: { databaseId: string; index: DeviceObservationIndex; through?: LocalObservationSequence };
+    background?: BackgroundPreparation;
+    data?: ObservationData;
+    opening?: Promise<ObservationData>;
 };
 
 function localSource(owner: LiveSyncLocalDB): LocalObservationPageSource {
@@ -77,10 +99,14 @@ async function localDatabaseId(owner: LiveSyncLocalDB): Promise<string> {
 
 const COALESCE_MS = 250;
 const LIVE_SUMMARY_INTERVAL_MS = 60_000;
+const BACKGROUND_PREPARATION_KEY = "prepare-garbage-collection-in-background";
 
 export const useCoordinatedGC = createServiceFeature(({ services }: PreparationHost): DeviceSyncPreparationView => {
     const log = createInstanceLogFunction("SF:CoordinatedGC", services.API);
     const provenance = createFileReflectionProvenance(services.keyValueDB, true);
+    const preferenceAccess = Semaphore(1);
+    let preference: { suffix: string; enabled: boolean } | undefined;
+    let readingPreferenceFor: string | undefined;
     let session: Session | undefined;
     let timer: ReturnType<typeof cancelableDelay> | undefined;
     let running = false;
@@ -88,12 +114,15 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
     let suspended = false;
     let unloaded = false;
 
-    function getPrepared(): PreparedDeviceObservations | undefined {
-        const active = session;
-        if (!active?.data || active.data.through === undefined || eligibleOwner() !== active.owner) {
+    function getPrepared(active = session, allowEmptyPrefix = false): PreparedDeviceObservations | undefined {
+        if (!active?.data || session !== active || eligibleOwner() !== active.owner) {
             return;
         }
-        const { databaseId, through, index } = active.data;
+        const { databaseId, index } = active.data;
+        const through = active.data.through ?? (allowEmptyPrefix ? 0 : undefined);
+        if (through === undefined) {
+            return;
+        }
         const checked = async <T>(read: () => Promise<T>): Promise<T> => {
             assertActive(active);
             const value = await read();
@@ -134,14 +163,37 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         const { couchDB, syncStatus } = statistics.value;
         return couchDB?.phase === "continuous" && (syncStatus === "CONNECTED" || syncStatus === "PAUSED");
     };
-    let wasContinuous = false;
-    const onStatus = () => {
-        const connected = continuous();
-        if (connected && !wasContinuous && eligibleOwner()) summaries.request();
-        if (!connected && wasContinuous) summaries.retire();
-        wasContinuous = connected;
-    };
-    statistics.onChanged(onStatus);
+
+    const preferenceScope = () => services.setting.currentSettings().additionalSuffixOfDatabaseName ?? "";
+    const readBackgroundPreparationEnabled = async () =>
+        (await services.config.getValue(BACKGROUND_PREPARATION_KEY, "true")) !== "false";
+    const getBackgroundPreparationEnabled = () => withSemaphore(preferenceAccess, readBackgroundPreparationEnabled);
+    const currentPreference = () => (preference?.suffix === preferenceScope() ? preference.enabled : undefined);
+
+    function readPreference(suffix: string) {
+        if (readingPreferenceFor === suffix) {
+            return;
+        }
+        readingPreferenceFor = suffix;
+        void withSemaphore(preferenceAccess, async () => {
+            if (unloaded || suffix !== preferenceScope() || preference?.suffix === suffix) {
+                return;
+            }
+            const enabled = await readBackgroundPreparationEnabled();
+            if (!unloaded && suffix === preferenceScope()) {
+                preference = { suffix, enabled };
+                request();
+            }
+        })
+            .catch(() => {
+                log("The background Garbage Collection preference could not be read.", LOG_LEVEL_VERBOSE);
+            })
+            .finally(() => {
+                if (readingPreferenceFor === suffix) {
+                    readingPreferenceFor = undefined;
+                }
+            });
+    }
 
     function eligibleOwner() {
         if (unloaded || suspended || !services.database.isDatabaseReady()) {
@@ -153,14 +205,23 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         }
     }
 
-    function retire() {
-        summaries.retire();
-        session?.controller.abort();
-        session?.unobserve?.();
-        session = undefined;
+    function stopPreparing() {
+        const background = session?.background;
+        if (session && background) {
+            session.background = undefined;
+            background.controller.abort();
+            background.unobserveStatus();
+            background.unobserveChanges?.();
+        }
         timer?.cancel();
         timer = undefined;
         pending = false;
+    }
+
+    function retire() {
+        summaries.retire();
+        stopPreparing();
+        session = undefined;
     }
 
     function assertActive(active: Session) {
@@ -169,24 +230,78 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         }
     }
 
-    async function prepare(active: Session) {
-        assertActive(active);
-        active.unobserve ??= active.owner.managers.changeManager.addCallback(() => {
-            request();
-            if (continuous()) summaries.request(LIVE_SUMMARY_INTERVAL_MS);
-        });
-        if (!active.data) {
+    function startPreparing(active: Session) {
+        let wasContinuous = false;
+        const onStatus = () => {
+            if (!canPrepare(active, background)) {
+                return;
+            }
+            const connected = continuous();
+            if (connected && !wasContinuous && getPrepared(active)) {
+                summaries.request();
+            }
+            if (!connected && wasContinuous) {
+                summaries.retireBackground();
+            }
+            wasContinuous = connected;
+        };
+        const background: BackgroundPreparation = {
+            controller: new AbortController(),
+            unobserveStatus: () => statistics.offChanged(onStatus),
+        };
+        active.background = background;
+        statistics.onChanged(onStatus);
+        onStatus();
+    }
+
+    function sessionData(active: Session): Promise<ObservationData> {
+        if (active.data) {
+            return Promise.resolve(active.data);
+        }
+        return (active.opening ??= (async () => {
+            assertActive(active);
             const databaseId = await localDatabaseId(active.owner);
             assertActive(active);
             const index = openDeviceObservationIndex(databaseId, services.keyValueDB);
             const through = await index.readCheckpoint();
             assertActive(active);
-            active.data = { databaseId, index, through };
+            return (active.data = { databaseId, index, through });
+        })().finally(() => {
+            active.opening = undefined;
+        }));
+    }
+
+    function canPrepare(active: Session, background: BackgroundPreparation) {
+        return (
+            session === active &&
+            active.background === background &&
+            currentPreference() === true &&
+            eligibleOwner() === active.owner
+        );
+    }
+
+    async function prepare(active: Session, background: BackgroundPreparation) {
+        if (!canPrepare(active, background)) {
+            return;
         }
-        const { index, through } = active.data;
-        const result = await index.preparePage(localSource(active.owner), through ?? 0, active.controller.signal);
+        background.unobserveChanges ??= active.owner.managers.changeManager.addCallback(() => {
+            if (!canPrepare(active, background)) {
+                return;
+            }
+            request();
+            if (continuous()) summaries.request(LIVE_SUMMARY_INTERVAL_MS);
+        });
+        const data = await sessionData(active);
+        if (!canPrepare(active, background)) {
+            return;
+        }
+        const { index, through } = data;
+        const result = await index.preparePage(localSource(active.owner), through ?? 0, background.controller.signal);
         assertActive(active);
-        active.data.through = result.through;
+        data.through = result.through;
+        if (!canPrepare(active, background)) {
+            return;
+        }
         if (continuous() && through !== result.through) summaries.request(LIVE_SUMMARY_INTERVAL_MS);
         if (result.more) {
             pending = true;
@@ -194,10 +309,11 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
     }
 
     function schedule() {
-        if (running || timer !== undefined || !pending || !session) {
+        const active = session;
+        const background = active?.background;
+        if (running || timer !== undefined || !pending || !active || !background) {
             return;
         }
-        const active = session;
         const delay = cancelableDelay(COALESCE_MS);
         timer = delay;
         void delay.promise.then(async () => {
@@ -208,9 +324,9 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
             pending = false;
             running = true;
             try {
-                await prepare(active);
+                await prepare(active, background);
             } catch {
-                if (session === active) {
+                if (canPrepare(active, background)) {
                     log("Device observations will resume from the last verified position.", LOG_LEVEL_VERBOSE);
                 }
             } finally {
@@ -225,13 +341,37 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         if (owner !== session?.owner) {
             retire();
             if (owner) {
-                session = { owner, controller: new AbortController() };
+                session = { owner };
             }
         }
-        if (session) {
-            pending = true;
-            schedule();
+        const active = session;
+        if (!active) {
+            return;
         }
+        const suffix = preferenceScope();
+        if (preference?.suffix !== suffix) {
+            if (active.background) {
+                stopPreparing();
+                summaries.retireBackground();
+            }
+            readPreference(suffix);
+            return;
+        }
+        if (!preference.enabled) {
+            if (!active.data && !active.opening) {
+                void sessionData(active).catch(() => {
+                    if (session === active) {
+                        log("The verified position for Garbage Collection could not be read.", LOG_LEVEL_VERBOSE);
+                    }
+                });
+            }
+            return;
+        }
+        if (!active.background) {
+            startPreparing(active);
+        }
+        pending = true;
+        schedule();
     }
 
     const requestAndContinue = () => {
@@ -245,7 +385,9 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
     });
     services.replication.onCheckReplicationReady.addHandler(() => {
         request();
-        if (session) summaries.request();
+        if (session?.background) {
+            summaries.request();
+        }
         return Promise.resolve(true);
     });
     services.replication.onFiniteReplicationCompleted.addHandler(requestAndContinue);
@@ -273,10 +415,51 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
     });
     services.appLifecycle.onBeforeUnload.addHandler(() => {
         unloaded = true;
-        statistics.offChanged(onStatus);
         retire();
         return Promise.resolve(true);
     });
 
-    return { getPrepared, getObservedSummaries: summaries.getObserved };
+    return {
+        getBackgroundPreparationEnabled,
+        async setBackgroundPreparationEnabled(enabled) {
+            await withSemaphore(preferenceAccess, async () => {
+                const suffix = preferenceScope();
+                await services.config.setValue(BACKGROUND_PREPARATION_KEY, enabled ? "true" : "false");
+                if (unloaded || suffix !== preferenceScope()) {
+                    return;
+                }
+                preference = { suffix, enabled };
+                if (!enabled) {
+                    stopPreparing();
+                    summaries.retireBackground();
+                }
+                request();
+            });
+        },
+        getPrepared,
+        getObservedSummaries: summaries.getObserved,
+        async publishForReadmission(scope) {
+            const active = session;
+            if (!active) {
+                return;
+            }
+            return await summaries.publishForReadmission(
+                scope,
+                () => assertActive(active),
+                async () => {
+                    const prepared = getPrepared(active);
+                    if (prepared) {
+                        return prepared;
+                    }
+                    const enabled = currentPreference() ?? (await getBackgroundPreparationEnabled());
+                    if (enabled) {
+                        return;
+                    }
+                    await sessionData(active);
+                    // An empty prefix makes no observation claims. Recorded branch anchors still apply.
+                    return getPrepared(active, true);
+                }
+            );
+        },
+    };
 });

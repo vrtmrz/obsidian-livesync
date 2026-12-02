@@ -26,7 +26,13 @@ describe("core feature composition", () => {
         const order: string[] = [];
         const scheduling = {};
         const recovery = createRecoveryView();
-        const preparation = { getPrepared: () => undefined, getObservedSummaries: () => undefined };
+        const preparation = {
+            getBackgroundPreparationEnabled: async () => true,
+            setBackgroundPreparationEnabled: async () => {},
+            getPrepared: () => undefined,
+            getObservedSummaries: () => undefined,
+            publishForReadmission: async () => undefined,
+        };
         vi.mocked(useCoordinatedGC).mockReturnValue(preparation);
         const core = {
             initialiseServiceFeatures: vi.fn(() => {

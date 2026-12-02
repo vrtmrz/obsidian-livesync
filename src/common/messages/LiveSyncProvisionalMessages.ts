@@ -63,6 +63,14 @@ export const liveSyncProvisionalEnglishMessages = {
     "Minimum number of Vault files required for SyncGuard protection to apply.":
         "Minimum number of Vault files required for SyncGuard protection to apply.",
     "Skip stopped Journal and resume": "Skip stopped Journal and resume",
+    "Coordinated garbage collection": "Coordinated garbage collection",
+    "Prepare for garbage collection in the background": "Prepare for garbage collection in the background",
+    "Prepare local observations and exchange Device Sync Summaries for this Vault on this device.":
+        "Prepare local observations and exchange Device Sync Summaries for this Vault on this device.",
+    "Could not save the background garbage collection preference.":
+        "Could not save the background garbage collection preference.",
+    "Could not read the background garbage collection preference.":
+        "Could not read the background garbage collection preference.",
     "Object Storage only. Confirm to skip the currently stopped Journal and resume replication. The confirmation names the exact Journal key and failure stage. Skipping may leave content or history missing; the next Journal failure still stops replication.":
         "Object Storage only. Confirm to skip the currently stopped Journal and resume replication. The confirmation names the exact Journal key and failure stage. Skipping may leave content or history missing; the next Journal failure still stops replication.",
     "Skip and resume": "Skip and resume",

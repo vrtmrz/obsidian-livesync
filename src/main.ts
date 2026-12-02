@@ -61,10 +61,16 @@ import { useStartupLifecycleFeature } from "./serviceFeatures/startupLifecycle";
 import { useJoinedDevicesFeature } from "./serviceFeatures/useJoinedDevices";
 import { useDatabaseDiagnosticsFeature } from "./serviceFeatures/useDatabaseDiagnostics";
 import { useDatabaseConnectionRecovery } from "./serviceFeatures/databaseConnectionRecovery";
+import type { DeviceSyncPreparationView } from "./serviceFeatures/coordinatedGC";
 export type LiveSyncCore = LiveSyncBaseCore<ObsidianServiceContext, LiveSyncCommands>;
 export default class ObsidianLiveSyncPlugin extends Plugin {
     core: LiveSyncCore;
     #readPendingContinuousStart?: ReplicationSchedulingViews["readPendingContinuousStart"];
+    #deviceSyncPreparation!: DeviceSyncPreparationView;
+
+    get deviceSyncPreparation() {
+        return this.#deviceSyncPreparation;
+    }
 
     /** Network failure awaiting a CouchDB LiveSync start in this Vault, if any. */
     get pendingContinuousStart() {
@@ -198,6 +204,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             },
             (core, coreFeatureViews) => {
                 this.#readPendingContinuousStart = coreFeatureViews.readPendingContinuousStart;
+                this.#deviceSyncPreparation = coreFeatureViews.deviceSyncPreparation;
                 useReflectionRecoveryReview(core, coreFeatureViews.reflectionRecovery, serviceHub.context.noticeGroups);
                 //TODO Fix: useXXXX
                 const featuresInitialiser = enableI18nFeature;

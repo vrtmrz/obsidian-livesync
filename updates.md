@@ -12,6 +12,10 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Added
+
+- Each device can choose whether to prepare for coordinated garbage collection on CouchDB. Under **Maintenance**, turning off **Prepare for garbage collection in the background** pauses the local index and Device Sync Summary exchanges for this Vault. The setting defaults to on, and preparation resumes from the last verified position when enabled again.
+
 ## 1.0.53
 
 30th November, 2026

@@ -4,6 +4,9 @@ const maintenanceHarness = vi.hoisted(() => ({
     createdSettings: [] as Array<{
         name: string;
         click?: () => Promise<void>;
+        change?: (value: boolean) => Promise<void>;
+        value?: boolean;
+        disabled?: boolean;
         toggleKey?: string;
         onUpdate?: () => { visibility?: boolean };
     }>,
@@ -62,6 +65,9 @@ vi.mock("./LiveSyncSetting.ts", () => ({
     LiveSyncSetting: class {
         name = "";
         click?: () => Promise<void>;
+        change?: (value: boolean) => Promise<void>;
+        value?: boolean;
+        disabled?: boolean;
         toggleKey?: string;
         onUpdate?: () => { visibility?: boolean };
 
@@ -88,11 +94,27 @@ vi.mock("./LiveSyncSetting.ts", () => ({
             return this;
         }
 
+        addToggle(callback: (toggle: this) => void) {
+            callback(this);
+            return this;
+        }
+
+        setValue(value: boolean) {
+            this.value = value;
+            return this;
+        }
+
+        onChange(callback: (value: boolean) => Promise<void>) {
+            this.change = callback;
+            return this;
+        }
+
         setButtonText() {
             return this;
         }
 
-        setDisabled() {
+        setDisabled(disabled: boolean) {
+            this.disabled = disabled;
             return this;
         }
 
@@ -174,6 +196,47 @@ function createSyncingPane(replicator: unknown, askYesNoDialog: AskYesNoDialog =
 }
 
 describe("paneMaintenance", () => {
+    it("loads and saves the device-local background garbage collection preference", async () => {
+        const getBackgroundPreparationEnabled = vi.fn(async () => false);
+        const setBackgroundPreparationEnabled = vi.fn<(value: boolean) => Promise<void>>().mockResolvedValue(undefined);
+        const host = {
+            plugin: { deviceSyncPreparation: { getBackgroundPreparationEnabled, setBackgroundPreparationEnabled } },
+            createEl: vi.fn(),
+            onlyOnCouchDB: vi.fn(),
+        };
+        const addPanel = vi.fn((_parent: HTMLElement, heading: string) => ({
+            then(callback: (paneEl: HTMLElement) => void) {
+                if (heading === "Coordinated garbage collection") {
+                    callback({} as HTMLElement);
+                }
+                return Promise.resolve();
+            },
+        }));
+
+        paneMaintenance.call(host as never, {} as HTMLElement, { addPanel } as never);
+        expect(addPanel).toHaveBeenCalledWith(
+            expect.anything(),
+            "Coordinated garbage collection",
+            expect.any(Function),
+            host.onlyOnCouchDB
+        );
+        const setting = maintenanceHarness.createdSettings.find(
+            ({ name }) => name === "Prepare for garbage collection in the background"
+        );
+        expect(setting?.disabled).toBe(true);
+        await vi.waitFor(() => expect(setting).toMatchObject({ value: false, disabled: false }));
+        await setting?.change?.(true);
+        expect(setBackgroundPreparationEnabled).toHaveBeenCalledExactlyOnceWith(true);
+
+        setBackgroundPreparationEnabled.mockRejectedValueOnce(new Error("storage unavailable"));
+        await setting?.change?.(false);
+        expect(setting).toMatchObject({ value: true, disabled: false });
+        expect(maintenanceHarness.logger).toHaveBeenCalledWith(
+            "Could not save the background garbage collection preference.",
+            "notice"
+        );
+    });
+
     it("does not announce success when the remote wipe reports failure", async () => {
         const updateCheckPointInfo = vi.fn(async () => undefined);
         const resetRemoteBucket = vi.fn(async () => false);

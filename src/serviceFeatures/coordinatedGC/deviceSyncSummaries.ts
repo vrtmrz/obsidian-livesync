@@ -1,5 +1,6 @@
 import {
     publishDeviceSyncSummary,
+    publishDeviceSyncSummaryForReadmission,
     readDeviceSyncSummaries,
     REMOTE_RESOURCE_KINDS,
     type DeviceSyncSummaryEvidence,
@@ -10,8 +11,10 @@ import {
 } from "@vrtmrz/livesync-commonlib/replication";
 import type { RemoteDBSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { IReplicatorService } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
+import { Semaphore, withSemaphore } from "octagonal-wheels/concurrency/semaphore";
 import { cancelableDelay } from "octagonal-wheels/promises";
 import { getCouchDBReplicatorConfigurationIdentity } from "@/common/core/replication/configurationIdentity";
+import { withOwnedRemoteResource } from "@/common/core/replication/ownedRemoteResource";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
 import type { PreparedDeviceObservations } from "./index";
 
@@ -20,14 +23,25 @@ export type ObservedDeviceSummaries = {
     readonly participants: readonly DeviceSyncSummaryParticipant[];
 };
 
-async function prepareSummary(view: PreparedDeviceObservations): Promise<DeviceSyncSummaryEvidence> {
+export type DeviceSyncReadmissionScope = {
+    readonly databaseId: string;
+    readonly remoteId: string;
+    readonly deviceId: string;
+    readonly lastAppliedGC: number;
+};
+
+export type VerifiedReadmissionPublication = DeviceSyncReadmissionScope & Readonly<DeviceSyncSummaryFingerprint>;
+
+async function prepareSummary(
+    view: PreparedDeviceObservations
+): Promise<Omit<DeviceSyncSummaryEvidence, "lastAppliedGC">> {
     const anchors: DeviceSyncSummaryEvidence["anchors"][number][] = [];
     for await (const anchor of view.branchAnchors()) {
         const observation = await view.readDocument(anchor.id);
         const exact = observation?.kind === "metadata" && observation.revisions.find(({ rev }) => rev === anchor.rev);
         anchors.push(exact ? { ...anchor, chunkIds: exact.chunkIds } : anchor);
     }
-    return { databaseId: view.databaseId, through: view.through, lastAppliedGC: null, anchors };
+    return { databaseId: view.databaseId, through: view.through, anchors };
 }
 
 // Reuse the owner's verified reads during this exchange. A page PUT must be verified against the remote.
@@ -62,6 +76,17 @@ function bindStore(store: DeviceSyncSummaryStore, check: () => void): DeviceSync
     };
 }
 
+function openSummaryIndex(storage: FileReflectionProvenanceStoreFactory) {
+    return storage.openSimpleStore<Record<string, DeviceSyncSummaryFingerprint>>("gc-summary-observers-v1");
+}
+
+function summaryIndexKey(
+    databaseId: string,
+    { remoteId, deviceId }: Pick<DeviceSyncSummarySession, "remoteId" | "deviceId">
+) {
+    return JSON.stringify([databaseId, remoteId, deviceId]);
+}
+
 export async function exchangeDeviceSyncSummaries(
     remote: DeviceSyncSummarySession,
     view: PreparedDeviceObservations,
@@ -70,13 +95,17 @@ export async function exchangeDeviceSyncSummaries(
 ): Promise<ObservedDeviceSummaries> {
     check();
     const session = { ...remote, store: bindStore(remote.store, check) };
-    const indexes = storage.openSimpleStore<Record<string, DeviceSyncSummaryFingerprint>>("gc-summary-observers-v1");
-    const key = JSON.stringify([view.databaseId, remote.remoteId, remote.deviceId]);
+    const indexes = openSummaryIndex(storage);
+    const key = summaryIndexKey(view.databaseId, remote);
     const previous = (await indexes.get(key)) ?? {};
     const evidence = await prepareSummary(view);
     check();
     const next = new Map(Object.entries(previous));
-    const own = await publishDeviceSyncSummary(session, evidence, next.get(session.deviceId));
+    const own = await publishDeviceSyncSummary(
+        session,
+        { ...evidence, lastAppliedGC: null },
+        next.get(session.deviceId)
+    );
     if (own) next.set(session.deviceId, own);
     const reports = await readDeviceSyncSummaries(session, Object.fromEntries(next));
     check();
@@ -110,6 +139,47 @@ export async function exchangeDeviceSyncSummaries(
     return { remoteId: remote.remoteId, participants };
 }
 
+async function publishReadmissionSummary(
+    remote: DeviceSyncSummarySession,
+    view: PreparedDeviceObservations,
+    scope: DeviceSyncReadmissionScope,
+    storage: FileReflectionProvenanceStoreFactory,
+    check: () => void
+): Promise<VerifiedReadmissionPublication | undefined> {
+    if (remote.remoteId !== scope.remoteId || remote.deviceId !== scope.deviceId) {
+        return;
+    }
+    const indexes = openSummaryIndex(storage);
+    const key = summaryIndexKey(view.databaseId, remote);
+    const previous = (await indexes.get(key)) ?? {};
+    const evidence = await prepareSummary(view);
+    check();
+    const own = await publishDeviceSyncSummaryForReadmission(
+        remote,
+        { ...evidence, lastAppliedGC: scope.lastAppliedGC },
+        Object.prototype.hasOwnProperty.call(previous, scope.deviceId) ? previous[scope.deviceId] : undefined,
+        check
+    );
+    check();
+    if (!own || own.databaseId !== scope.databaseId) {
+        return;
+    }
+    await indexes.set(key, { ...previous, [scope.deviceId]: own });
+    check();
+    return { ...scope, ...own };
+}
+
+function meetsAdmissionFloor(report: DeviceSyncSummaryParticipant, floor: VerifiedReadmissionPublication): boolean {
+    return (
+        report.status === "verified" &&
+        report.databaseId === floor.databaseId &&
+        report.evidence.lastAppliedGC !== null &&
+        report.evidence.lastAppliedGC >= floor.lastAppliedGC &&
+        (report.publication > floor.publication ||
+            (report.publication === floor.publication && report.fingerprint === floor.fingerprint))
+    );
+}
+
 export function createDeviceSummaryExchange(
     getPrepared: () => PreparedDeviceObservations | undefined,
     settings: () => RemoteDBSettings,
@@ -117,49 +187,136 @@ export function createDeviceSummaryExchange(
     storage: FileReflectionProvenanceStoreFactory,
     failed: () => void
 ) {
+    const publishing = Semaphore(1);
     let retired = 0;
+    let backgroundEpoch = 0;
     let running = false;
     let pending = false;
     let timer: ReturnType<typeof cancelableDelay> | undefined;
     let observed: ObservedDeviceSummaries | undefined;
 
-    async function run() {
-        if (running || !pending || timer !== undefined) return;
-        pending = false;
-        const view = getPrepared();
-        if (!view) return;
+    function captureConnection(checkCurrent: () => void) {
         const epoch = retired;
         const snapshot = { ...settings() };
         const identity = getCouchDBReplicatorConfigurationIdentity(snapshot);
-        function check() {
-            if (epoch !== retired || getCouchDBReplicatorConfigurationIdentity(settings()) !== identity) {
-                throw new Error("Device Sync Summary exchange retired");
-            }
+        return {
+            snapshot,
+            check: () => {
+                checkCurrent();
+                if (epoch !== retired || getCouchDBReplicatorConfigurationIdentity(settings()) !== identity) {
+                    throw new Error("Device Sync Summary exchange retired");
+                }
+            },
+        };
+    }
+
+    async function withSummarySession<T>(
+        { snapshot, check }: ReturnType<typeof captureConnection>,
+        use: (remote: DeviceSyncSummarySession) => Promise<T>
+    ): Promise<T | undefined> {
+        check();
+        const resource = await replicator.createRemoteResource(REMOTE_RESOURCE_KINDS.DEVICE_SYNC_SUMMARIES, snapshot);
+        if (!resource) {
+            return;
         }
-        running = true;
-        observed = undefined;
-        try {
-            const resource = await replicator.createRemoteResource(
-                REMOTE_RESOURCE_KINDS.DEVICE_SYNC_SUMMARIES,
-                snapshot
-            );
-            if (!resource) return;
-            try {
+        return await withOwnedRemoteResource(resource, (owned) => {
+            check();
+            return owned.withSession((remote) => {
                 check();
-                const result = await resource.withSession((remote) =>
-                    exchangeDeviceSyncSummaries(remote, view, storage, check)
-                );
-                check();
-                observed = result;
-            } finally {
-                await resource.dispose();
+                return use(remote);
+            });
+        });
+    }
+
+    async function run() {
+        if (running || !pending || timer !== undefined) {
+            return;
+        }
+        pending = false;
+        const epoch = backgroundEpoch;
+        const connection = captureConnection(() => {
+            if (epoch !== backgroundEpoch) {
+                throw new Error("Background Device Sync Summary exchange retired");
             }
+        });
+        running = true;
+        try {
+            await withSemaphore(publishing, async () => {
+                connection.check();
+                const view = getPrepared();
+                if (!view) {
+                    return;
+                }
+                observed = undefined;
+                const result = await withSummarySession(connection, (remote) =>
+                    exchangeDeviceSyncSummaries(remote, view, storage, connection.check)
+                );
+                connection.check();
+                observed = result;
+            });
         } catch {
-            if (retired === epoch) failed();
+            if (backgroundEpoch === epoch) {
+                failed();
+            }
         } finally {
             running = false;
             void run();
         }
+    }
+
+    async function publishForReadmission(
+        request: DeviceSyncReadmissionScope,
+        checkCurrent: () => void,
+        getReadmissionView: () => Promise<PreparedDeviceObservations | undefined>
+    ): Promise<VerifiedReadmissionPublication | undefined> {
+        const scope = { ...request };
+        if (!Number.isSafeInteger(scope.lastAppliedGC) || scope.lastAppliedGC < 0) {
+            return;
+        }
+        try {
+            const connection = captureConnection(checkCurrent);
+            const receipt = await withSemaphore(publishing, async () => {
+                connection.check();
+                const view = await getReadmissionView();
+                connection.check();
+                if (!view || view.databaseId !== scope.databaseId) {
+                    return;
+                }
+                return await withSummarySession(connection, (remote) =>
+                    publishReadmissionSummary(remote, view, scope, storage, connection.check)
+                );
+            });
+            connection.check();
+            return receipt;
+        } catch {
+            return;
+        }
+    }
+
+    function retireBackground() {
+        backgroundEpoch++;
+        timer?.cancel();
+        timer = undefined;
+        pending = false;
+        observed = undefined;
+    }
+
+    function getObserved(admitted?: VerifiedReadmissionPublication): ObservedDeviceSummaries | undefined {
+        if (!admitted || !observed) {
+            return observed;
+        }
+        if (observed.remoteId !== admitted.remoteId) {
+            return;
+        }
+        return {
+            ...observed,
+            participants: observed.participants.map<DeviceSyncSummaryParticipant>((report) => {
+                if (report.deviceId === admitted.deviceId && !meetsAdmissionFloor(report, admitted)) {
+                    return { status: "unknown", deviceId: report.deviceId };
+                }
+                return report;
+            }),
+        };
     }
 
     return {
@@ -182,11 +339,10 @@ export function createDeviceSummaryExchange(
         },
         retire() {
             retired++;
-            timer?.cancel();
-            timer = undefined;
-            pending = false;
-            observed = undefined;
+            retireBackground();
         },
-        getObserved: () => observed,
+        retireBackground,
+        getObserved,
+        publishForReadmission,
     };
 }
