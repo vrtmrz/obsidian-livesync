@@ -18,6 +18,7 @@ import {
     hiddenFilesProcessingCount,
 } from "@vrtmrz/livesync-commonlib/compat/mock_and_interop/stores";
 import type { LiveSyncCore } from "@/main.ts";
+import type { DatabaseUse } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
 import { holdsDatabaseWhenHidden } from "@/serviceFeatures/databaseConnectionRecovery";
 import { compatGlobal } from "@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions";
 import { NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
@@ -41,7 +42,7 @@ type CodeMirrorAdapter = {
 
 type DatabaseVisibilityResume = {
     readonly check: Promise<boolean>;
-    readonly generation: number;
+    readonly databaseUse: DatabaseUse;
     /** Set before flushing file events so only one handler resumes the application for this transition. */
     lifecycleClaimed: boolean;
 };
@@ -136,7 +137,7 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
     hasFocus = true;
     isLastHidden = false;
     private databaseVisibilityState?: "hidden" | DatabaseVisibilityResume;
-    private recoverySuspensionGeneration?: number;
+    private recoverySuspensionUse?: DatabaseUse;
     private boundedActivityEndHandler?: (value: { readonly value: number }) => unknown;
     private deferredBoundedLifecycle?: "suspend-if-hidden" | "restart-continuous-if-visible";
 
@@ -144,16 +145,18 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
         const { context, appLifecycle } = this.services;
         const stopObservingRecoverySuspensions = context.events.onEvent(
             EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED,
-            (generation) => {
-                this.recoverySuspensionGeneration = generation;
+            (databaseUse) => {
+                if (databaseUse.isCurrent()) {
+                    this.recoverySuspensionUse = databaseUse;
+                }
             }
         );
         const stopObservingResuming = appLifecycle.onResuming.addHandler(() => {
-            this.recoverySuspensionGeneration = undefined;
+            this.recoverySuspensionUse = undefined;
             return Promise.resolve(true);
         }, -100);
         this.services.API.registerCleanup(() => {
-            this.recoverySuspensionGeneration = undefined;
+            this.recoverySuspensionUse = undefined;
             stopObservingRecoverySuspensions();
             stopObservingResuming();
         });
@@ -228,11 +231,11 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
         if (!context.isHostActive()) {
             if (this.databaseVisibilityState !== "hidden") {
                 this.databaseVisibilityState = "hidden";
-                database.holdForUse();
+                database.databaseUse.hold();
             }
         } else if (this.databaseVisibilityState === "hidden") {
             this.databaseVisibilityState = {
-                generation: database.databaseUseGeneration,
+                databaseUse: database.databaseUse.capture(),
                 check: databaseEvents.onBeforeDatabaseResume(),
                 lifecycleClaimed: false,
             };
@@ -276,7 +279,7 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
             databaseResume === undefined ||
             (this.databaseVisibilityState === databaseResume &&
                 this.services.context.isHostActive() &&
-                this.services.database.databaseUseGeneration === databaseResume.generation);
+                databaseResume.databaseUse.isCurrent());
         if (databaseResume) {
             const databaseReady = await databaseResume.check;
             if (!databaseReady) return;
@@ -286,7 +289,7 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
         }
         // Recovery can request suspension even when a short hide never reached the debounced handler.
         const recoverySuspensionRequested =
-            databaseResume !== undefined && this.recoverySuspensionGeneration === databaseResume.generation;
+            databaseResume !== undefined && this.recoverySuspensionUse === databaseResume.databaseUse;
         if (!recoverySuspensionRequested) {
             if (this.isLastHidden && !this.hasFocus) return;
             if (this.isLastHidden === isHidden) return;

@@ -1,5 +1,6 @@
 import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
+import type { DatabaseUse } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
 import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "octagonal-wheels/common/logger";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
 import { EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED } from "@/common/events";
@@ -10,6 +11,7 @@ type RecoveryHost = NecessaryServices<
 >;
 
 type RecoveryAttempt = {
+    readonly databaseUse: DatabaseUse;
     readonly resumeReplication: boolean;
     readonly databaseOnly: boolean;
     readonly isCurrent: () => boolean;
@@ -205,14 +207,11 @@ async function replaceLostDatabase(
 }
 
 async function pauseForReplacement(context: DatabaseConnectionRecoveryContext, attempt: RecoveryAttempt) {
-    const { appLifecycle, database, replicator } = context.services;
+    const { appLifecycle, replicator } = context.services;
     context.paused = true;
     const dispatchedWork = context.dispatch.pauseDispatch();
     if (holdsDatabaseWhenHidden(context.services)) {
-        context.services.context.events.emitEvent(
-            EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED,
-            database.databaseUseGeneration
-        );
+        context.services.context.events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, attempt.databaseUse);
     }
     const suspended = await appLifecycle.onSuspending();
     const retired = attempt.isCurrent() && (await replicator.onCloseActiveReplication());
@@ -233,6 +232,7 @@ export function requestDatabaseConnectionRecovery(
         return context.running;
     }
     const attempt: RecoveryAttempt = {
+        databaseUse: context.services.database.databaseUse.capture(),
         resumeReplication,
         // Start-up flushes file events after its first Vault scan. That scan needs only the physical connection here.
         databaseOnly: isCurrentUseCheck !== undefined && !context.services.appLifecycle.isReady(),
@@ -259,7 +259,7 @@ function resetRecoveryAttempt(context: DatabaseConnectionRecoveryContext): void 
 }
 
 function requestDatabaseUseCheck(context: DatabaseConnectionRecoveryContext, source: "foreground" | "operation") {
-    return context.services.database.resumeForUse(async (isCurrent) => {
+    return context.services.database.databaseUse.resume(async (isCurrent) => {
         // A later foreground may need its own probe while obsolete recovery is still draining.
         // Let that work settle before sharing connection replacement or dispatch state again.
         if (context.running) {
@@ -295,7 +295,7 @@ async function handleLocalDatabaseError(
     }
     if (holdsDatabaseWhenHidden(context.services)) {
         if (!context.isHostActive()) {
-            context.services.database.holdForUse();
+            context.services.database.databaseUse.hold();
             return false;
         }
         return await requestDatabaseUseCheck(context, "operation");
@@ -306,7 +306,7 @@ async function handleLocalDatabaseError(
 function handleBeforeUnload(context: DatabaseConnectionRecoveryContext): Promise<boolean> {
     context.stopping = true;
     if (holdsDatabaseWhenHidden(context.services)) {
-        context.services.database.stopForUse();
+        context.services.database.databaseUse.stop();
     }
     // Existing shutdown flush must be allowed to settle and retain failed operations.
     if (context.paused) {

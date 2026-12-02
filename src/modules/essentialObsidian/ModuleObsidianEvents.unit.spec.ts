@@ -8,6 +8,7 @@ import { LOG_LEVEL_NOTICE } from "octagonal-wheels/common/logger";
 import { createLiveSyncEventHub } from "@vrtmrz/livesync-commonlib/context";
 import { bailFirstFailureFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/HandlerUtils";
 import { EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED } from "@/common/events";
+import type { DatabaseUse } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
 
 type SetupOptions = {
     settings?: Partial<typeof DEFAULT_SETTINGS>;
@@ -36,7 +37,16 @@ function setup(opts: SetupOptions) {
     };
     const fileProcessing = { commitPendingFileEvents: vi.fn(async () => true) };
     const databaseEvents = { onBeforeDatabaseResume: vi.fn(async () => true) };
-    const database = { holdForUse: vi.fn(), databaseUseGeneration: 0 };
+    let selection: DatabaseUse;
+    const switchDatabase = () => {
+        const databaseUse: DatabaseUse = {
+            isCurrent: () => selection === databaseUse,
+            runWhenReady: async (operation) => ({ ready: true, value: await operation() }),
+        };
+        selection = databaseUse;
+    };
+    switchDatabase();
+    const database = { databaseUse: { hold: vi.fn(), capture: () => selection } };
     const replication = { replicateUnattendedByEvent: vi.fn(async () => undefined) };
     const conflict = { queueCheckForIfOpen: vi.fn(async () => undefined) };
     const boundedRemoteActivityCount = reactiveSource(0);
@@ -97,6 +107,7 @@ function setup(opts: SetupOptions) {
         fileProcessing,
         databaseEvents,
         database,
+        switchDatabase,
         document,
         domEvents,
         events,
@@ -123,7 +134,7 @@ describe("iOS database access on document visibility changes", () => {
             isReady: false,
         });
         module.registerWatchEvents();
-        expect(database.holdForUse).toHaveBeenCalledOnce();
+        expect(database.databaseUse.hold).toHaveBeenCalledOnce();
         expect(databaseEvents.onBeforeDatabaseResume).not.toHaveBeenCalled();
 
         document.hidden = false;
@@ -143,11 +154,11 @@ describe("iOS database access on document visibility changes", () => {
         });
         module.registerWatchEvents();
         domEvents.get("blur")!();
-        expect(database.holdForUse).not.toHaveBeenCalled();
+        expect(database.databaseUse.hold).not.toHaveBeenCalled();
         document.hidden = true;
         domEvents.get("visibilitychange")!();
         domEvents.get("visibilitychange")!();
-        expect(database.holdForUse).toHaveBeenCalledOnce();
+        expect(database.databaseUse.hold).toHaveBeenCalledOnce();
         await vi.advanceTimersByTimeAsync(100);
 
         const check = promiseWithResolvers<boolean>();
@@ -176,11 +187,11 @@ describe("iOS database access on document visibility changes", () => {
         document.hidden = false;
         domEvents.get("visibilitychange")!();
         await vi.advanceTimersByTimeAsync(100);
-        expect(database.holdForUse).not.toHaveBeenCalled();
+        expect(database.databaseUse.hold).not.toHaveBeenCalled();
         expect(databaseEvents.onBeforeDatabaseResume).not.toHaveBeenCalled();
     });
 
-    it.each(["quick", "bounded", "manually suspended"] as const)(
+    it.each(["quick", "bounded", "manually suspended", "superseded request"] as const)(
         "handles replication paused by iOS recovery after a %s hide",
         async (mode) => {
             vi.useFakeTimers();
@@ -188,6 +199,7 @@ describe("iOS database access on document visibility changes", () => {
                 module,
                 events,
                 database,
+                switchDatabase,
                 document,
                 domEvents,
                 appLifecycle,
@@ -204,8 +216,15 @@ describe("iOS database access on document visibility changes", () => {
                 await vi.advanceTimersByTimeAsync(100);
             }
             expect(appLifecycle.onSuspending).not.toHaveBeenCalled();
+            const previousDatabaseUse = database.databaseUse.capture();
+            if (mode === "superseded request") {
+                switchDatabase();
+            }
             databaseEvents.onBeforeDatabaseResume.mockImplementationOnce(async () => {
-                events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, database.databaseUseGeneration);
+                events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, database.databaseUse.capture());
+                if (mode === "superseded request") {
+                    events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, previousDatabaseUse);
+                }
                 return await appLifecycle.onSuspending();
             });
 
@@ -232,17 +251,19 @@ describe("iOS database access on document visibility changes", () => {
     it.each(["settings", "previous database"] as const)(
         "leaves replication suspended on a short hide and return after a suspension for %s",
         async (mode) => {
-            const { module, events, database, appLifecycle, document, domEvents } = setup({
+            const { module, events, database, switchDatabase, appLifecycle, document, domEvents } = setup({
                 hidden: false,
                 platform: "ios",
             });
             module.registerWatchEvents();
 
             if (mode === "previous database") {
-                events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, database.databaseUseGeneration);
+                events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, database.databaseUse.capture());
             }
             await appLifecycle.onSuspending();
-            if (mode === "previous database") database.databaseUseGeneration++;
+            if (mode === "previous database") {
+                switchDatabase();
+            }
             document.hidden = true;
             domEvents.get("visibilitychange")!();
             document.hidden = false;
@@ -255,7 +276,7 @@ describe("iOS database access on document visibility changes", () => {
     );
 
     it("stops receiving recovery suspension requests when the plug-in unloads", async () => {
-        const { module, events, document, domEvents, cleanups, appLifecycle } = setup({
+        const { module, events, database, document, domEvents, cleanups, appLifecycle } = setup({
             hidden: true,
             platform: "ios",
         });
@@ -264,7 +285,7 @@ describe("iOS database access on document visibility changes", () => {
 
         document.hidden = false;
         domEvents.get("visibilitychange")!();
-        events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, 0);
+        events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, database.databaseUse.capture());
         await module.watchWindowVisibilityAsync();
 
         expect(appLifecycle.onResuming).not.toHaveBeenCalled();
