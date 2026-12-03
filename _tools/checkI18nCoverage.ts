@@ -3,7 +3,7 @@ import { parse } from "yaml";
 import {
     liveSyncProvisionalEnglishMessages,
     liveSyncProvisionalJapaneseMessages,
-} from "@/common/messages/LiveSyncProvisionalMessages.ts";
+} from "../src/common/messages/LiveSyncProvisionalMessages.ts";
 import { objectToDotted } from "./messagelib.ts";
 
 const fsPromises = process.getBuiltinModule("node:fs/promises");

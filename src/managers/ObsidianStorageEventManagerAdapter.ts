@@ -1,4 +1,5 @@
 import { TFile, TFolder } from "@/deps";
+import { storageEventSnapshotKey } from "./storageEventSnapshot";
 import type { FilePath, UXFileInfoStub, UXInternalFileInfoStub } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { FileEventItem } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { IStorageEventManagerAdapter } from "@vrtmrz/livesync-commonlib/compat/managers/adapters";
@@ -9,6 +10,7 @@ import type {
     IStorageEventStatusAdapter,
     IStorageEventConverterAdapter,
     IStorageEventWatchHandlers,
+    PendingStorageEventStore,
 } from "@vrtmrz/livesync-commonlib/compat/managers/adapters";
 import type { FileEventItemSentinel } from "@vrtmrz/livesync-commonlib/compat/managers/StorageEventManager";
 import type ObsidianLiveSyncPlugin from "@/main";
@@ -48,12 +50,12 @@ class ObsidianPersistenceAdapter implements IStorageEventPersistenceAdapter {
     constructor(private core: LiveSyncCore) {}
 
     async saveSnapshot(snapshot: (FileEventItem | FileEventItemSentinel)[]): Promise<void> {
-        await this.core.kvDB.set("storage-event-manager-snapshot", snapshot);
+        await this.core.kvDB.set(storageEventSnapshotKey, snapshot);
     }
 
     async loadSnapshot(): Promise<(FileEventItem | FileEventItemSentinel)[] | null> {
         const snapShot = await this.core.kvDB.get<(FileEventItem | FileEventItemSentinel)[]>(
-            "storage-event-manager-snapshot"
+            storageEventSnapshotKey
         );
         return snapShot;
     }
@@ -127,7 +129,12 @@ export class ObsidianStorageEventManagerAdapter implements IStorageEventManagerA
     readonly status: ObsidianStatusAdapter;
     readonly converter: ObsidianConverterAdapter;
 
-    constructor(plugin: ObsidianLiveSyncPlugin, core: LiveSyncCore, fileProcessing: FileProcessingService) {
+    constructor(
+        plugin: ObsidianLiveSyncPlugin,
+        core: LiveSyncCore,
+        fileProcessing: FileProcessingService,
+        readonly pendingEventStore: PendingStorageEventStore
+    ) {
         this.typeGuard = new ObsidianTypeGuardAdapter();
         this.persistence = new ObsidianPersistenceAdapter(core);
         this.watch = new ObsidianWatchAdapter(plugin);

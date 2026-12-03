@@ -42,7 +42,7 @@ export async function createOptionalFileSyncDatabase() {
         pluginSyncExtendedSetting: {},
     };
     const services = {
-        API: { addLog: vi.fn(), getSystemConfigDir: () => ".obsidian" },
+        API: { addLog: vi.fn(), getAppID: () => name, getSystemConfigDir: () => ".obsidian" },
         setting: { currentSettings: () => settings, getDeviceAndVaultName: () => "device" },
         path: {
             path2id: async (path: string) => path,

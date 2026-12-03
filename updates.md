@@ -14,16 +14,100 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ### Improved
 
-- When we add a device, we can review which automatic synchronisation settings Fetch disables and how to re-enable them after reviewing the Vault. The confirmation appears before we choose to restart. (#1367)
+- Traditional Chinese throughout settings, setup, and database recovery ([PR #1376](https://github.com/vrtmrz/obsidian-livesync/pull/1376))
+    - When **Display Language** is unset, the plug-in selects Traditional Chinese if Obsidian uses it.
 
-- When CouchDB Fetch stops on a file body or chunk marked as encrypted in an unsupported format, the CLI and Obsidian explain how to rebuild the remote from another device and retry Fetch. (#1365)
+### Acknowledgements
 
-- Splitting large files with V3 Rabin-Karp chunking uses less input-buffer memory by reading Blobs in blocks of up to 1 MiB as Chunks are produced, rather than loading the entire Blob into memory at once.
-    - Small files which fit within one block are read directly without creating a block iterator, and prepared Chunk batches pass straight to the writer without an extra array copy.
+- Thank you, @nimula, for completing the Traditional Chinese localisation.
+
+## 1.0.53
+
+30th November, 2026
+
+### Known issue
+
+- Files from outside the Vault can enter synchronisation ([#1390](https://github.com/vrtmrz/obsidian-livesync/issues/1390))
+    - When we edit a file from outside the Vault in Obsidian, LiveSync can save its contents as a `file:` record in the local database.
+    - **Workaround.** On each device, open **Selector** → **Normal Files** → **Non-Synchronising files**, add `^[Ff][Ii][Ll][Ee]:` as a separate pattern, and select **Apply**.
+    - This should exclude matching paths from new local database writes and normal Vault reflection on that device. Existing records remain in the database and may still be uploaded during later synchronisation.
+
+### Fixed
+
+- Choosing which filename to keep after a case-only rename conflict ([PR #1395](https://github.com/vrtmrz/obsidian-livesync/pull/1395), [#1378](https://github.com/vrtmrz/obsidian-livesync/issues/1378))
+    - The dialogue shows the recorded spelling beside each revision. Choose a revision to keep its filename and content together.
+    - When two text versions in the same folder have different content, select **Concat both as…** to choose the filename for the combined text.
+    - If the filename chosen with **Concat both as…** now points to a different file, both versions stay available for review.
+    - Automatic merges and **Concat both** keep the combined text in the original file when an earlier spelling now points to a different file. Both versions stay available if sync exclusions prevent saving.
+
+- Saving the selected CSS snippet in Customisation Sync ([PR #1394](https://github.com/vrtmrz/obsidian-livesync/pull/1394))
+    - **Use Local** and the other device's button save the selected version, including an empty snippet. **Cancel** keeps the file as it was.
+
+- Applying a theme or plug-in file set from one device ([PR #1394](https://github.com/vrtmrz/obsidian-livesync/pull/1394))
+    - Select the source device and choose **✓** to apply its saved set. This keeps files such as a plug-in's script and manifest from the same device. Binary files keep their original bytes, and files found only on the receiving device stay in place.
+    - Individual JSON settings, including a plug-in's `data.json`, can still be compared and merged.
+
+- Fly.io deployment continues when a region is specified before running `deploy-server.sh`. ([PR #1386](https://github.com/vrtmrz/obsidian-livesync/pull/1386))
+
+### Improved
+
+- Fewer repeated writes during bursts of local file changes in Obsidian ([PR #1395](https://github.com/vrtmrz/obsidian-livesync/pull/1395), [#1380](https://github.com/vrtmrz/obsidian-livesync/issues/1380))
+    - When a group of changes cannot be queued, LiveSync reports it and later changes can still synchronise.
+    - Once file activity settles, restart Obsidian for its usual Vault scan, or run **Scan storage and database again** with advanced features enabled. If a rename was missed, check both filenames after scanning. The old name may reappear if its deletion could not be established.
+
+- Applying a new **Database suffix** restarts Obsidian before LiveSync opens the selected local database. ([PR #1395](https://github.com/vrtmrz/obsidian-livesync/pull/1395))
+
+### CLI
+
+- Resolve a conflict between a deletion and an edit. `info` marks the deletion and `resolve` accepts either revision. ([PR #1395](https://github.com/vrtmrz/obsidian-livesync/pull/1395))
+
+### Acknowledgements
+
+- Thank you, @caioniehues, for the Fly.io deployment fix.
+
+## 1.0.52
+
+22nd November, 2026
+
+There were a few hiccups with this release. On several occasions, I considered putting Hidden File Sync on hold again, but as the issues have become clearer, I think we have managed to get it into a presentable state for now.
+
+### Fixed
+
+- Automatic recovery of waiting files after an offline CouchDB start ([PR #1374](https://github.com/vrtmrz/obsidian-livesync/pull/1374), [#1224](https://github.com/vrtmrz/obsidian-livesync/issues/1224))
+    - After a confirmed connection failure at start-up, CouchDB LiveSync retries once when the device comes back online with the Vault in the foreground.
+    - A successful initial pull lets files marked **Waiting** retrieve their content and reach the Vault.
+
+- Separate appearance settings on devices using Hidden File Sync ([PR #1375](https://github.com/vrtmrz/obsidian-livesync/pull/1375), [#825](https://github.com/vrtmrz/obsidian-livesync/issues/825))
+    - A **Selective** `appearance.json` lets us use dark mode on one device and light mode on another while other hidden files synchronise.
+    - When both features are enabled, Customisation Sync handles **Selective** (the default) and **Flagged Selective** items, even if their saved file lists are empty or out of date.
+    - **Ignore** excludes the item from both features. **Automatic** follows Hidden File Sync's target and ignore patterns, with a Notice if those patterns exclude any of the item's files.
+    - With Customisation Sync disabled, Hidden File Sync selects files using its own patterns.
+
+### Improved
+
+- Resuming the intended sync mode after the first Fetch ([PR #1369](https://github.com/vrtmrz/obsidian-livesync/pull/1369), [#1367](https://github.com/vrtmrz/obsidian-livesync/issues/1367))
+    - When we add a device with a Setup URI, **Before restarting** tells us which automatic synchronisation options Fetch leaves disabled.
+    - After reviewing the Vault and any conflicts, restore the intended mode or triggers under **Sync Settings** → **Synchronization Method** for CouchDB or Object Storage.
+    - For P2P, verify a manual synchronisation before restoring automatic options.
+
+- Recovery from a CouchDB Fetch blocked by unsupported encryption ([PR #1370](https://github.com/vrtmrz/obsidian-livesync/pull/1370), [#1365](https://github.com/vrtmrz/obsidian-livesync/issues/1365))
+    - In Obsidian, select **View recovery steps** when Standard or Fast Fetch stops. The CLI gives the reason and steps in its regular error output.
+    - Please confirm that another device has a complete Vault, back up the Vaults and the remote database, and rebuild the remote from that device.
+    - Retry Fetch on the receiving device after Rebuild.
+
+- Clearer synchronisation status while waiting for files to appear ([PR #1374](https://github.com/vrtmrz/obsidian-livesync/pull/1374), [#1224](https://github.com/vrtmrz/obsidian-livesync/issues/1224))
+    - The status bar and editor overlay distinguish a connection yet to open (`⚓`), a closed session (`⏹`), and a completed finite transfer (`✅`).
+    - CouchDB and P2P count down to `(0)` as each direction catches up to the source's sequence at the start of the transfer.
+    - Files may still be written to the Vault after the transfer completes.
+    - On narrow panes, the editor overlay wraps between items.
+
+- Stability improvements for large-file synchronisation on devices with limited memory ([Commonlib 0.7.0 release notes](https://github.com/vrtmrz/livesync-commonlib/releases/tag/0.7.0))
+    - V3 Rabin-Karp reduces memory pressure when preparing large files for synchronisation on mobile and other memory-constrained devices.
+    - The splitter reads the file in blocks of up to 1 MiB as it produces Chunks.
 
 ### Miscellaneous
 
-- Updated dependencies (including `@vrtmrz/livesync-commonlib` 0.7.0, which adopts `@vrtmrz/rpc` 0.1.0 for hosted P2P rooms, and `octagonal-wheels` 0.1.57).
+- Dependency updates for LiveSync Commonlib (`0.7.0`) and Octagonal Wheels (`0.1.57`)
 
 ## 1.0.51
 
@@ -133,45 +217,3 @@ Thank you for your contributions!
 ### Acknowledgements
 
 - @Hama1cco, for reporting plaintext content acceptance with E2EE enabled.
-
-## 1.0.48
-
-11th November, 2026
-
-### Fixed
-
-- Ordinary start-up scans can apply retained database deletions to Vault files whose content is confirmed unchanged. (#1338)
-    - Files with local changes or insufficient provenance remain available for review.
-    - Interrupted provenance and scan-record cleanup is retried from existing local state during a later scan.
-
-## 1.0.47
-
-9th November, 2026
-
-### Fixed
-
-#### Synchronisation and recovery
-
-- Temporary read failures no longer leave synchronisation blocked until Obsidian restarts. (#1331)
-    - A related file change or **Apply pending changes now** retries the failed operation.
-    - This applies to ordinary Vault files and uses the current Vault state.
-
-- Fixed CouchDB Fetch failures in Vaults that already contain the fetched files. (#1329, #1332)
-    - With **Fetch chunks on demand** enabled, missing Chunks are retrieved when needed.
-    - The same fix applies when Fast Setup falls back to Standard Fetch.
-    - **Use Only Local Chunks** remains respected. Unavailable content keeps Fetch incomplete for retry.
-
-### CLI
-
-#### Fixed
-
-- Fixed repeated CouchDB Fetch failures in an existing Vault. (#1329)
-    - Content checks retrieve missing Chunks with **Fetch chunks on demand** enabled.
-    - **Use Only Local Chunks** remains respected. Incomplete Fetch operations retain their recovery state.
-
-- Unreadable hidden directories no longer prevent the CLI daemon from starting. (#1325)
-    - Vault scans skip these directories, which remain excluded from synchronisation.
-
-- The daemon no longer misses files written into newly created folders. (#1328)
-    - This includes bursts of writes and files renamed from temporary names.
-    - The CLI requires Node.js 22.22 or later. The Docker image includes its own runtime.

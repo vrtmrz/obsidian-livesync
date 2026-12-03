@@ -18,6 +18,7 @@ import type { IFileHandler } from "@vrtmrz/livesync-commonlib/compat/interfaces/
 import type {
     IAppLifecycleService,
     IConflictService,
+    IPathService,
     IReplicationService,
     IVaultService,
 } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
@@ -26,21 +27,29 @@ import type { LogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib
 import type { LiveSyncEventHub } from "@vrtmrz/livesync-commonlib/context";
 import type { StorageAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/StorageAccess";
 import { EVENT_CONFLICT_CANCELLED } from "@vrtmrz/livesync-commonlib/compat/events/coreEvents";
+import type { PathIdentitySettings } from "@vrtmrz/livesync-commonlib/settings";
+import { areRecordedRevisionPathsEquivalent } from "./revisionPaths";
+import { reflectSurvivingRevision } from "./reflectSurvivingRevision";
 import { NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
-import { parseDocumentPath, splitDocumentPath } from "@vrtmrz/livesync-commonlib/storage";
 import { isLockAcquired, withLock } from "octagonal-wheels/concurrency/lock";
 import diff_match_patch from "diff-match-patch";
 import { isPlainText } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
+import { createMergedTextFile } from "./mergedText";
 
 export type ConflictResolutionSettings = Pick<
     ObsidianLiveSyncSettings,
     "disableMarkdownAutoMerge" | "resolveConflictsByNewerFile" | "syncAfterMerge" | "showMergeDialogOnlyOnActive"
->;
+> &
+    Partial<PathIdentitySettings>;
 
 export interface ConflictResolutionOperationsDependencies {
     readonly events: Pick<LiveSyncEventHub, "emitEvent">;
-    readonly databaseFileAccess: Pick<DatabaseFileAccess, "fetchEntryMeta" | "getConflictedRevs" | "storeContent">;
+    readonly databaseFileAccess: Pick<
+        DatabaseFileAccess,
+        "fetchEntryMeta" | "getConflictedRevs" | "readRevisionPath" | "storeWithBaseRevision"
+    >;
     readonly fileHandler: Pick<IFileHandler, "deleteRevisionFromDB" | "dbToStorage">;
+    readonly path: Pick<IPathService, "path2id">;
     readonly localDatabase: () => Pick<LiveSyncLocalDB, "tryAutoMerge">;
     readonly conflict: Pick<
         IConflictService,
@@ -109,11 +118,7 @@ export function createConflictResolutionOperations(
             dependencies.log(`${title} ${path} is a plugin metadata file, no need to write to storage`, LOG_LEVEL_INFO);
             return AUTO_MERGED;
         }
-        // If no conflicts were found, write the resolved content to the storage.
-        const documentPath = parseDocumentPath(path);
-        const { path: filePath } = splitDocumentPath(documentPath);
-        if (!(await dependencies.fileHandler.dbToStorage(documentPath, filePath, true))) {
-            dependencies.log(`Could not write the resolved content to the storage: ${path}`, LOG_LEVEL_NOTICE);
+        if (!(await reflectSurvivingRevision(dependencies, path))) {
             return MISSING_OR_ERROR;
         }
         const level = subTitle.indexOf("same") !== -1 || !showNotice ? LOG_LEVEL_INFO : LOG_LEVEL_NOTICE;
@@ -130,13 +135,14 @@ export function createConflictResolutionOperations(
         }
 
         if ("result" in ret) {
-            const p = ret.result;
-            // 1. Store the merged content to the storage.
-            if (!(await dependencies.databaseFileAccess.storeContent(path, p))) {
-                dependencies.log(`Merged content cannot be stored:${path}`, LOG_LEVEL_NOTICE);
+            const savedRevision = await dependencies.databaseFileAccess.storeWithBaseRevision(
+                createMergedTextFile(ret.path, ret.result),
+                undefined
+            );
+            if (savedRevision === false) {
+                dependencies.log(`Could not save the merged text for '${ret.path}'.`, LOG_LEVEL_NOTICE);
                 return MISSING_OR_ERROR;
             }
-            // 2. Delete the conflicted revision and reflect the result if all conflicts are gone.
             return await dependencies.conflict.resolveByDeletingRevision(path, ret.conflictedRev, "Sensible");
         }
 
@@ -157,8 +163,12 @@ export function createConflictResolutionOperations(
 
         const isSame = leftLeaf.data == rightLeaf.data && leftLeaf.deleted == rightLeaf.deleted;
         const isBinary = !isPlainText(path);
-        const alwaysNewer = dependencies.currentSettings().resolveConflictsByNewerFile;
-        if (isSame || isBinary || alwaysNewer) {
+        const settings = dependencies.currentSettings();
+        const recordedPathsAreEquivalent = areRecordedRevisionPathsEquivalent(leftLeaf.path, rightLeaf.path, settings);
+        const alwaysNewer = settings.resolveConflictsByNewerFile;
+        const canResolveByModificationTime = isSame || isBinary || alwaysNewer;
+        // Leave a choice of recorded names to the user, even when a newer revision could be selected.
+        if (canResolveByModificationTime && recordedPathsAreEquivalent) {
             const result = compareMTime(leftLeaf.mtime, rightLeaf.mtime);
             let loser = leftLeaf;
             // If lMtime > rMtime.

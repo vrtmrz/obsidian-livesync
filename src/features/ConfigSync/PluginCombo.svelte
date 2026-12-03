@@ -1,16 +1,10 @@
 <script lang="ts">
-    import {
-        ConfigSync,
-        PluginDataExDisplayV2,
-        type IPluginDataExDisplay,
-        type PluginDataExFile,
-    } from "./CmdConfigSync.ts";
+    import { canCompareCustomisationItems, ConfigSync, type IPluginDataExDisplay } from "./CmdConfigSync.ts";
     import { Logger } from "@vrtmrz/livesync-commonlib/compat/common/logger";
     import { type FilePath, LOG_LEVEL_INFO, LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "@vrtmrz/livesync-commonlib/compat/common/types";
-    import { getDocData, timeDeltaToHumanReadable, unique } from "@vrtmrz/livesync-commonlib/compat/common/utils";
+    import { getDocData, timeDeltaToHumanReadable } from "@vrtmrz/livesync-commonlib/compat/common/utils";
     import type ObsidianLiveSyncPlugin from "@/main";
     // import { askString } from "../../common/utils";
-    import { Menu } from "@/deps.ts";
     import { $msg as translateMessage } from "@/common/translation";
     import { selectSourceTerms } from "./PluginTerms.ts";
 
@@ -22,11 +16,7 @@
     export let applyAllPluse = 0;
 
     export let applyData: (data: IPluginDataExDisplay) => Promise<boolean>;
-    export let compareData: (
-        dataA: IPluginDataExDisplay,
-        dataB: IPluginDataExDisplay,
-        compareEach?: boolean
-    ) => Promise<boolean>;
+    export let compareData: (local: IPluginDataExDisplay, remote: IPluginDataExDisplay) => Promise<boolean>;
     export let deleteData: (data: IPluginDataExDisplay) => Promise<boolean>;
     export let hidden: boolean;
     export let plugin: ObsidianLiveSyncPlugin;
@@ -45,7 +35,6 @@
     let version = "";
     let canApply: boolean = false;
     let canCompare: boolean = false;
-    let pickToCompare: boolean = false;
     let currentSelectNewest = 0;
     let currentApplyAll = 0;
 
@@ -117,7 +106,6 @@
     async function checkEquivalency(local: IPluginDataExDisplay, remote: IPluginDataExDisplay) {
         let equivalency = "";
         let canApply = false;
-        let canCompare = false;
         const filenames = [...new Set([...local.files.map((e) => e.filename), ...remote.files.map((e) => e.filename)])];
         const matchingStatus = filenames
             .map((filename) => {
@@ -150,14 +138,12 @@
             canApply = false;
         } else if (matchingStatus == 0b0010000) {
             canApply = true;
-            canCompare = true;
             equivalency = translateMessage("Different");
         } else {
             canApply = true;
-            canCompare = true;
             equivalency = translateMessage("Mixed");
         }
-        return { equivalency, canApply, canCompare };
+        return { equivalency, canApply, canCompare: canApply && canCompareCustomisationItems(local, remote) };
     }
 
     async function performCompare(local: IPluginDataExDisplay | undefined, remote: IPluginDataExDisplay | undefined) {
@@ -167,20 +153,6 @@
         equivalency = result.equivalency;
         version = result.version;
         canCompare = result.canCompare;
-        pickToCompare = false;
-        if (canCompare) {
-            if (
-                local?.files.length == remote?.files.length &&
-                local?.files.length == 1 &&
-                local?.files[0].filename == remote?.files[0].filename
-            ) {
-                pickToCompare = false;
-            } else {
-                pickToCompare = true;
-                // pickToCompare = false;
-                // canCompare = false;
-            }
-        }
     }
 
     async function updateTerms(
@@ -266,65 +238,9 @@
     async function compareSelected() {
         const local = list.find((e) => e.term == thisTerm);
         const selectedItem = list.find((e) => e.term == selected);
-        await compareItems(local, selectedItem);
-    }
-    async function compareItems(
-        local: IPluginDataExDisplay | undefined,
-        remote: IPluginDataExDisplay | undefined,
-        filename?: string
-    ) {
-        if (local && remote) {
-            if (!filename) {
-                if (await compareData(local, remote)) {
-                    addOn.updatePluginList(true, local.documentPath);
-                }
-                return;
-            } else {
-                const localCopy =
-                    local instanceof PluginDataExDisplayV2 ? new PluginDataExDisplayV2(local) : { ...local };
-                const remoteCopy =
-                    remote instanceof PluginDataExDisplayV2 ? new PluginDataExDisplayV2(remote) : { ...remote };
-                localCopy.files = localCopy.files.filter((e) => e.filename == filename);
-                remoteCopy.files = remoteCopy.files.filter((e) => e.filename == filename);
-                if (await compareData(localCopy, remoteCopy, true)) {
-                    addOn.updatePluginList(true, local.documentPath);
-                }
-            }
-            return;
-        } else {
-            if (!remote && !local) {
-                Logger(`Could not find both remote and local item`, LOG_LEVEL_INFO);
-            } else if (!remote) {
-                Logger(`Could not find remote item`, LOG_LEVEL_INFO);
-            } else if (!local) {
-                Logger(`Could not locally item`, LOG_LEVEL_INFO);
-            }
+        if (local && selectedItem && (await compareData(local, selectedItem))) {
+            addOn.updatePluginList(true, local.documentPath);
         }
-    }
-
-    async function pickCompareItem(evt: MouseEvent) {
-        const local = list.find((e) => e.term == thisTerm);
-        const selectedItem = list.find((e) => e.term == selected);
-        if (!local) return;
-        if (!selectedItem) return;
-        const menu = new Menu();
-        menu.addItem((item) => item.setTitle(translateMessage("Compare file")).setIsLabel(true));
-        menu.addSeparator();
-        const files = unique(local.files.map((e) => e.filename).concat(selectedItem.files.map((e) => e.filename)));
-        const convDate = (dt: PluginDataExFile | undefined) => {
-            if (!dt) return translateMessage("(Missing)");
-            const d = new Date(dt.mtime);
-            return d.toLocaleString();
-        };
-        for (const filename of files) {
-            menu.addItem((item) => {
-                const localFile = local.files.find((e) => e.filename == filename);
-                const remoteFile = selectedItem.files.find((e) => e.filename == filename);
-                const title = `${filename} (${convDate(localFile)} <--> ${convDate(remoteFile)})`;
-                item.setTitle(title).onClick((e) => compareItems(local, selectedItem, filename));
-            });
-        }
-        menu.showAtMouseEvent(evt);
     }
     async function deleteSelected() {
         const selectedItem = list.find((e) => e.term == selected);
@@ -372,12 +288,7 @@
         </select>
         {#if canApply || (isMaintenanceMode && selected != "")}
             {#if canCompare}
-                {#if pickToCompare}
-                    <button on:click={pickCompareItem}>🗃️</button>
-                {:else}
-                    <!--🔍  -->
-                    <button on:click={compareSelected}>⮂</button>
-                {/if}
+                <button on:click={compareSelected}>⮂</button>
             {:else}
                 <!-- svelte-ignore a11y_consider_explicit_label -->
                 <button disabled></button>

@@ -16,6 +16,7 @@ import { ExtraSuffixIndexedDB } from "@vrtmrz/livesync-commonlib/compat/common/t
 import { migrateDatabases } from "./settingUtils.ts";
 import { usesLegacyIndexedDBAdapter } from "@/common/core/settings/compatibilitySettings.ts";
 import { $msg } from "@/common/translation";
+import { addDatabaseSuffixSetting } from "./databaseSuffixSetting.ts";
 
 export function panePatches(this: ObsidianLiveSyncSettingTab, paneEl: HTMLElement, { addPanel }: PageFunctions): void {
     void addPanel(paneEl, $msg("Compatibility (Metadata)")).then((paneEl) => {
@@ -141,16 +142,7 @@ export function panePatches(this: ObsidianLiveSyncSettingTab, paneEl: HTMLElemen
     });
 
     void addPanel(paneEl, $msg("Edge case addressing (Database)")).then((paneEl) => {
-        new Setting(paneEl)
-            .autoWireText("additionalSuffixOfDatabaseName", { holdValue: true })
-            .addApplyButton(["additionalSuffixOfDatabaseName"]);
-
-        this.addOnSaved("additionalSuffixOfDatabaseName", async (key) => {
-            Logger("Suffix has been changed. Reopening database...", LOG_LEVEL_NOTICE);
-            if (!(await this.services.databaseEvents.initialiseDatabase())) {
-                Logger($msg("Ui.Common.LocalDatabaseInitialisationFailed"), LOG_LEVEL_NOTICE);
-            }
-        });
+        addDatabaseSuffixSetting(this, paneEl);
 
         new Setting(paneEl).autoWireDropDown("hashAlg", {
             options: {
