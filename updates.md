@@ -12,14 +12,30 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Fixed
+
+- Fewer repeated 'Could not reconcile' notices when returning to Obsidian on iOS ([#1393](https://github.com/vrtmrz/obsidian-livesync/issues/1393))
+    - After unlocking the device or switching back to Obsidian, an active Vault scan waits for the local database check. If the connection has closed and recovery succeeds, the scan continues with the reopened database.
+    - If individual files still fail, the scan summary shows how many were affected. Their paths are available in the log.
+
+- Excluding files opened from outside the Vault in Obsidian ([#1390](https://github.com/vrtmrz/obsidian-livesync/issues/1390), [Commonlib PR #244](https://github.com/vrtmrz/livesync-commonlib/pull/244))
+    - The built-in filter excludes paths beginning with `file:` regardless of case, including Windows paths such as `file:C:/…`.
+    - Previously stored `file:` records remain in the database and may still be transferred by database replication.
+
 ### Improved
 
-- Traditional Chinese throughout settings, setup, and database recovery ([PR #1376](https://github.com/vrtmrz/obsidian-livesync/pull/1376))
+- Unified synchronisation exclusions in Obsidian under Git's `.gitignore` syntax ([settings guide](https://github.com/vrtmrz/obsidian-livesync/blob/main/docs/settings.md#ignore-files), [Commonlib PR #251](https://github.com/vrtmrz/livesync-commonlib/pull/251)).
+    - **Use ignore files** applies this syntax to every configured ignore file for both normal and hidden files. Keep Docker rules and LiveSync rules in separate files when both kinds are needed.
+    - Review existing patterns before synchronising with the update. To keep Obsidian workspace files excluded, replace `.obsidian/{workspace,workspace-mobile}.json` with one line for `.obsidian/workspace.json` and another for `.obsidian/workspace-mobile.json`.
+
+- Expanded Traditional Chinese coverage in settings, setup, and database recovery ([PR #1376](https://github.com/vrtmrz/obsidian-livesync/pull/1376))
     - When **Display Language** is unset, the plug-in selects Traditional Chinese if Obsidian uses it.
 
 ### Acknowledgements
 
 - Thank you, @nimula, for completing the Traditional Chinese localisation.
+- Thank you, @Herselfta, for adding the external-file exclusion to Commonlib ([Commonlib PR #244](https://github.com/vrtmrz/livesync-commonlib/pull/244)).
+- Thank you, @hugocowan, for fixing how direct database clients retrieve their synchronisation parameters in Commonlib ([Commonlib PR #239](https://github.com/vrtmrz/livesync-commonlib/pull/239)).
 
 ## 1.0.53
 

@@ -41,6 +41,7 @@ const focusedScenarios = new Set([
     "p2p-setup-uri-workflow",
     "partial-startup-file-failure",
     "startup-scan",
+    "startup-scan-resume",
     "startup-integrity",
     "startup-content-check",
     "stale-file-restart",

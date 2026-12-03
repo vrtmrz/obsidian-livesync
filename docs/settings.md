@@ -818,10 +818,16 @@ If enabled, the notification of hidden files change will be suppressed.
 
 ### 1. Normal Files
 
+#### Reserved `file:` path prefix
+
+Self-hosted LiveSync excludes paths that begin with `file:`, regardless of case, when collecting local changes and applying database changes to the Vault. This covers Windows paths such as `file:C:/notes.md` that Obsidian supplies for external files, as well as Vault-relative names such as `file:notes.md`. A colon elsewhere in a path remains subject to the usual filename rules for each device.
+
+Previously stored `file:` records remain in the database and may still be transferred by database replication.
+
 #### Synchronising files
 
 Setting key: syncOnlyRegEx
-(RegExp) Limit normal files to matching paths. Leave empty to allow all normal file paths. Hidden File Sync uses its own target patterns.
+(RegExp) Limit eligible normal files to matching paths. Leave empty to apply no inclusion pattern. Hidden File Sync uses its own target patterns.
 
 #### Non-Synchronising files
 
@@ -836,18 +842,30 @@ Setting key: syncMaxSizeInMB
 #### (Beta) Use ignore files
 
 Setting key: useIgnoreFiles
-If this is set, changes to local files which are matched by the ignore files will be skipped. Remote changes are determined using local ignore files.
+When enabled, the local ignore files filter both local and remote changes. Hidden File Sync also checks these rules when deciding which files to synchronise.
 
 #### Ignore files
 
 Setting key: ignoreFiles
-Comma separated `.gitignore, .dockerignore`
+Enter a comma-separated list of filenames such as `.gitignore, .obsidianignore`. LiveSync looks for these files from the Vault root down to the folder containing the target file. Every configured file uses [Git's `.gitignore` pattern format](https://git-scm.com/docs/gitignore). If you share a `.dockerignore` file with Docker, keep the Docker rules there and put the synchronisation rules in a separate Git-formatted file.
+
+A rule from a deeper folder takes priority over one from a parent folder. When several configured filenames apply at the same folder, the first filename in the setting takes priority. Within one file, the last matching line takes effect. ASCII letters match without case distinction. As in Git, a pattern cannot re-include a file when a parent folder is excluded.
+
+Review patterns written for other glob formats when switching to Git syntax:
+
+- `notes/{1..3}.md` matches literal braces in Git syntax. Replace it with `notes/[1-3].md` to keep `notes/1.md` through `notes/3.md` excluded.
+- `*.log` matches files at any depth. Use `/*.log` to match only files in the Vault root.
+- `build/*` followed by `!build/keep.md` excludes the contents of `build` while retaining that file. An exclusion for `build/` also excludes the exception file.
+
+The **Non-Synchronising files** setting (`syncIgnoreRegEx`) remains a separate regular-expression selector.
 
 When a saved setting changes whether a normal file can be reflected, LiveSync re-evaluates the normal-file metadata already held in the local database. This covers selector expressions, ignore-file settings, maximum-size and modification-time limits, and file-name case handling. A remote revision which was received and checkpointed while excluded can therefore be reflected after the criteria are broadened, without rewinding the remote checkpoint. Narrowing the criteria does not delete files which have already been reflected.
 
 ### 2. Hidden Files (Advanced)
 
 #### Ignore patterns
+
+Enter regular expressions to exclude paths from Hidden File Sync. When **Use ignore files** is enabled, matching [ignore-file rules](#ignore-files) can also exclude hidden files.
 
 #### Add default patterns
 
@@ -1385,3 +1403,5 @@ Use it only when the Vault, local database, and remote are healthy, and every re
 Reset the Self-hosted LiveSync settings and local database. This is a hazardous operation; make a backup before using it.
 
 #### Delete local database to reset or uninstall Self-hosted LiveSync
+
+The plug-in clears application readiness before resetting the selected local database. Vault scans waiting to use it stop, and existing Vault files stay in place. To start synchronisation again after this reset, restart Obsidian or run the appropriate [recovery procedure](recovery.md).

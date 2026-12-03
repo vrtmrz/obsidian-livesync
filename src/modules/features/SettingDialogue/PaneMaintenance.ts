@@ -501,9 +501,14 @@ export function paneMaintenance(
                     .setButtonText($msg("Delete"))
                     .setDisabled(false)
                     .onClick(async () => {
-                        await this.services.database.resetDatabase();
-                        if (!(await this.services.databaseEvents.initialiseDatabase())) {
-                            Logger($msg("Ui.Common.LocalDatabaseInitialisationFailed"), LOG_LEVEL_NOTICE);
+                        this.services.appLifecycle.resetIsReady();
+                        let completed = false;
+                        try {
+                            completed = await this.services.database.resetDatabase({ cancelPendingUse: true });
+                        } finally {
+                            if (!completed) {
+                                Logger("The local database reset did not complete.", LOG_LEVEL_NOTICE);
+                            }
                         }
                     })
             );
