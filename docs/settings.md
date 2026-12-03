@@ -1386,7 +1386,7 @@ Open this dialogue to check the active remote. If another device has a collectio
 
 When the remote is available, the review shows how many live Chunks would be deleted and how many would remain. Reviewing can transfer Chunk data. A stable connection and a device with the local file history you want to keep are recommended. Collection requires confirmation because older revisions that use the deleted Chunks can become unreadable. If another device holds the lock when you confirm, your attempt stops before deleting any Chunks.
 
-Each joined device prepares its observations on a schedule and publishes a Device Sync Summary during ordinary CouchDB replication. After a collection, the device reports the generation it has applied. The next collection waits until every joined device has caught up.
+Each joined device prepares its observations on a schedule and publishes a Device Sync Summary during ordinary CouchDB replication. After a collection, a device with a local conflict also checks Chunks used only by the common revision selected for automatic merge. If another device holds the only recovery copy of a required Chunk, bring that device online so catch-up can finish. The next collection waits until every joined device has reported the current generation.
 
 #### History Pin interval
 

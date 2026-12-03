@@ -18,6 +18,7 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
     - In **Maintenance**, choose **Open Coordinated GC** to review how many live Chunks would be deleted or kept. Collection requires confirmation. Older file revisions that depend on deleted Chunks can become unreadable.
     - History Pins can protect selected drafts between Periodic synchronisations. **History Pin interval** and **Maximum history Pins on this device** control how often and how many to keep. A limit of zero turns off these optional Pins.
     - A device that misses a collection catches up during ordinary synchronisation. The next collection waits for every joined device to report the current generation, including devices with Pins turned off.
+    - Catch-up also checks Chunks used only by the common revision selected for automatic merge of a local conflict. A device can restore a collected Chunk before sending the conflicting file revisions.
 
 ## 1.0.53
 
