@@ -182,11 +182,15 @@ export function panePatches(this: ObsidianLiveSyncSettingTab, paneEl: HTMLElemen
         setting
             .addText((text) => {
                 const updateDateText = () => {
-                    if (this.editingSettings.maxMTimeForReflectEvents == 0) {
-                        dateEl.textContent = `No limit configured`;
+                    const timestamp = this.editingSettings.maxMTimeForReflectEvents;
+                    if (timestamp === 0) {
+                        dateEl.textContent = $msg("Ui.Settings.Patches.RemediationNoLimit");
                     } else {
-                        const date = new Date(this.editingSettings.maxMTimeForReflectEvents);
-                        dateEl.textContent = `Limit: ${date.toLocaleString()} (${this.editingSettings.maxMTimeForReflectEvents})`;
+                        const date = new Date(timestamp);
+                        dateEl.textContent = $msg("Ui.Settings.Patches.RemediationWithValue", {
+                            date: date.toLocaleString(),
+                            timestamp: String(timestamp),
+                        });
                     }
                     this.requestUpdate();
                 };

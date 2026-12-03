@@ -28,8 +28,13 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
     - When **Use ignore files** is enabled, the configured files follow Git's rules for both normal and hidden files. Keep Docker rules and LiveSync rules in separate files when both kinds are needed.
     - Review existing patterns before synchronising with the update. To keep Obsidian workspace files excluded, replace `.obsidian/{workspace,workspace-mobile}.json` with one line for `.obsidian/workspace.json` and another for `.obsidian/workspace-mobile.json`.
 
+- Traditional Chinese throughout settings, setup, and database recovery ([PR #1376](https://github.com/vrtmrz/obsidian-livesync/pull/1376))
+    - When **Display Language** is unset, the plug-in selects Traditional Chinese if Obsidian uses it.
+
+
 ### Acknowledgements
 
+- Thank you, @nimula, for completing the Traditional Chinese localisation.
 - Thank you, @Herselfta, for adding the external-file exclusion to Commonlib ([Commonlib PR #244](https://github.com/vrtmrz/livesync-commonlib/pull/244)).
 - Thank you, @hugocowan, for fixing how direct database clients retrieve their synchronisation parameters in Commonlib ([Commonlib PR #239](https://github.com/vrtmrz/livesync-commonlib/pull/239)).
 
