@@ -6,8 +6,8 @@ import type {
     CoordinatedGcStatus,
 } from "@/serviceFeatures/coordinatedGC/managementView";
 import type { GcCollectionOutcome } from "@vrtmrz/livesync-commonlib/replication";
-import { createCoordinatedGcDialog, type CoordinatedGcDialogState } from "./coordinatedGcDialog";
-import { runConfirmedGcCollection, summariseCoordinatedGcReview } from "./coordinatedGcMaintenance";
+import { createCoordinatedGcDialog, type CoordinatedGcDialogState } from "./dialog";
+import { runConfirmedGcCollection, summariseCoordinatedGcReview } from "./review";
 
 function review(overrides: Partial<CoordinatedGcReview> = {}): CoordinatedGcReview {
     return {
@@ -50,7 +50,7 @@ function review(overrides: Partial<CoordinatedGcReview> = {}): CoordinatedGcRevi
     };
 }
 
-describe("coordinated garbage collection Maintenance actions", () => {
+describe("Coordinated GC review actions", () => {
     it("shows the actual bounded batch and intended remaining Chunk count", () => {
         expect(summariseCoordinatedGcReview(review())).toMatchObject({
             runnable: true,
@@ -368,6 +368,48 @@ describe("Coordinated GC dialogue", () => {
         expect(management.run).toHaveBeenCalledOnce();
         expect(management.run.mock.calls[0]?.[0]).toBe(selectedReview);
         expect(management.readStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows a peer lock acquired after confirmation without attempting collection again", async () => {
+        const { dialog, management, confirm, render } = setupDialog();
+        const status = lockedStatus("device-b");
+        management.readStatus.mockResolvedValueOnce(openStatus()).mockResolvedValue(status);
+        management.run.mockResolvedValue({ kind: "blocked", reason: "locked" });
+
+        await dialog.refresh();
+        await dialog.collect();
+        await dialog.collect();
+
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(management.run).toHaveBeenCalledOnce();
+        expect(management.readStatus).toHaveBeenCalledTimes(2);
+        expect(management.review).toHaveBeenCalledOnce();
+        expect(render).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                view: { kind: "locked", control: status.control, canResume: false, canCancel: false },
+            })
+        );
+    });
+
+    it("keeps release available after an incomplete release and hides it once copies are released", async () => {
+        const control = { state: "open", completedGeneration: 1 } as const;
+        const { dialog, management, render } = setupDialog({ ...openStatus(), control });
+        management.review.mockResolvedValue(review({ control }));
+        management.release.mockResolvedValueOnce(false);
+
+        await dialog.refresh();
+        await dialog.release();
+        expect(render).toHaveBeenLastCalledWith(
+            expect.objectContaining({ view: expect.objectContaining({ kind: "review", canRelease: true }) })
+        );
+
+        await dialog.release();
+        await dialog.release();
+        expect(management.release).toHaveBeenCalledTimes(2);
+        expect(management.run).not.toHaveBeenCalled();
+        expect(render).toHaveBeenLastCalledWith(
+            expect.objectContaining({ view: expect.objectContaining({ kind: "review", canRelease: false }) })
+        );
     });
 
     it("starts neither collection nor another refresh when closed during confirmation", async () => {

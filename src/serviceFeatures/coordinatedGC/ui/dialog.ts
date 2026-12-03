@@ -6,13 +6,13 @@ import {
     coordinatedGcConfirmationMessage,
     coordinatedGcEnablementConfirmationMessage,
     coordinatedGcOutcomeMessage,
-} from "./coordinatedGcDialogMessages";
+} from "./messages";
 import {
     coordinatedGcRecoveryActions,
     runConfirmedGcCollection,
     summariseCoordinatedGcReview,
     type CoordinatedGcMaintenanceSummary,
-} from "./coordinatedGcMaintenance";
+} from "./review";
 
 export interface CoordinatedGcDialogOptions {
     management: CoordinatedGcManagementView;

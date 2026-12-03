@@ -59,6 +59,7 @@ import { useSyncGuardFeature } from "./serviceFeatures/syncGuard";
 import { SyncGuardOverlay } from "./serviceFeatures/syncGuard/SyncGuardOverlay";
 import { useStartupLifecycleFeature } from "./serviceFeatures/startupLifecycle";
 import { useJoinedDevicesFeature } from "./serviceFeatures/useJoinedDevices";
+import { useCoordinatedGcUI } from "./serviceFeatures/useCoordinatedGcUI";
 import { useDatabaseDiagnosticsFeature } from "./serviceFeatures/useDatabaseDiagnostics";
 import { useDatabaseConnectionRecovery } from "./serviceFeatures/databaseConnectionRecovery";
 import type { DeviceSyncPreparationView } from "./serviceFeatures/coordinatedGC";
@@ -205,6 +206,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             (core, coreFeatureViews) => {
                 this.#readPendingContinuousStart = coreFeatureViews.readPendingContinuousStart;
                 this.#deviceSyncPreparation = coreFeatureViews.deviceSyncPreparation;
+                useCoordinatedGcUI(core, coreFeatureViews.deviceSyncPreparation);
                 useReflectionRecoveryReview(core, coreFeatureViews.reflectionRecovery, serviceHub.context.noticeGroups);
                 //TODO Fix: useXXXX
                 const featuresInitialiser = enableI18nFeature;

@@ -1,7 +1,7 @@
 import { $msg } from "@/common/translation";
 import type { CoordinatedGcBlocker, CoordinatedGcReview } from "@/serviceFeatures/coordinatedGC/managementView";
 import type { GcCancellationOutcome, GcCollectionOutcome } from "@vrtmrz/livesync-commonlib/replication";
-import { summariseCoordinatedGcReview } from "./coordinatedGcMaintenance";
+import { summariseCoordinatedGcReview } from "./review";
 
 export function coordinatedGcBlockerDescription(blocker: CoordinatedGcBlocker): string {
     const participants = blocker.participantIds.join(", ");

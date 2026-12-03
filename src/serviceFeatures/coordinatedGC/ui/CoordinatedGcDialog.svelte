@@ -7,8 +7,8 @@
         createCoordinatedGcDialog,
         type CoordinatedGcDialogOptions,
         type CoordinatedGcDialogState,
-    } from "./coordinatedGcDialog";
-    import { coordinatedGcBlockerDescription } from "./coordinatedGcDialogMessages";
+    } from "./dialog";
+    import { coordinatedGcBlockerDescription } from "./messages";
 
     const { setResult, getInitialData }: GuestDialogProps<"close", CoordinatedGcDialogOptions> = $props();
     let dialogState = $state.raw<CoordinatedGcDialogState>({ busy: true });

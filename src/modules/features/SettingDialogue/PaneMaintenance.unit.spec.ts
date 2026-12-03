@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { promiseWithResolvers } from "octagonal-wheels/promises";
+import { OPEN_COORDINATED_GC } from "@/serviceFeatures/coordinatedGC/ui/command";
 
 const maintenanceHarness = vi.hoisted(() => ({
     createdSettings: [] as Array<{
@@ -12,7 +14,7 @@ const maintenanceHarness = vi.hoisted(() => ({
     }>,
     buttons: [] as Array<{
         text: string;
-        click?: () => Promise<void>;
+        click?: () => void | Promise<void>;
         disabled: boolean;
         buttonEl: { hidden: boolean; classList: { toggle: ReturnType<typeof vi.fn> } };
     }>,
@@ -134,10 +136,7 @@ vi.mock("./LiveSyncSetting.ts", () => ({
                 },
             };
             callback(component as unknown as this);
-            maintenanceHarness.buttons.push({
-                ...component,
-                click: component.click ? async () => await component.click?.() : undefined,
-            });
+            maintenanceHarness.buttons.push(component);
             if (!this.click && component.click) this.click = async () => await component.click?.();
             return this;
         }
@@ -181,7 +180,6 @@ vi.mock("./LiveSyncSetting.ts", () => ({
         }
     },
 }));
-vi.mock("./CoordinatedGcDialog.svelte", () => ({ default: vi.fn() }));
 vi.mock("./coordinatedGcDeviceSettings.ts", () => ({ showCoordinatedGcBackgroundSetting: vi.fn() }));
 vi.mock("./SettingPane", () => ({
     visibleOnly: vi.fn(() => vi.fn()),
@@ -191,8 +189,6 @@ vi.mock("./settingComponentStyles.ts", () => ({
 }));
 
 import { LiveSyncJournalReplicator } from "@vrtmrz/livesync-commonlib/compat/replication/journal/LiveSyncJournalReplicator";
-import CoordinatedGcDialog from "./CoordinatedGcDialog.svelte";
-import type { CoordinatedGcDialogOptions } from "./coordinatedGcDialog.ts";
 import { showCoordinatedGcBackgroundSetting } from "./coordinatedGcDeviceSettings.ts";
 import { paneMaintenance } from "./PaneMaintenance.ts";
 
@@ -250,19 +246,17 @@ function createSyncingPane(replicator: unknown, askYesNoDialog: AskYesNoDialog =
 }
 
 describe("paneMaintenance", () => {
-    it("wires Pin and background preferences and defers remote inspection to the management dialogue", async () => {
+    it("wires Pin and background preferences and invokes the Coordinated GC command on click", async () => {
         const management = { readStatus: vi.fn(), review: vi.fn(), run: vi.fn(), enrol: vi.fn() };
         const preparation = { management, clearHistoryPins: vi.fn() };
-        const open = vi
-            .fn<(component: unknown, data: CoordinatedGcDialogOptions) => Promise<unknown>>()
-            .mockResolvedValue("close");
-        const askYesNoDialog = vi.fn<AskYesNoDialog>().mockResolvedValue("no");
+        const result = promiseWithResolvers<{ status: "handled"; value: "closed" }>();
+        const invoke = vi.fn(() => result.promise);
+        const open = vi.fn().mockResolvedValue("close");
         const preferencesEl = {} as HTMLElement;
         const host = {
             editingSettings: { useAdvancedMode: true },
             plugin: { deviceSyncPreparation: preparation },
-            services: { UI: { dialogManager: { open } } },
-            core: { confirm: { askYesNoDialog } },
+            services: { UI: { commands: { invoke }, dialogManager: { open } } },
             createEl: vi.fn(() => preferencesEl),
             onlyOnCouchDB: vi.fn(),
         };
@@ -290,24 +284,27 @@ describe("paneMaintenance", () => {
             clampMax: Number.MAX_SAFE_INTEGER,
             safeInteger: true,
         });
-        expect(open).not.toHaveBeenCalled();
-        expect(management.readStatus).not.toHaveBeenCalled();
-        expect(management.review).not.toHaveBeenCalled();
+        expect(invoke).not.toHaveBeenCalled();
         expect(maintenanceHarness.buttons.map(({ text }) => text)).toEqual(["Open Coordinated GC"]);
-        await maintenanceHarness.buttons[0]?.click?.();
+        const [button] = maintenanceHarness.buttons;
+        const click = button.click?.();
 
-        expect(open).toHaveBeenCalledExactlyOnceWith(CoordinatedGcDialog, expect.objectContaining({ management }));
-        expect(management.run).not.toHaveBeenCalled();
-        expect(management.enrol).not.toHaveBeenCalled();
-        expect(preparation.clearHistoryPins).not.toHaveBeenCalled();
-        const [, options] = open.mock.calls[0];
-        await expect(options.confirm("Review this batch?", "Coordinated GC")).resolves.toBe("no");
-        expect(askYesNoDialog).toHaveBeenCalledExactlyOnceWith("Review this batch?", {
-            title: "Coordinated GC",
-            defaultOption: "No",
-        });
-        await options.clearHistoryPins();
-        expect(preparation.clearHistoryPins).toHaveBeenCalledOnce();
+        expect(invoke).toHaveBeenCalledExactlyOnceWith(OPEN_COORDINATED_GC, undefined);
+        expect(button.disabled).toBe(true);
+        expect(open).not.toHaveBeenCalled();
+        for (const action of [
+            management.readStatus,
+            management.review,
+            management.run,
+            management.enrol,
+            preparation.clearHistoryPins,
+        ]) {
+            expect(action).not.toHaveBeenCalled();
+        }
+
+        result.resolve({ status: "handled", value: "closed" });
+        await click;
+        expect(button.disabled).toBe(false);
     });
 
     it("does not announce success when the remote wipe reports failure", async () => {

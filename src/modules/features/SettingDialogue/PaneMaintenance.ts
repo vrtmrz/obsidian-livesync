@@ -1,5 +1,6 @@
 import { EVENT_REQUEST_PERFORM_GC_V3, eventHub } from "@/common/events.ts";
 import { $msg } from "@/common/translation";
+import { OPEN_COORDINATED_GC } from "@/serviceFeatures/coordinatedGC/ui/command";
 import {
     createCoreSettingsAfterFullReset,
     createEditingSettingsAfterFullReset,
@@ -14,8 +15,6 @@ import { LiveSyncSetting as Setting } from "./LiveSyncSetting.ts";
 import type { ObsidianLiveSyncSettingTab } from "./ObsidianLiveSyncSettingTab";
 import { visibleOnly, type PageFunctions } from "./SettingPane";
 import { setButtonDestructiveState } from "./settingComponentStyles.ts";
-import CoordinatedGcDialog from "./CoordinatedGcDialog.svelte";
-import type { CoordinatedGcDialogOptions } from "./coordinatedGcDialog.ts";
 import { showCoordinatedGcBackgroundSetting } from "./coordinatedGcDeviceSettings.ts";
 
 export function paneMaintenance(
@@ -298,15 +297,7 @@ export function paneMaintenance(
                 button.setButtonText($msg("Open Coordinated GC")).onClick(async () => {
                     button.setDisabled(true);
                     try {
-                        await this.services.UI.dialogManager.open<"close", CoordinatedGcDialogOptions>(
-                            CoordinatedGcDialog,
-                            {
-                                management: preparation.management,
-                                clearHistoryPins: () => preparation.clearHistoryPins(),
-                                confirm: (message, title) =>
-                                    this.core.confirm.askYesNoDialog(message, { title, defaultOption: "No" }),
-                            }
-                        );
+                        await this.services.UI.commands.invoke(OPEN_COORDINATED_GC, undefined);
                     } catch {
                         Logger($msg("Could not open Coordinated GC."), LOG_LEVEL_NOTICE);
                     } finally {
