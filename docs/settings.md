@@ -836,7 +836,7 @@ Setting key: syncMaxSizeInMB
 #### (Beta) Use ignore files
 
 Setting key: useIgnoreFiles
-When enabled, changes to local files which match the ignore files are skipped. Remote changes are also evaluated using the local ignore files.
+When enabled, the local ignore files filter both local and remote changes. Hidden File Sync also checks these rules when deciding which files to synchronise.
 
 #### Ignore files
 
@@ -858,6 +858,8 @@ When a saved setting changes whether a normal file can be reflected, LiveSync re
 ### 2. Hidden Files (Advanced)
 
 #### Ignore patterns
+
+Enter regular expressions to exclude paths from Hidden File Sync. When **Use ignore files** is enabled, matching [ignore-file rules](#ignore-files) can also exclude hidden files.
 
 #### Add default patterns
 

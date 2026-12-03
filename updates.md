@@ -21,8 +21,8 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 ### Improved
 
 - Use Git's `.gitignore` syntax for synchronisation exclusions ([settings guide](docs/settings.md#ignore-files)).
-    - All filenames listed in **Ignore files** follow Git's rules. To share exclusions with Docker, put the LiveSync rules in a separate Git-formatted file.
-    - Review existing patterns before synchronising with the update. For example, replace `notes/{1..3}.md` with `notes/[1-3].md` to keep those notes excluded.
+    - When **Use ignore files** is enabled, the configured files follow Git's rules for both normal and hidden files. Keep Docker rules and LiveSync rules in separate files when both kinds are needed.
+    - Review existing patterns before synchronising with the update. To keep Obsidian workspace files excluded, replace `.obsidian/{workspace,workspace-mobile}.json` with one line for `.obsidian/workspace.json` and another for `.obsidian/workspace-mobile.json`.
 
 ## 1.0.53
 
