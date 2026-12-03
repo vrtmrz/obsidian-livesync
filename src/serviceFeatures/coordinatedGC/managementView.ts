@@ -57,6 +57,14 @@ export interface CoordinatedGcReview {
     readonly blockers: readonly CoordinatedGcBlocker[];
 }
 
+export type CoordinatedGcStatus =
+    | { readonly kind: "unavailable" }
+    | {
+          readonly kind: "available";
+          readonly observerDeviceId: string;
+          readonly control: GcGenerationControl | undefined;
+      };
+
 export interface CoordinatedGcManagementContext {
     readonly localDatabaseId: string;
     /** Private connection-generation identity; never exposed in the review. */
@@ -72,6 +80,7 @@ interface ConfirmedGcSelection {
 }
 
 export interface CoordinatedGcManagementDependencies {
+    readStatus(): Promise<CoordinatedGcStatus>;
     inspect(): Promise<{ review: CoordinatedGcReview; context: CoordinatedGcManagementContext }>;
     currentContext(expected: CoordinatedGcManagementContext): Promise<CoordinatedGcManagementContext | undefined>;
     enrol(): Promise<CouchDBGcEnrolmentResult>;
@@ -89,6 +98,7 @@ export interface CoordinatedGcManagementDependencies {
 }
 
 export interface CoordinatedGcManagementView {
+    readStatus(): Promise<CoordinatedGcStatus>;
     review(): Promise<CoordinatedGcReview>;
     enrol(): Promise<CouchDBGcEnrolmentResult>;
     run(preview: CoordinatedGcReview): Promise<GcCollectionOutcome>;
@@ -144,6 +154,13 @@ export function createCoordinatedGcManagementView(
     const now = () => dependencies.now?.() ?? Date.now();
 
     return {
+        async readStatus() {
+            try {
+                return await dependencies.readStatus();
+            } catch {
+                return { kind: "unavailable" };
+            }
+        },
         async review() {
             invalidateReview();
             const { review, context } = await dependencies.inspect();

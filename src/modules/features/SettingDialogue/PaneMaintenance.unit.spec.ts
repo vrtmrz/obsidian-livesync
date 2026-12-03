@@ -169,7 +169,8 @@ vi.mock("./LiveSyncSetting.ts", () => ({
         }
     },
 }));
-vi.mock("./historyPinSettings.ts", () => ({ showHistoryPinSettings: vi.fn(async () => {}) }));
+vi.mock("./CoordinatedGcDialog.svelte", () => ({ default: vi.fn() }));
+vi.mock("./coordinatedGcDeviceSettings.ts", () => ({ showCoordinatedGcDeviceSettings: vi.fn(async () => {}) }));
 vi.mock("./SettingPane", () => ({
     visibleOnly: vi.fn(() => vi.fn()),
 }));
@@ -178,6 +179,9 @@ vi.mock("./settingComponentStyles.ts", () => ({
 }));
 
 import { LiveSyncJournalReplicator } from "@vrtmrz/livesync-commonlib/compat/replication/journal/LiveSyncJournalReplicator";
+import CoordinatedGcDialog from "./CoordinatedGcDialog.svelte";
+import type { CoordinatedGcDialogOptions } from "./coordinatedGcDialog.ts";
+import { showCoordinatedGcDeviceSettings } from "./coordinatedGcDeviceSettings.ts";
 import { paneMaintenance } from "./PaneMaintenance.ts";
 
 afterEach(() => {
@@ -234,277 +238,56 @@ function createSyncingPane(replicator: unknown, askYesNoDialog: AskYesNoDialog =
 }
 
 describe("paneMaintenance", () => {
-    it("loads and saves the device-local background garbage collection preference", async () => {
-        const getBackgroundPreparationEnabled = vi.fn(async () => false);
-        const setBackgroundPreparationEnabled = vi.fn<(value: boolean) => Promise<void>>().mockResolvedValue(undefined);
-        const status = {
-            hidden: true,
-            setAttribute: vi.fn(),
-            empty: vi.fn(),
-            createEl: vi.fn(),
-        };
+    it("wires device preferences and defers remote inspection to the management dialogue", async () => {
+        const management = { readStatus: vi.fn(), review: vi.fn(), run: vi.fn(), enrol: vi.fn() };
+        const preparation = { management, clearHistoryPins: vi.fn() };
+        const open = vi
+            .fn<(component: unknown, data: CoordinatedGcDialogOptions) => Promise<unknown>>()
+            .mockResolvedValue("close");
+        const askYesNoDialog = vi.fn<AskYesNoDialog>().mockResolvedValue("no");
+        const preferencesEl = {} as HTMLElement;
         const host = {
-            editingSettings: { useAdvancedMode: false },
-            plugin: {
-                deviceSyncPreparation: {
-                    getBackgroundPreparationEnabled,
-                    setBackgroundPreparationEnabled,
-                    management: {
-                        review: vi.fn(),
-                        enrol: vi.fn(),
-                        run: vi.fn(),
-                        resume: vi.fn(),
-                        cancel: vi.fn(),
-                        release: vi.fn(),
-                    },
-                },
-            },
-            createEl: vi.fn((_parent: HTMLElement, _tag: string, options?: { cls?: string }) =>
-                options?.cls === "sls-gc-management-status" ? status : {},
-            ),
+            editingSettings: { useAdvancedMode: true },
+            plugin: { deviceSyncPreparation: preparation },
+            services: { UI: { dialogManager: { open } } },
+            core: { confirm: { askYesNoDialog } },
+            createEl: vi.fn(() => preferencesEl),
             onlyOnCouchDB: vi.fn(),
         };
         const addPanel = vi.fn((_parent: HTMLElement, heading: string) => ({
             then(callback: (paneEl: HTMLElement) => void) {
-                if (heading === "Coordinated garbage collection") {
-                    callback({} as HTMLElement);
-                }
+                if (heading === "Coordinated garbage collection") callback({} as HTMLElement);
                 return Promise.resolve();
             },
         }));
 
         paneMaintenance.call(host as never, {} as HTMLElement, { addPanel } as never);
+
         expect(addPanel).toHaveBeenCalledWith(
             expect.anything(),
             "Coordinated garbage collection",
             expect.any(Function),
             host.onlyOnCouchDB
         );
-        const setting = maintenanceHarness.createdSettings.find(
-            ({ name }) => name === "Prepare for garbage collection in the background"
-        );
-        expect(setting?.disabled).toBe(true);
-        await vi.waitFor(() => expect(setting).toMatchObject({ value: false, disabled: false }));
-        await setting?.change?.(true);
-        expect(setBackgroundPreparationEnabled).toHaveBeenCalledExactlyOnceWith(true);
+        expect(showCoordinatedGcDeviceSettings).toHaveBeenCalledExactlyOnceWith(preferencesEl, preparation, true);
+        expect(open).not.toHaveBeenCalled();
+        expect(management.readStatus).not.toHaveBeenCalled();
+        expect(management.review).not.toHaveBeenCalled();
+        expect(maintenanceHarness.buttons.map(({ text }) => text)).toEqual(["Open Coordinated GC"]);
+        await maintenanceHarness.buttons[0]?.click?.();
 
-        setBackgroundPreparationEnabled.mockRejectedValueOnce(new Error("storage unavailable"));
-        await setting?.change?.(false);
-        expect(setting).toMatchObject({ value: true, disabled: false });
-        expect(maintenanceHarness.logger).toHaveBeenCalledWith(
-            "Could not save the background garbage collection preference.",
-            "notice"
-        );
-    });
-
-    it("keeps remote-wide GC enablement behind a separate default-No confirmation", async () => {
-        const review = {
-            kind: "blocked",
-            scope: {
-                remoteId: "remote-one",
-                observerDeviceId: "device-a",
-                controlRevision: null,
-                membershipVerified: true,
-                deviceIds: [],
-                members: [],
-                owners: [],
-            },
-            control: undefined,
-            diagnostics: {
-                status: "blocked",
-                protected: [],
-                candidates: [],
-                held: [],
-                coverage: {
-                    enumerationComplete: false,
-                    documentsInspected: 0,
-                    documentsRetainingAllAvailableHistory: 0,
-                    changedDuringRun: false,
-                },
-                issues: [],
-            },
-            blockers: [{ code: "gc-not-enabled", participantIds: [], chunkIds: [], count: 1, scope: "remote" }],
-            candidates: [],
-            candidateCount: 0,
-            candidateLimit: 100,
-            counts: { live: 0, protected: 0, candidate: 0, held: 0 },
-            deferredCandidateCount: 0,
-        } as const;
-        const management = {
-            getBackgroundPreparationEnabled: vi.fn(async () => false),
-            setBackgroundPreparationEnabled: vi.fn(async () => undefined),
-            review: vi.fn(async () => review),
-            enrol: vi.fn(async () => ({ kind: "enrolled" })),
-            run: vi.fn(),
-            resume: vi.fn(),
-            cancel: vi.fn(),
-            release: vi.fn(),
-        };
-        const askYesNoDialog = vi.fn<(message: string, options: ConfirmationOptions) => Promise<"yes" | "no">>(
-            async () => "no",
-        );
-        const status = {
-            hidden: true,
-            text: [] as string[],
-            setAttribute: vi.fn(),
-            empty() {
-                this.text = [];
-            },
-            createEl(_tag: string, options?: { text?: string }) {
-                if (options?.text) this.text.push(options.text);
-                return {};
-            },
-        };
-        const host = {
-            editingSettings: { useAdvancedMode: false },
-            plugin: {
-                deviceSyncPreparation: {
-                    getBackgroundPreparationEnabled: management.getBackgroundPreparationEnabled,
-                    setBackgroundPreparationEnabled: management.setBackgroundPreparationEnabled,
-                    management,
-                },
-            },
-            core: { confirm: { askYesNoDialog } },
-            createEl: vi.fn((_parent: HTMLElement, _tag: string, options?: { cls?: string }) =>
-                options?.cls === "sls-gc-management-status" ? status : {},
-            ),
-            onlyOnCouchDB: vi.fn(),
-        };
-        const addPanel = vi.fn((_parent: HTMLElement, heading: string) => ({
-            then(callback: (paneEl: HTMLElement) => void) {
-                if (heading === "Coordinated garbage collection") callback({} as HTMLElement);
-                return Promise.resolve();
-            },
-        }));
-
-        paneMaintenance.call(host as never, {} as HTMLElement, { addPanel } as never);
-        const reviewButton = maintenanceHarness.buttons.find(({ text }) => text === "Review remote Chunks");
-        const enableButton = maintenanceHarness.buttons.find(({ text }) => text === "Enable Coordinated GC for this remote");
-        expect(reviewButton).toBeDefined();
-        expect(enableButton?.buttonEl.hidden).toBe(true);
-
-        await reviewButton?.click?.();
-
-        expect(management.review).toHaveBeenCalledOnce();
+        expect(open).toHaveBeenCalledExactlyOnceWith(CoordinatedGcDialog, expect.objectContaining({ management }));
         expect(management.run).not.toHaveBeenCalled();
-        expect(enableButton?.buttonEl.hidden).toBe(false);
-        expect(status.text.join(" ")).toContain("This remote has not enabled coordinated Garbage Collection");
-
-        await enableButton?.click?.();
-
-        expect(askYesNoDialog).toHaveBeenCalledOnce();
-        expect(askYesNoDialog.mock.calls[0]?.[1]).toEqual({
-            title: "Enable Coordinated GC for this remote",
+        expect(management.enrol).not.toHaveBeenCalled();
+        expect(preparation.clearHistoryPins).not.toHaveBeenCalled();
+        const [, options] = open.mock.calls[0];
+        await expect(options.confirm("Review this batch?", "Coordinated GC")).resolves.toBe("no");
+        expect(askYesNoDialog).toHaveBeenCalledExactlyOnceWith("Review this batch?", {
+            title: "Coordinated GC",
             defaultOption: "No",
         });
-        expect(askYesNoDialog.mock.calls[0]?.[0]).toContain("verified existing device roster");
-        expect(askYesNoDialog.mock.calls[0]?.[0]).toContain("generation-zero (G0)");
-        expect(management.enrol).not.toHaveBeenCalled();
-        expect(status.text.join(" ")).toContain("Enabling Coordinated GC was cancelled");
-    });
-
-    it("hides stale recovery actions when a preparing collection is cancelled and the next review fails", async () => {
-        const review = {
-            kind: "blocked",
-            scope: {
-                remoteId: "remote-one",
-                observerDeviceId: "device-a",
-                controlRevision: "4-control",
-                control: { state: "preparing", runId: "run-one", owner: "device-a", started: 123, completedGeneration: 0 },
-                membershipVerified: true,
-                deviceIds: ["device-a"],
-                members: [],
-                owners: [],
-            },
-            control: { state: "preparing", runId: "run-one", owner: "device-a", started: 123, completedGeneration: 0 },
-            diagnostics: {
-                status: "blocked",
-                protected: [],
-                candidates: [],
-                held: [],
-                coverage: {
-                    enumerationComplete: true,
-                    documentsInspected: 1,
-                    documentsRetainingAllAvailableHistory: 1,
-                    changedDuringRun: false,
-                },
-                issues: [],
-            },
-            blockers: [{ code: "remote-locked", participantIds: [], chunkIds: [], count: 0, scope: "remote" }],
-            candidates: [],
-            candidateCount: 0,
-            candidateLimit: 100,
-            counts: { live: 1, protected: 1, candidate: 0, held: 0 },
-            deferredCandidateCount: 0,
-        } as const;
-        const management = {
-            getBackgroundPreparationEnabled: vi.fn(async () => false),
-            setBackgroundPreparationEnabled: vi.fn(async () => undefined),
-            review: vi.fn<() => Promise<typeof review>>()
-                .mockResolvedValueOnce(review)
-                .mockRejectedValueOnce(new Error("remote unavailable")),
-            enrol: vi.fn(),
-            run: vi.fn(),
-            resume: vi.fn(),
-            cancel: vi.fn(async () => ({ kind: "cancelled" as const })),
-            release: vi.fn(),
-        };
-        const status = {
-            hidden: true,
-            text: [] as string[],
-            setAttribute: vi.fn(),
-            empty() {
-                this.text = [];
-            },
-            createEl(_tag: string, options?: { text?: string }) {
-                if (options?.text) this.text.push(options.text);
-                return {};
-            },
-        };
-        const host = {
-            editingSettings: { useAdvancedMode: false },
-            plugin: {
-                deviceSyncPreparation: {
-                    getBackgroundPreparationEnabled: management.getBackgroundPreparationEnabled,
-                    setBackgroundPreparationEnabled: management.setBackgroundPreparationEnabled,
-                    management,
-                },
-            },
-            core: { confirm: { askYesNoDialog: vi.fn() } },
-            createEl: vi.fn((_parent: HTMLElement, _tag: string, options?: { cls?: string }) =>
-                options?.cls === "sls-gc-management-status" ? status : {},
-            ),
-            onlyOnCouchDB: vi.fn(),
-        };
-        const addPanel = vi.fn((_parent: HTMLElement, heading: string) => ({
-            then(callback: (paneEl: HTMLElement) => void) {
-                if (heading === "Coordinated garbage collection") callback({} as HTMLElement);
-                return Promise.resolve();
-            },
-        }));
-
-        paneMaintenance.call(host as never, {} as HTMLElement, { addPanel } as never);
-        const reviewButton = maintenanceHarness.buttons.find(({ text }) => text === "Review remote Chunks");
-        const cancelButton = maintenanceHarness.buttons.find(({ text }) => text === "Cancel previous collection");
-        const resumeButton = maintenanceHarness.buttons.find(({ text }) => text === "Resume previous collection");
-        const releaseButton = maintenanceHarness.buttons.find(({ text }) => text === "Finish collection recovery");
-        const enrolButton = maintenanceHarness.buttons.find(({ text }) => text === "Enable Coordinated GC for this remote");
-
-        await reviewButton?.click?.();
-        expect(cancelButton?.buttonEl.hidden).toBe(false);
-        await cancelButton?.click?.();
-
-        expect(management.cancel).toHaveBeenCalledExactlyOnceWith("run-one");
-        expect(status.text.join(" ")).toContain("The previous collection was cancelled.");
-        expect(status.text.join(" ")).toContain("The result is shown above, but the remote could not be refreshed.");
-        expect(cancelButton?.buttonEl.hidden).toBe(true);
-        expect(resumeButton?.buttonEl.hidden).toBe(true);
-        expect(releaseButton?.buttonEl.hidden).toBe(true);
-        expect(enrolButton?.buttonEl.hidden).toBe(true);
-        expect(reviewButton?.disabled).toBe(false);
-
-        await cancelButton?.click?.();
-        expect(management.cancel).toHaveBeenCalledOnce();
+        await options.clearHistoryPins();
+        expect(preparation.clearHistoryPins).toHaveBeenCalledOnce();
     });
 
     it("does not announce success when the remote wipe reports failure", async () => {

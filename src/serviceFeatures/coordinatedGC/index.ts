@@ -53,10 +53,12 @@ export {
     type CoordinatedGcBlockerCode,
     type CoordinatedGcManagementView,
     type CoordinatedGcReview,
+    type CoordinatedGcStatus,
 } from "./managementView";
 import {
     createCoordinatedGcManagementView,
     type CoordinatedGcReview,
+    type CoordinatedGcStatus,
 } from "./managementView";
 
 type PreparationHost = NecessaryServices<
@@ -646,6 +648,23 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
     });
 
     const management = createCoordinatedGcManagementView({
+        async readStatus(): Promise<CoordinatedGcStatus> {
+            const settings = services.setting.currentSettings();
+            const active = session;
+            if (
+                !settings.isConfigured ||
+                settings.remoteType !== REMOTE_COUCHDB ||
+                !active ||
+                eligibleOwner() !== active.owner
+            ) {
+                return { kind: "unavailable" };
+            }
+            const status = await summaries.readAgreementStatus(() => assertActive(active));
+            if (!status) {
+                return { kind: "unavailable" };
+            }
+            return { kind: "available", ...status };
+        },
         async inspect() {
             const settings = services.setting.currentSettings();
             const active = session;

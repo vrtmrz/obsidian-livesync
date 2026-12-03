@@ -64,6 +64,13 @@ export const liveSyncProvisionalEnglishMessages = {
         "Minimum number of Vault files required for SyncGuard protection to apply.",
     "Skip stopped Journal and resume": "Skip stopped Journal and resume",
     "Coordinated garbage collection": "Coordinated garbage collection",
+    "Coordinated GC": "Coordinated GC",
+    "Checking collection status…": "Checking collection status…",
+    "The current collection status could not be read. Check the connection, then refresh.":
+        "The current collection status could not be read. Check the connection, then refresh.",
+    "Open Coordinated GC": "Open Coordinated GC",
+    "Could not open Coordinated GC.": "Could not open Coordinated GC.",
+    "This collection needs manual recovery on the owning device.": "This collection needs manual recovery on the owning device.",
     "History Pin interval": "History Pin interval",
     "Keep a point in the file history when this device observes a change. Older points are kept further apart.":
         "Keep a point in the file history when this device observes a change. Older points are kept further apart.",
@@ -71,16 +78,16 @@ export const liveSyncProvisionalEnglishMessages = {
     "Longer interval (1 hour)": "Longer interval (1 hour)",
     "Maximum history Pins on this device": "Maximum history Pins on this device",
     "Clear this device's history Pins": "Clear this device's history Pins",
-    "Withdraw these points on the next Pin exchange. Other devices keep their own Pins.":
-        "Withdraw these points on the next Pin exchange. Other devices keep their own Pins.",
+    "Clearing this device's history Pins withdraws them on the next Pin exchange. Other devices keep their Pins.":
+        "Clearing this device's history Pins withdraws them on the next Pin exchange. Other devices keep their Pins.",
     "Clear history Pins": "Clear history Pins",
     "Clear the history Pins captured by this device?": "Clear the history Pins captured by this device?",
     "This device's history Pins have been cleared.": "This device's history Pins have been cleared.",
     "Could not update this device's history Pins.": "Could not update this device's history Pins.",
     "Could not read this device's history Pin settings.": "Could not read this device's history Pin settings.",
     "Review remote Chunks": "Review remote Chunks",
-    "Inspect the active CouchDB remote and review a bounded Chunk collection batch.":
-        "Inspect the active CouchDB remote and review a bounded Chunk collection batch.",
+    "Check the collection status and review unused Chunks. The review may transfer Chunk data.":
+        "Check the collection status and review unused Chunks. The review may transfer Chunk data.",
     "Set up an active CouchDB connection before reviewing remote Chunks.":
         "Set up an active CouchDB connection before reviewing remote Chunks.",
     "Coordinated Garbage Collection is not enabled for this remote.":

@@ -37,6 +37,7 @@ describe("core feature composition", () => {
             inspectRemoteCandidates: vi.fn(),
             publishForReadmission: async () => undefined,
             management: {
+                readStatus: vi.fn(),
                 review: vi.fn(),
                 enrol: vi.fn(),
                 run: vi.fn(),

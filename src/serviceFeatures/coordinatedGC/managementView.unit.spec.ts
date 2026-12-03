@@ -50,6 +50,7 @@ function context(session: object = {}): CoordinatedGcManagementContext {
 
 function makeView(overrides: Record<string, unknown> = {}, boundContext = context()) {
     const dependencies = {
+        readStatus: vi.fn(async () => ({ kind: "unavailable" as const })),
         inspect: vi.fn(async () => ({ review: review(), context: boundContext })),
         currentContext: vi.fn(async () => boundContext),
         enrol: vi.fn(async () => ({ kind: "enrolled" as const, revision: "1-control" })),
@@ -66,6 +67,23 @@ function makeView(overrides: Record<string, unknown> = {}, boundContext = contex
 }
 
 describe("coordinated GC management view", () => {
+    it("exposes status without running a review or management action", async () => {
+        const status = { kind: "available" as const, observerDeviceId: "laptop", control: undefined };
+        const { view, dependencies } = makeView({ readStatus: vi.fn(async () => status) });
+
+        await expect(view.readStatus()).resolves.toEqual(status);
+        expect(dependencies.readStatus).toHaveBeenCalledTimes(1);
+        expect(dependencies.inspect).not.toHaveBeenCalled();
+        expect(dependencies.collect).not.toHaveBeenCalled();
+        expect(dependencies.enrol).not.toHaveBeenCalled();
+    });
+
+    it("reports unavailable when the status reader fails", async () => {
+        const { view } = makeView({ readStatus: vi.fn(async () => Promise.reject(new Error("read failed"))) });
+
+        await expect(view.readStatus()).resolves.toEqual({ kind: "unavailable" });
+    });
+
     it("does not run a blocked projection", async () => {
         const { view, dependencies } = makeView({
             inspect: vi.fn(async () => ({ review: review("blocked"), context: context() })),

@@ -10,6 +10,7 @@ import {
     type DeviceSyncSummaryParticipant,
     type DeviceSyncSummarySession,
     type DeviceSyncSummaryStore,
+    type GcGenerationControl,
 } from "@vrtmrz/livesync-commonlib/replication";
 import type { RemoteDBSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { IReplicatorService } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
@@ -35,6 +36,11 @@ export type ObservedDeviceSummaries = {
     readonly participants: readonly DeviceSyncSummaryParticipant[];
     /** Historical points witnessed by this observer for the complete enrolment shown in this exchange. */
     readonly readAgreementPoints?: AgreementPointReader;
+};
+
+type ObservedAgreementStatus = {
+    readonly observerDeviceId: string;
+    readonly control: GcGenerationControl | undefined;
 };
 
 export type DeviceSyncReadmissionScope = {
@@ -491,6 +497,22 @@ export function createDeviceSummaryExchange(
     }
 
     return {
+        async readAgreementStatus(checkCurrent: () => void): Promise<ObservedAgreementStatus | undefined> {
+            const connection = captureConnection(checkCurrent);
+            const status = await withSummarySession(connection, async (remote) => {
+                if (typeof remote.deviceId !== "string" || remote.deviceId.length === 0) {
+                    return;
+                }
+                if (!remote.readAgreementAuthority) {
+                    return;
+                }
+                const authority = await remote.readAgreementAuthority();
+                connection.check();
+                return { observerDeviceId: remote.deviceId, control: authority.gc };
+            });
+            connection.check();
+            return status;
+        },
         request(delay = 0) {
             pending = true;
             if (delay) {

@@ -1,5 +1,5 @@
 import type { CoordinatedGcReview, CoordinatedGcManagementView } from "@/serviceFeatures/coordinatedGC/managementView";
-import type { GcCollectionOutcome } from "@vrtmrz/livesync-commonlib/replication";
+import type { GcCollectionOutcome, GcGenerationControl } from "@vrtmrz/livesync-commonlib/replication";
 
 export interface CoordinatedGcMaintenanceSummary {
     readonly runnable: boolean;
@@ -11,6 +11,19 @@ export interface CoordinatedGcMaintenanceSummary {
     readonly candidateLimit: number;
     readonly liveChunkCount: number;
     readonly intendedSurvivorCount: number;
+}
+
+export function coordinatedGcRecoveryActions(
+    control: GcGenerationControl | undefined,
+    observerDeviceId: string | undefined
+) {
+    if (!control || control.state === "open" || control.owner !== observerDeviceId) {
+        return { canResume: false, canCancel: false };
+    }
+    return {
+        canResume: control.state === "deleting" || control.state === "reconciling",
+        canCancel: control.state === "preparing",
+    };
 }
 
 export function summariseCoordinatedGcReview(review: CoordinatedGcReview): CoordinatedGcMaintenanceSummary {
@@ -33,17 +46,12 @@ export function summariseCoordinatedGcReview(review: CoordinatedGcReview): Coord
         candidateCount === 0 &&
         review.candidates.length === 0 &&
         review.blockers.some(({ code }) => code === "gc-not-enabled");
-    const isOwnedRecovery =
-        control !== undefined &&
-        control.state !== "open" &&
-        scope?.observerDeviceId === control.owner;
     const canRelease = control?.state === "open" && control.completedGeneration > 0;
 
     return {
         runnable,
         canEnableRemoteGc,
-        canResume: isOwnedRecovery,
-        canCancel: isOwnedRecovery && control.state === "preparing",
+        ...coordinatedGcRecoveryActions(control, scope?.observerDeviceId),
         canRelease,
         candidateCount,
         candidateLimit,
@@ -61,9 +69,10 @@ export type ConfirmedGcCollectionResult =
 export async function runConfirmedGcCollection(
     management: Pick<CoordinatedGcManagementView, "run">,
     review: CoordinatedGcReview,
-    confirm: () => Promise<"yes" | "no">
+    confirm: () => Promise<"yes" | "no">,
+    canStart: () => boolean = () => true
 ): Promise<ConfirmedGcCollectionResult> {
     if (!summariseCoordinatedGcReview(review).runnable) return { kind: "not-runnable" };
-    if ((await confirm()) !== "yes") return { kind: "cancelled" };
+    if ((await confirm()) !== "yes" || !canStart()) return { kind: "cancelled" };
     return { kind: "outcome", outcome: await management.run(review) };
 }
