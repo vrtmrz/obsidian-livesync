@@ -836,12 +836,22 @@ Setting key: syncMaxSizeInMB
 #### (Beta) Use ignore files
 
 Setting key: useIgnoreFiles
-If this is set, changes to local files which are matched by the ignore files will be skipped. Remote changes are determined using local ignore files.
+When enabled, changes to local files which match the ignore files are skipped. Remote changes are also evaluated using the local ignore files.
 
 #### Ignore files
 
 Setting key: ignoreFiles
-Comma separated `.gitignore, .dockerignore`
+Enter a comma-separated list of filenames such as `.gitignore, .obsidianignore`. LiveSync looks for these files from the Vault root down to the folder containing the target file. Every configured file uses [Git's `.gitignore` pattern format](https://git-scm.com/docs/gitignore). If you share a `.dockerignore` file with Docker, keep the Docker rules there and put the synchronisation rules in a separate Git-formatted file.
+
+A rule from a deeper folder takes priority over one from a parent folder. When several configured filenames apply at the same folder, the first filename in the setting takes priority. Within one file, the last matching line takes effect. ASCII letters match without case distinction. As in Git, a pattern cannot re-include a file when a parent folder is excluded.
+
+Review patterns written for other glob formats when switching to Git syntax:
+
+- `notes/{1..3}.md` matches literal braces in Git syntax. Replace it with `notes/[1-3].md` to keep `notes/1.md` through `notes/3.md` excluded.
+- `*.log` matches files at any depth. Use `/*.log` to match only files in the Vault root.
+- `build/*` followed by `!build/keep.md` excludes the contents of `build` while retaining that file. An exclusion for `build/` also excludes the exception file.
+
+The **Non-Synchronising files** setting (`syncIgnoreRegEx`) remains a separate regular-expression selector.
 
 When a saved setting changes whether a normal file can be reflected, LiveSync re-evaluates the normal-file metadata already held in the local database. This covers selector expressions, ignore-file settings, maximum-size and modification-time limits, and file-name case handling. A remote revision which was received and checkpointed while excluded can therefore be reflected after the criteria are broadened, without rewinding the remote checkpoint. Narrowing the criteria does not delete files which have already been reflected.
 

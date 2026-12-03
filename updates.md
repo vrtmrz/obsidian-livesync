@@ -18,6 +18,12 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
     - After unlocking the device or switching back to Obsidian, an active Vault scan waits for the local database check. If the connection has closed and recovery succeeds, the scan continues with the reopened database.
     - If individual files still fail, the scan summary shows how many were affected. Their paths are available in the log.
 
+### Improved
+
+- Use Git's `.gitignore` syntax for synchronisation exclusions ([settings guide](docs/settings.md#ignore-files)).
+    - All filenames listed in **Ignore files** follow Git's rules. To share exclusions with Docker, put the LiveSync rules in a separate Git-formatted file.
+    - Review existing patterns before synchronising with the update. For example, replace `notes/{1..3}.md` with `notes/[1-3].md` to keep those notes excluded.
+
 ## 1.0.53
 
 30th November, 2026
