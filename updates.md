@@ -24,9 +24,14 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ### Improved
 
-- Use Git's `.gitignore` syntax for synchronisation exclusions ([settings guide](https://github.com/vrtmrz/obsidian-livesync/blob/main/docs/settings.md#ignore-files)).
+- Use Git's `.gitignore` syntax for synchronisation exclusions in Obsidian ([settings guide](https://github.com/vrtmrz/obsidian-livesync/blob/main/docs/settings.md#ignore-files), [Commonlib PR #251](https://github.com/vrtmrz/livesync-commonlib/pull/251)).
     - When **Use ignore files** is enabled, the configured files follow Git's rules for both normal and hidden files. Keep Docker rules and LiveSync rules in separate files when both kinds are needed.
     - Review existing patterns before synchronising with the update. To keep Obsidian workspace files excluded, replace `.obsidian/{workspace,workspace-mobile}.json` with one line for `.obsidian/workspace.json` and another for `.obsidian/workspace-mobile.json`.
+
+### Acknowledgements
+
+- Thank you, @Herselfta, for adding the external-file exclusion to Commonlib ([Commonlib PR #244](https://github.com/vrtmrz/livesync-commonlib/pull/244)).
+- Thank you, @hugocowan, for fixing how direct database clients retrieve their synchronisation parameters in Commonlib ([Commonlib PR #239](https://github.com/vrtmrz/livesync-commonlib/pull/239)).
 
 ## 1.0.53
 
