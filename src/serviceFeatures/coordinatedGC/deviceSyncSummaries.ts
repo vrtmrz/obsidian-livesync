@@ -1,15 +1,9 @@
+import { deviceScopeKey } from "./deviceScope";
 import {
     publishAppliedDeviceSyncSummary,
-    publishDeviceAgreementReport,
-    publishDeviceSyncSummary,
-    publishDeviceSyncSummaryForReadmission,
     readDeviceSyncSummaries,
     REMOTE_RESOURCE_KINDS,
-    type DeviceSyncSummaryEvidence,
-    type DeviceSyncSummaryFingerprint,
-    type DeviceSyncSummaryParticipant,
     type DeviceSyncSummarySession,
-    type DeviceSyncSummaryStore,
     type GcGenerationControl,
 } from "@vrtmrz/livesync-commonlib/replication";
 import type { RemoteDBSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
@@ -18,202 +12,39 @@ import { Semaphore, withSemaphore } from "octagonal-wheels/concurrency/semaphore
 import { getCouchDBReplicatorConfigurationIdentity } from "@/common/core/replication/configurationIdentity";
 import { withOwnedRemoteResource } from "@/common/core/replication/ownedRemoteResource";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
-import {
-    openAgreementPointHistory,
-    type AgreementComparison,
-    type AgreementPointHistory,
-    type AgreementPointReader,
-} from "./agreementPoints";
-import { matchesAgreementMember, membersForAuthority } from "./agreementMembership";
+import { openAgreementPointHistory, type AgreementComparison, type AgreementPointReader } from "./agreementPoints";
+import { membersForAuthority } from "./agreementMembership";
 import type { PreparedDeviceObservations } from "./localDeviceRecording";
 import type { AgreementReportInspectionOptions, AgreementReportInspectionScope } from "./inspectAgreementReports";
 import type { HistoryPinService } from "./historyPinService";
 import { pruneExpiredHistoryPins } from "./historyPinTransport";
 
-export type ObservedDeviceSummaries = {
-    readonly remoteId: string;
-    readonly participants: readonly DeviceSyncSummaryParticipant[];
-    /** Historical points witnessed by this observer for the complete enrolment shown in this exchange. */
-    readonly readAgreementPoints?: AgreementPointReader;
-};
+import {
+    observedForReadmission,
+    type DeviceSyncReadmissionScope,
+    type ObservedDeviceSummaries,
+    type VerifiedReadmissionPublication,
+} from "./deviceSyncSummaries.observed";
+import {
+    bindStore,
+    exchangeDeviceSyncSummaries,
+    openSummaryIndex,
+    prepareSummary,
+    publishObservedHistory,
+    publishReadmissionSummary,
+} from "./deviceSyncSummaries.publication";
+
+export type {
+    DeviceSyncReadmissionScope,
+    ObservedDeviceSummaries,
+    VerifiedReadmissionPublication,
+} from "./deviceSyncSummaries.observed";
+export { exchangeDeviceSyncSummaries } from "./deviceSyncSummaries.publication";
 
 type ObservedAgreementStatus = {
     readonly observerDeviceId: string;
     readonly control: GcGenerationControl | undefined;
 };
-
-export type DeviceSyncReadmissionScope = {
-    readonly databaseId: string;
-    readonly remoteId: string;
-    readonly deviceId: string;
-    readonly lastAppliedGC: number;
-};
-
-export type VerifiedReadmissionPublication = DeviceSyncReadmissionScope & Readonly<DeviceSyncSummaryFingerprint>;
-
-async function prepareSummary(
-    view: PreparedDeviceObservations,
-    { includeExactReferences }: { includeExactReferences: boolean }
-): Promise<Omit<DeviceSyncSummaryEvidence, "lastAppliedGC">> {
-    const anchors: DeviceSyncSummaryEvidence["anchors"][number][] = [];
-    for await (const anchor of view.branchAnchors()) {
-        if (!includeExactReferences) {
-            anchors.push({ id: anchor.id, rev: anchor.rev });
-            continue;
-        }
-        const chunkIds = await view.readRevisionReferences(anchor.id, anchor.rev);
-        anchors.push(chunkIds !== undefined ? { ...anchor, chunkIds } : anchor);
-    }
-    return { databaseId: view.databaseId, through: view.through, anchors };
-}
-
-// Reuse the owner's verified reads during this exchange. A page PUT must be verified against the remote.
-function bindStore(store: DeviceSyncSummaryStore, check: () => void): DeviceSyncSummaryStore {
-    const reads = new Map<string, ReturnType<DeviceSyncSummaryStore["read"]>>();
-    return {
-        read(id) {
-            check();
-            const previous = reads.get(id);
-            if (previous) return previous;
-            const read = store.read(id);
-            reads.set(id, read);
-            return read;
-        },
-        async prepare(id, payload, rev) {
-            check();
-            const document = await store.prepare(id, payload, rev);
-            return {
-                bytes: document.bytes,
-                write() {
-                    check();
-                    reads.delete(id);
-                    return document.write();
-                },
-            };
-        },
-        remove(id, rev) {
-            check();
-            reads.delete(id);
-            return store.remove(id, rev);
-        },
-    };
-}
-
-function openSummaryIndex(storage: FileReflectionProvenanceStoreFactory) {
-    return storage.openSimpleStore<Record<string, DeviceSyncSummaryFingerprint>>("gc-summary-observers-v1");
-}
-
-function summaryIndexKey(
-    databaseId: string,
-    { remoteId, deviceId }: Pick<DeviceSyncSummarySession, "remoteId" | "deviceId">
-) {
-    return JSON.stringify([databaseId, remoteId, deviceId]);
-}
-
-export async function exchangeDeviceSyncSummaries(
-    remote: DeviceSyncSummarySession,
-    view: PreparedDeviceObservations,
-    storage: FileReflectionProvenanceStoreFactory,
-    check: () => void
-): Promise<ObservedDeviceSummaries> {
-    check();
-    const session = { ...remote, store: bindStore(remote.store, check) };
-    const indexes = openSummaryIndex(storage);
-    const key = summaryIndexKey(view.databaseId, remote);
-    const previous = (await indexes.get(key)) ?? {};
-    const [evidence, lastAppliedGC] = await Promise.all([
-        prepareSummary(view, { includeExactReferences: false }),
-        remote.readAppliedGC?.(),
-    ]);
-    check();
-    const next = new Map(Object.entries(previous));
-    const own = await publishDeviceSyncSummary(
-        session,
-        { ...evidence, lastAppliedGC: lastAppliedGC ?? null },
-        next.get(session.deviceId)
-    );
-    const minimums = own ? { ...previous, [session.deviceId]: own } : previous;
-    const reports = await readDeviceSyncSummaries(session, minimums);
-    check();
-    const participants = reports.map(
-        (report): DeviceSyncSummaryParticipant =>
-            report.status === "verified" &&
-            report.deviceId === session.deviceId &&
-            (!own || report.evidence.databaseId !== view.databaseId)
-                ? { status: "unknown", deviceId: report.deviceId }
-                : report
-    );
-    for (const report of participants) {
-        if (report.status === "verified") {
-            next.set(report.deviceId, {
-                databaseId: report.evidence.databaseId,
-                publication: report.publication,
-                fingerprint: report.fingerprint,
-            });
-        }
-    }
-    const changed = [...next].some(([id, seen]) => {
-        const old = previous[id];
-        return (
-            old?.publication !== seen.publication ||
-            old.fingerprint !== seen.fingerprint ||
-            old.databaseId !== seen.databaseId
-        );
-    });
-    if (changed) await indexes.set(key, Object.fromEntries(next));
-    check();
-    return { remoteId: remote.remoteId, participants };
-}
-
-async function publishReadmissionSummary(
-    remote: DeviceSyncSummarySession,
-    view: PreparedDeviceObservations,
-    scope: DeviceSyncReadmissionScope,
-    storage: FileReflectionProvenanceStoreFactory,
-    check: () => void
-): Promise<VerifiedReadmissionPublication | undefined> {
-    if (remote.remoteId !== scope.remoteId || remote.deviceId !== scope.deviceId) {
-        return;
-    }
-    const indexes = openSummaryIndex(storage);
-    const key = summaryIndexKey(view.databaseId, remote);
-    const previous = (await indexes.get(key)) ?? {};
-    const evidence = await prepareSummary(view, { includeExactReferences: true });
-    check();
-    const own = await publishDeviceSyncSummaryForReadmission(
-        remote,
-        { ...evidence, lastAppliedGC: scope.lastAppliedGC },
-        Object.prototype.hasOwnProperty.call(previous, scope.deviceId) ? previous[scope.deviceId] : undefined,
-        check
-    );
-    check();
-    if (!own || own.databaseId !== scope.databaseId) {
-        return;
-    }
-    await indexes.set(key, { ...previous, [scope.deviceId]: own });
-    check();
-    return { ...scope, ...own };
-}
-
-async function publishObservedHistory(
-    remote: DeviceSyncSummarySession,
-    view: PreparedDeviceObservations,
-    history: AgreementPointHistory,
-    checkAuthority: () => Promise<boolean>,
-    check: () => void
-): Promise<"complete" | "partial" | "stale"> {
-    const report = await history.exportReport(check, async (id, revision, qualified) => {
-        if (qualified) {
-            return;
-        }
-        return await view.readRevisionReferences(id, revision);
-    });
-    if (!(await checkAuthority())) return "stale";
-    check();
-    const stored = await publishDeviceAgreementReport({ ...remote, store: bindStore(remote.store, check) }, report);
-    check();
-    return stored ? report.coverage : "partial";
-}
 
 export function createDeviceSummaryExchange(
     settings: () => RemoteDBSettings,
@@ -399,7 +230,7 @@ export function createDeviceSummaryExchange(
         getView: () => Promise<PreparedDeviceObservations | undefined>
     ) {
         const connection = captureConnection(checkCurrent);
-        const key = summaryIndexKey(scope.databaseId, scope);
+        const key = deviceScopeKey(scope.databaseId, scope);
         return await withSemaphore(publishing, async () => {
             connection.check();
             if (acknowledged?.key === key && acknowledged.generation === scope.lastAppliedGC) return;
@@ -452,35 +283,6 @@ export function createDeviceSummaryExchange(
         });
     }
 
-    function getObserved(admitted?: VerifiedReadmissionPublication): ObservedDeviceSummaries | undefined {
-        if (!admitted || !observed) {
-            return observed;
-        }
-        if (observed.remoteId !== admitted.remoteId) {
-            return;
-        }
-        const returning = observed.participants.find((peer) => peer.deviceId === admitted.deviceId);
-        if (returning && matchesAgreementMember(returning, { ...admitted, floor: admitted })) {
-            const read = observed.readAgreementPoints;
-            const agreements = recorded?.settled;
-            if (!read || !agreements) return observed;
-            // Stored points predate this floor or have unknown witness publications. Count a fresh agreement here.
-            return {
-                ...observed,
-                async readAgreementPoints(id) {
-                    const revision = agreements.get(id);
-                    if (revision && (await read(id))?.latest === revision) return { latest: revision };
-                },
-            };
-        }
-        return {
-            remoteId: observed.remoteId,
-            participants: observed.participants.map((peer) =>
-                peer === returning ? { status: "unknown", deviceId: peer.deviceId } : peer
-            ),
-        };
-    }
-
     return {
         async readAgreementStatus(checkCurrent: () => void): Promise<ObservedAgreementStatus | undefined> {
             const connection = captureConnection(checkCurrent);
@@ -506,7 +308,8 @@ export function createDeviceSummaryExchange(
             recorded = undefined;
             publishedReport = undefined;
         },
-        getObserved,
+        getObserved: (admitted?: VerifiedReadmissionPublication) =>
+            observedForReadmission(observed, recorded?.settled, admitted),
         publishForReadmission,
         acknowledgeAppliedGeneration,
         async pruneExpiredPins(scope: AgreementReportInspectionScope, runId: string, checkCurrent: () => void) {
@@ -540,7 +343,7 @@ export function createDeviceSummaryExchange(
             const { inspectAgreementReports } = await import("./inspectAgreementReports");
             return await inspectAgreementReports({
                 ...options,
-                readPreviousSummaries: (remote) => fingerprints.get(summaryIndexKey(databaseId, remote)),
+                readPreviousSummaries: (remote) => fingerprints.get(deviceScopeKey(databaseId, remote)),
                 readHistoryPins: (remote, members) => historyPins.forInspection(remote, members, connection.check),
                 async readLocalAgreementHistory(remote, participants, members) {
                     const history = await openAgreementPointHistory(storage, remote, databaseId, participants, members);

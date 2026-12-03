@@ -7,6 +7,7 @@ import type { ChunkCandidateResult } from "@vrtmrz/livesync-commonlib/diagnostic
 import type { DeviceAgreementMember, GcCollectionPlan, GcGenerationControl } from "@vrtmrz/livesync-commonlib/replication";
 import type { AgreementReportInspectionResult, AgreementReportInspectionScope } from "./inspectAgreementReports";
 import { sameOrderedIds } from "./agreementMembership";
+import { reviewBlockers } from "./managementReview.blockers";
 import {
     createManagementReview,
     hasTrustedCollectionProjection,
@@ -103,6 +104,39 @@ function result(pendingComplete: boolean): AgreementReportInspectionResult {
 }
 
 describe("coordinated GC management preview", () => {
+    it("combines retention concerns while preserving the full count and the bounded Chunk sample", () => {
+        const inspection = result(false);
+        const planned = inspection.planned!;
+        const participants = new Map(planned.participants.map((peer) => [peer.deviceId, peer]));
+        const held = Array.from({ length: 103 }, (_, index) => `h:${102 - index}`);
+        const diagnostics = { ...inspection, held };
+        const single = reviewBlockers(planned, diagnostics, participants, []);
+        expect(single).toEqual([
+            {
+                code: "retention-unknown",
+                participantIds: ["A", "B"],
+                chunkIds: held.slice(0, 100).sort(),
+                count: 103,
+                scope: "all",
+            },
+        ]);
+        const merged = reviewBlockers(
+            { ...planned, changedParticipants: [undefined, "C"] },
+            diagnostics,
+            participants,
+            []
+        );
+        expect(merged).toEqual([
+            {
+                code: "retention-unknown",
+                participantIds: ["A", "B", "C"],
+                chunkIds: [...held].sort().slice(0, 100),
+                count: 103,
+                scope: "all",
+            },
+        ]);
+    });
+
     it("observes supported internal Metadata namespaces and every live conflict leaf without reading Chunk bodies", async () => {
         const db = createDatabase();
         await putRevision(db, "i:f:internal.md", ["root"], {

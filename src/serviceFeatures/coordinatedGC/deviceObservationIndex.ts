@@ -1,3 +1,4 @@
+import { isLocalObservationSequence } from "./validation";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
 import {
     canHaveMetadataReferences,
@@ -29,14 +30,8 @@ const CURRENT_ANCHOR_PREFIX = "current:";
 const CURRENT_ANCHOR_END = "current;";
 const LEGACY_DOCUMENT_KEY_PREFIX = "document:";
 
-function isSequence(value: unknown): value is LocalObservationSequence {
-    return typeof value === "string"
-        ? value.length > 0
-        : typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
 function validatePage(page: LocalObservationPage, since: LocalObservationSequence): void {
-    if (!Array.isArray(page?.results) || page.results.length > PAGE_SIZE || !isSequence(page.last_seq)) {
+    if (!Array.isArray(page?.results) || page.results.length > PAGE_SIZE || !isLocalObservationSequence(page.last_seq)) {
         throw new Error("Invalid local changes page for observation preparation");
     }
     if (page.results.length > 0 && page.last_seq === since) {
@@ -206,7 +201,7 @@ export function openDeviceObservationIndex(databaseId: string, stores: FileRefle
             if (cursor === undefined) {
                 return;
             }
-            if (!isSequence(cursor)) {
+            if (!isLocalObservationSequence(cursor)) {
                 throw new Error("Invalid local observation checkpoint");
             }
             return cursor;

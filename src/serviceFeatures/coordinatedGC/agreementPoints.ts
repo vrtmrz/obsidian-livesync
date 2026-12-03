@@ -1,3 +1,4 @@
+import { compareCodeUnits, isNonEmptyString, isRecord } from "./validation";
 import { isObservedChunkList } from "./localObservations";
 import { matchesAgreementMember } from "./agreementMembership";
 import type { ChunkCandidateFileEvidence } from "@vrtmrz/livesync-commonlib/diagnostics";
@@ -67,14 +68,6 @@ type StoredAgreementPoints = AgreementPoints & {
     previousChunkIds?: readonly string[];
 };
 
-function isNonEmptyString(value: unknown): value is string {
-    return typeof value === "string" && value.length > 0;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isOptionalScope(value: unknown): value is string | undefined {
     return value === undefined || (typeof value === "string" && /^sha256:[0-9a-f]{64}$/.test(value));
 }
@@ -104,10 +97,6 @@ function parseAgreementPoints(value: unknown): StoredAgreementPoints | undefined
         }
     }
     throw new Error("Invalid stored observer agreement points");
-}
-
-function compareCodeUnits(left: string, right: string): number {
-    return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function verifiedMembership(

@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ChunkCandidateResult, DiagnosticDatabaseSource } from "@vrtmrz/livesync-commonlib/diagnostics";
+import type {
+    ChunkCandidateOptions,
+    ChunkCandidateResult,
+    DiagnosticDatabaseSource,
+} from "@vrtmrz/livesync-commonlib/diagnostics";
 import type { HistoryPin, HistoryPinAnchor } from "./historyPins";
-import { protectHistoryPinChunks } from "./historyPinProtection";
+import { applyPinProtection, protectHistoryPinChunks, selectPinProtectionReferences } from "./historyPinProtection";
 
 function pin(...anchors: HistoryPinAnchor[]): HistoryPin {
     return { sequence: 1, capturedAt: 1, anchors };
@@ -23,6 +27,64 @@ const baseline: ChunkCandidateResult = {
 const atDraft = { id: "note.md", rev: "2-draft" };
 
 describe("history Pins in a Chunk collection plan", () => {
+    it("resolves duplicate Pin anchors from supplied references in either order", () => {
+        const supplied = pin({ ...atDraft, chunkIds: ["h:draft"] });
+        const unresolved = pin(atDraft);
+
+        for (const pins of [[unresolved, supplied], [supplied, unresolved]]) {
+            const selection = selectPinProtectionReferences(pins);
+            expect(selection.suppliedChunkIds).toEqual(new Set(["h:draft"]));
+            expect(selection.pendingRevisions).toEqual([]);
+        }
+    });
+
+    it("removes participant-covered exact revisions while keeping other revisions of the file pending", () => {
+        const participants: ChunkCandidateOptions["participants"] = [{
+            id: "device-b",
+            evidence: {
+                coverage: { status: "complete" },
+                files: [{
+                    id: atDraft.id,
+                    anchor: atDraft.rev,
+                    agreements: { latest: "3-latest", previous: "1-previous" },
+                    revisions: [{ revision: "4-participant" }],
+                }],
+            },
+        }];
+        const pins = [
+            pin(
+                atDraft,
+                { id: atDraft.id, rev: "3-latest" },
+                { id: atDraft.id, rev: "1-previous" },
+                { id: atDraft.id, rev: "4-participant" },
+                { id: atDraft.id, rev: "5-unseen" }
+            ),
+        ];
+        const selection = selectPinProtectionReferences(pins, participants);
+
+        expect(selection.pendingRevisions).toEqual([{ id: atDraft.id, rev: "5-unseen" }]);
+    });
+
+    it("applies only positive protection and preserves inspection coverage and identity when unchanged", () => {
+        const partial: ChunkCandidateResult = {
+            ...baseline,
+            status: "partial",
+            candidates: ["h:orphan"],
+            held: ["h:draft"],
+            issues: [{ reason: "participant-coverage", scope: "all" }],
+        };
+        const protectedResult = applyPinProtection(partial, new Set(["h:draft"]));
+
+        expect(protectedResult).toEqual({
+            ...partial,
+            protected: ["h:current", "h:draft"],
+            held: [],
+        });
+        expect(protectedResult.coverage).toBe(partial.coverage);
+        expect(protectedResult.issues).toBe(partial.issues);
+        expect(applyPinProtection(partial, new Set(["h:not-retained"]))).toBe(partial);
+    });
+
     it("keeps a Periodic draft solely from its owner's Pin when neither the remote nor the collector can read its Metadata", async () => {
         const source = {
             getRevisions: vi.fn(async () => [{ ...atDraft, error: new Error("missing") }]),

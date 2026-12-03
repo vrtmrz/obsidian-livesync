@@ -1,3 +1,4 @@
+import { isRecord } from "./validation";
 import {
     DOCID_JOURNAL_SYNC_PARAMETERS,
     EntryTypes,
@@ -50,10 +51,6 @@ const TOMBSTONE_FIELDS = new Set(["_id", "_rev", "_deleted", "_revisions", "_rev
 // These Commonlib envelope markers are absent from its decoded local documents.
 const ENCRYPTED_METADATA_PREFIX = "/\\:";
 const ENCRYPTED_EDEN_FIELDS = ["h:++encrypted", "h:++encrypted-hkdf"];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isChunkId(value: unknown): value is string {
     return typeof value === "string" && value.length > CHeader.length && isChunk(value);

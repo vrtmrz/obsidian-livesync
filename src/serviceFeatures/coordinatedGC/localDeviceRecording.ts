@@ -1,66 +1,30 @@
 import { REMOTE_COUCHDB } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 import type { ReplicationStatics } from "@vrtmrz/livesync-commonlib/replication";
 import { cancelableDelay } from "octagonal-wheels/promises";
 import { createFileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
-import type { AgreementPointAncestryCheck } from "./agreementPoints";
-import {
-    openDeviceObservationIndex,
-    type LocalBranchAnchor,
-    type LocalObservationPageSource,
-    type LocalObservationSequence,
-} from "./deviceObservationIndex";
+import { openDeviceObservationIndex, type LocalObservationPageSource } from "./deviceObservationIndex";
 import type { HistoryPinService } from "./historyPinService";
 import type { HistoryPinSettings } from "./historyPins";
 import { checkCancellation, isLocalRevisionDescendant } from "./localObservations";
 
+import type {
+    BackgroundPreparation,
+    LocalRecordingServices,
+    LocalRecordingSession,
+    ObservationData,
+    PreparedDeviceObservations,
+    RecordingCallbacks,
+} from "./localDeviceRecording.types";
+import { advanceObservationPage, sampleBranchAnchors, takeDuePreparation } from "./localDeviceRecording.preparation";
+export type {
+    LocalRecordingServices,
+    LocalRecordingSession,
+    PreparedDeviceObservations,
+} from "./localDeviceRecording.types";
+
 const COALESCE_MS = 250;
 export const LIVE_SUMMARY_INTERVAL_MS = 60_000;
-
-export type LocalRecordingServices = NecessaryServices<
-    "database" | "databaseEvents" | "replicator" | "replication" | "setting" | "appLifecycle" | "keyValueDB" | "path",
-    never
->["services"];
-
-/** A verified local changes prefix with separately recorded exact branch anchors. */
-export interface PreparedDeviceObservations {
-    readonly databaseId: string;
-    readonly through: LocalObservationSequence;
-    branchAnchors(): AsyncIterable<LocalBranchAnchor>;
-    readonly readRevisionReferences: (id: string, revision: string) => Promise<readonly string[] | undefined>;
-    readonly isDescendant: AgreementPointAncestryCheck;
-}
-
-type BackgroundPreparation = {
-    controller: AbortController;
-    unobserve: () => void;
-    snapshotAt?: number;
-    continueAt?: number;
-    pin?: { at: number; due: boolean };
-};
-
-type ObservationData = {
-    databaseId: string;
-    index: ReturnType<typeof openDeviceObservationIndex>;
-    through?: LocalObservationSequence;
-};
-
-export type LocalRecordingSession = {
-    owner: LiveSyncLocalDB;
-    database: LiveSyncLocalDB["localDatabase"];
-    background?: BackgroundPreparation;
-    data?: ObservationData;
-    opening?: Promise<ObservationData>;
-};
-
-type RecordingCallbacks = {
-    started(active: LocalRecordingSession): void;
-    retired(): void;
-    changed(): void;
-    pinSettingsChanged(): void;
-    log(message: string): void;
-};
 
 export function isContinuousCouchDB({ couchDB, syncStatus }: Pick<ReplicationStatics, "couchDB" | "syncStatus">) {
     return couchDB?.phase === "continuous" && (syncStatus === "CONNECTED" || syncStatus === "PAUSED");
@@ -270,53 +234,25 @@ export function createLocalDeviceRecording(
         if (!canPrepare(active, background)) {
             return;
         }
-        const now = Date.now();
-        const snapshot = (background.snapshotAt ?? Infinity) <= now;
-        const continued = (background.continueAt ?? Infinity) <= now;
-        const pin = background.pin;
-        const pinRequested = pin !== undefined && pin.at <= now;
-        const recordAnchors = snapshot || (pinRequested && pin.due);
-        if (snapshot) {
-            background.snapshotAt = undefined;
-        }
-        if (continued) {
-            background.continueAt = undefined;
-        }
-        if (pinRequested) {
-            background.pin = undefined;
-        }
-
+        const work = takeDuePreparation(background, Date.now());
         const { signal } = background.controller;
         const data = await sessionData(active);
         checkCancellation(signal);
-        const source = localSource(active);
-        const anchors: LocalBranchAnchor[] = [];
-        let complete = false;
-        async function* sampleAnchors() {
+        const check = () => {
             assertActive(active);
             checkCancellation(signal);
-            if (complete) {
-                yield* anchors;
-                return;
-            }
-            anchors.length = 0;
-            for await (const anchor of branchAnchors(active)) {
-                anchors.push(anchor);
-                yield anchor;
-            }
-            complete = true;
-        }
-        if (recordAnchors || continued) {
-            const { through, index } = data;
-            const record = recordAnchors
-                ? () => index.recordCurrentAnchors(source, sampleAnchors(), signal)
-                : undefined;
+        };
+        const sample = sampleBranchAnchors(() => branchAnchors(active), check);
+        if (work.preparePage) {
             try {
-                const result = await index.preparePage(source, through ?? 0, record, signal);
-                assertActive(active);
-                data.through = result.through;
-                checkCancellation(signal);
-                if (through !== result.through) {
+                const result = await advanceObservationPage(
+                    data,
+                    localSource(active),
+                    work.recordAnchors ? sample : undefined,
+                    signal,
+                    () => assertActive(active)
+                );
+                if (result.advanced) {
                     callbacks.changed();
                 }
                 if (result.more) {
@@ -329,28 +265,21 @@ export function createLocalDeviceRecording(
             }
         }
 
-        if ((snapshot || pinRequested) && canPrepare(active, background)) {
-            const view = getPrepared(active, true);
-            if (view) {
-                try {
-                    const next = await historyPins.capture(
-                        {
-                            ...view,
-                            branchAnchors: sampleAnchors,
-                        },
-                        () => {
-                            assertActive(active);
-                            checkCancellation(signal);
-                        }
-                    );
-                    if (next !== undefined && next > Date.now()) {
-                        background.pin = { at: next, due: true };
-                    }
-                } catch {
-                    if (canPrepare(active, background)) {
-                        callbacks.log("History Pin preparation will resume on the next change.");
-                    }
-                }
+        if (!work.capturePin || !canPrepare(active, background)) {
+            return;
+        }
+        const view = getPrepared(active, true);
+        if (!view) {
+            return;
+        }
+        try {
+            const next = await historyPins.capture({ ...view, branchAnchors: sample }, check);
+            if (next !== undefined && next > Date.now()) {
+                background.pin = { at: next, due: true };
+            }
+        } catch {
+            if (canPrepare(active, background)) {
+                callbacks.log("History Pin preparation will resume on the next change.");
             }
         }
     }

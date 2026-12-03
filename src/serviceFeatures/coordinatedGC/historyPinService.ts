@@ -1,3 +1,4 @@
+import { deviceScopeKey } from "./deviceScope";
 import { Semaphore, withSemaphore } from "octagonal-wheels/concurrency/semaphore";
 import type { ObsidianLiveSyncSettings, RemoteDBSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { DeviceAgreementMember, DeviceSyncSummarySession } from "@vrtmrz/livesync-commonlib/replication";
@@ -63,7 +64,7 @@ export function createHistoryPinService(
         const binding = remote ?? (key === undefined ? undefined : await bindings.get(key));
         check();
         if (!isBinding(binding)) return;
-        const scope = JSON.stringify([databaseId, binding.remoteId, binding.deviceId]);
+        const scope = deviceScopeKey(databaseId, binding);
         if (current?.scope !== scope || current.key !== key) {
             if (remote && key !== undefined)
                 await bindings.set(key, { remoteId: remote.remoteId, deviceId: remote.deviceId });
@@ -114,7 +115,7 @@ export function createHistoryPinService(
             for (const member of members) {
                 check();
                 if (member.deviceId === session.deviceId) {
-                    const scope = JSON.stringify([member.databaseId, session.remoteId, member.deviceId]);
+                    const scope = deviceScopeKey(member.databaseId, { remoteId: session.remoteId, deviceId: member.deviceId });
                     const local = await withSemaphore(access, () => openHistoryPins(storage, scope).list(now)).catch(
                         (): HistoryPin[] => []
                     );

@@ -1,8 +1,10 @@
+import { compareCodeUnits, isLocalObservationSequence, isRecord } from "./validation";
+import { deviceScopeKey } from "./deviceScope";
 import { computeFileContentHash } from "@vrtmrz/livesync-commonlib/hashing";
 import { DEFAULT_SETTINGS } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { DeviceSyncSummaryEvidence } from "@vrtmrz/livesync-commonlib/replication";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
-import type { PreparedDeviceObservations } from "./index";
+import type { PreparedDeviceObservations } from "./localDeviceRecording";
 import type { LocalObservationSequence } from "./deviceObservationIndex";
 
 export type HistoryPinAnchor = DeviceSyncSummaryEvidence["anchors"][number];
@@ -65,22 +67,12 @@ type PinState = {
     lastHeadFingerprint?: string;
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isSequence(value: unknown): value is number {
     return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
 function isTime(value: unknown): value is number {
     return typeof value === "number" && Number.isFinite(value);
-}
-
-function isCursor(value: unknown): value is LocalObservationSequence {
-    return typeof value === "string"
-        ? value.length > 0
-        : typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function parseScope(scope: string): { databaseId: string; value: string } {
@@ -98,7 +90,7 @@ function parseScope(scope: string): { databaseId: string; value: string } {
         throw new Error("History Pin scope must identify a database, remote, and device");
     }
     const [databaseId, remoteId, deviceId] = parsed as [string, string, string];
-    return { databaseId, value: JSON.stringify([databaseId, remoteId, deviceId]) };
+    return { databaseId, value: deviceScopeKey(databaseId, { remoteId, deviceId }) };
 }
 
 function validateSettings(settings: HistoryPinSettings): { intervalMs: number; maxPins: number } {
@@ -147,7 +139,7 @@ function readState(value: unknown): PinState {
     if (value.lastCapturedAt !== undefined && !isTime(value.lastCapturedAt)) {
         throw new Error("Invalid local History Pin capture time");
     }
-    if (value.lastObservedThrough !== undefined && !isCursor(value.lastObservedThrough)) {
+    if (value.lastObservedThrough !== undefined && !isLocalObservationSequence(value.lastObservedThrough)) {
         throw new Error("Invalid local History Pin observation cursor");
     }
     if (
@@ -208,15 +200,11 @@ function sameCatalogue(left: readonly HistoryPinDirectoryEntry[], right: readonl
     );
 }
 
-function compareText(left: string, right: string): number {
-    return left < right ? -1 : left > right ? 1 : 0;
-}
-
 async function fingerprintHeads(heads: readonly HistoryPinHead[]): Promise<string> {
     const rows = heads
         .map(({ id, rev }) => [id, rev] as const)
         .sort(
-            ([leftId, leftRev], [rightId, rightRev]) => compareText(leftId, rightId) || compareText(leftRev, rightRev)
+            ([leftId, leftRev], [rightId, rightRev]) => compareCodeUnits(leftId, rightId) || compareCodeUnits(leftRev, rightRev)
         );
     return await computeFileContentHash(new Blob([JSON.stringify(rows)]));
 }
@@ -456,7 +444,7 @@ export function openHistoryPins(storage: FileReflectionProvenanceStoreFactory, s
             if (view.databaseId !== identity.databaseId) {
                 throw new Error("History Pin scope does not match the prepared local database");
             }
-            if (!isCursor(view.through)) {
+            if (!isLocalObservationSequence(view.through)) {
                 throw new Error("History Pin requires a valid prepared observation cursor");
             }
 
