@@ -12,6 +12,15 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Improved
+
+- Traditional Chinese throughout settings, setup, and database recovery ([PR #1376](https://github.com/vrtmrz/obsidian-livesync/pull/1376))
+    - When **Display Language** is unset, the plug-in selects Traditional Chinese if Obsidian uses it.
+
+### Acknowledgements
+
+- Thank you, @nimula, for completing the Traditional Chinese localisation.
+
 ## 1.0.53
 
 30th November, 2026

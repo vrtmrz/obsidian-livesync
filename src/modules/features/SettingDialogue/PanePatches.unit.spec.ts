@@ -24,6 +24,7 @@ const paneHarness = vi.hoisted(() => {
     const setButtonClassState = vi.fn();
     const setSettingClassState = vi.fn();
     const logger = vi.fn();
+    const translate = vi.fn((message: string) => message);
     class ButtonComponent {
         buttonEl = { classList: { toggle: setButtonClassState } };
         setButtonText = vi.fn(() => this);
@@ -42,6 +43,7 @@ const paneHarness = vi.hoisted(() => {
         setSettingClassState,
         TextComponent,
         textComponent: new TextComponent(),
+        translate,
     };
 });
 
@@ -86,7 +88,7 @@ vi.mock("@/deps.ts", () => ({
 }));
 
 vi.mock("@/common/translation", () => ({
-    $msg: (message: string) => message,
+    $msg: paneHarness.translate,
     translateLiveSyncMessage: (message: string) => message,
 }));
 vi.mock("@vrtmrz/obsidian-plugin-kit", () => ({ promptText: vi.fn() }));
@@ -180,9 +182,23 @@ describe("panePatches", () => {
         renderPanel(tab, "Remediation");
         expect(createSpan).not.toHaveBeenCalled();
         expect(paneHarness.createSpan).toHaveBeenCalledOnce();
-        expect(paneHarness.dateElement.textContent).toBe("No limit configured");
+        expect(paneHarness.dateElement.textContent).toBe("Ui.Settings.Patches.RemediationNoLimit");
         expect(paneHarness.setSettingClassState).toHaveBeenCalledWith("sls-setting-with-additional-actions", true);
         expect(paneHarness.setButtonClassState).toHaveBeenCalledWith("sls-setting-additional-action", true);
+    });
+
+    it("shows the configured time limit through the structured catalogue entry", () => {
+        const timestamp = Date.UTC(2026, 0, 2, 3, 4);
+        const { tab } = createSettingsTab();
+        tab.editingSettings.maxMTimeForReflectEvents = timestamp;
+
+        renderPanel(tab, "Remediation");
+
+        expect(paneHarness.translate).toHaveBeenCalledWith("Ui.Settings.Patches.RemediationWithValue", {
+            date: new Date(timestamp).toLocaleString(),
+            timestamp: String(timestamp),
+        });
+        expect(paneHarness.dateElement.textContent).toBe("Ui.Settings.Patches.RemediationWithValue");
     });
 
     it("displays the saved suffix and saves a confirmed replacement before requesting one restart", async () => {
