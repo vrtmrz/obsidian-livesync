@@ -6,6 +6,7 @@ import {
     ExtraOnLocal,
     ExtraOnRemote,
     FullScanModes,
+    isVaultScanCompleted,
     normaliseFullScanOptions,
     synchroniseAllFilesBetweenDBandStorage,
     type FullScanOptions,
@@ -309,7 +310,7 @@ export async function askAndPerformFastSetupOnScheduledFetchAll(
             }
         }
         if (!(await host.serviceModules.rebuilder.finishRebuild(true, {
-            reconciled: syncResult === true,
+            reconciled: isVaultScanCompleted(syncResult),
             onCompleted: cleanupFlag,
         }))) {
             throw new Error("Fast Setup could not finalise the rebuilt database.");
