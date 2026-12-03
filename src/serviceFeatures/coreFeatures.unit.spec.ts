@@ -34,6 +34,7 @@ describe("core feature composition", () => {
             getObservedSummaries: () => undefined,
             inspectRemoteCandidates: vi.fn(),
             publishForReadmission: async () => undefined,
+            membership: { read: vi.fn(), remove: vi.fn(), rejoin: vi.fn() },
             management: {
                 readStatus: vi.fn(),
                 review: vi.fn(),

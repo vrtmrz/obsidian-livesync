@@ -15,8 +15,8 @@ export class ObsidianRebuilder extends ServiceRebuilder {
         this.confirm = services.UI.confirm;
     }
 
-    override $fetchLocal(makeLocalChunkBeforeSync?: boolean, preventMakeLocalFilesBeforeSync?: boolean): Promise<void> {
-        return this.reportFetchFailure(super.$fetchLocal(makeLocalChunkBeforeSync, preventMakeLocalFilesBeforeSync));
+    override $fetchLocal(...args: Parameters<ServiceRebuilder["$fetchLocal"]>): Promise<void> {
+        return this.reportFetchFailure(super.$fetchLocal(...args));
     }
 
     override $fetchLocalDBFast(autoResume: boolean): Promise<void> {

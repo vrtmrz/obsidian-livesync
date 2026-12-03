@@ -18,6 +18,8 @@ import { $msg } from "@/common/translation";
 import { OPEN_JOINED_DEVICES } from "./joinedDevices/command";
 import { differentDeviceVersions, joinedDevicesView } from "./joinedDevices/view";
 import type { JoinedDevicesDialogOptions } from "./joinedDevices/types";
+import { createJoinedDevicesMembership } from "./joinedDevices/gcMembership";
+import type { DeviceMembershipManagement } from "./coordinatedGC/deviceMembership";
 
 type JoinedDevicesHost = NecessaryServices<
     "API" | "UI" | "setting" | "database" | "replicator" | "replication" | "appLifecycle" | "config",
@@ -37,7 +39,11 @@ function remoteIdentity(settings: RemoteDBSettings): string | undefined {
 }
 
 /** Own the dialogue, advisory Notices, and their per-session state for one host. */
-export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: ObsidianNoticeGroups): void {
+export function useJoinedDevicesFeature(
+    host: JoinedDevicesHost,
+    notices: ObsidianNoticeGroups,
+    membership: DeviceMembershipManagement
+): void {
     const { services } = host;
     let disposed = false;
     let active: AbortController | undefined;
@@ -100,7 +106,7 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
         notices.finish(noticeGroup, { durationMs: 15000 });
     };
 
-    const createOperations = (controller: AbortController): JoinedDevicesDialogOptions => {
+    const createOperations = (controller: AbortController, reviewMembership: boolean): JoinedDevicesDialogOptions => {
         const settings = { ...services.setting.currentSettings() };
         const identity = remoteIdentity(settings);
         const database = services.database.localDatabase;
@@ -123,7 +129,10 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
             if (typeof info.nodeid !== "string" || !info.nodeid) throw new Error("Device identity is unavailable");
             return info.nodeid;
         };
+        const gc = createJoinedDevicesMembership(settings, membership, controller.signal, assertCurrent);
         return {
+            removeFromRemote: (id) => gc.removeFromRemote(id),
+            rejoinRemote: () => gc.rejoinRemote(),
             setVersionNoticesHidden: async (id, hidden) => {
                 if (id === (await ownId())) {
                     throw new Error("Version Notices cannot be hidden for this device");
@@ -153,6 +162,7 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
                     const hiddenIds = await getHiddenVersionNoticeDeviceIds().catch((): string[] => []);
                     assertCurrent();
                     notify(snapshot, id, identity!, hiddenIds);
+                    const coordinatedGc = reviewMembership ? await gc.refresh(id, snapshot.milestonePresent) : undefined;
                     return joinedDevicesView(
                         snapshot,
                         {
@@ -161,7 +171,8 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
                             pluginVersion: services.API.getPluginVersion(),
                             appVersion: services.API.getAppVersion(),
                         },
-                        hiddenIds
+                        hiddenIds,
+                        coordinatedGc
                     );
                 });
             },
@@ -191,7 +202,7 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
         try {
             await services.UI.dialogManager.open<"close", JoinedDevicesDialogOptions>(
                 JoinedDevicesDialog,
-                createOperations(controller)
+                createOperations(controller, true)
             );
         } catch {
             // The host may close its dialogues during unload.
@@ -210,7 +221,7 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
         checking = true;
         const controller = new AbortController();
         void Promise.resolve()
-            .then(() => createOperations(controller).refresh())
+            .then(() => createOperations(controller, false).refresh())
             .catch(() => {
                 // Advisory inspection never changes the outcome of synchronisation.
             })

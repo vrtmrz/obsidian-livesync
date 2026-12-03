@@ -197,8 +197,12 @@ export function createFetchAllFlagHandler(
                     `Fetching everything with settings: makeLocalChunkBeforeSync=${makeLocalChunkBeforeSync}, makeLocalFilesBeforeSync=${makeLocalFilesBeforeSync}`,
                     LOG_LEVEL_INFO
                 );
-                await host.serviceModules.rebuilder.$fetchLocal(makeLocalChunkBeforeSync, !makeLocalFilesBeforeSync);
-                await cleanupFlag();
+                let completed = false;
+                await host.serviceModules.rebuilder.$fetchLocal(makeLocalChunkBeforeSync, !makeLocalFilesBeforeSync, async () => {
+                    await cleanupFlag();
+                    completed = true;
+                });
+                if (!completed) return false;
                 log("Fetch everything operation completed. Vault files will be gradually synced.", LOG_LEVEL_NOTICE);
                 return true;
             },

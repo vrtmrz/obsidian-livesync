@@ -283,6 +283,14 @@ Choose **Mute version notices** on another device's row to exclude that device f
 
 Choose **… → Forget device record…** on another device's row to review the removal confirmation. **Forget device record** then removes that device's participation records. It preserves the remote lock state and every other device. It does not delete Vault files or revoke credentials. A device can register again on an unlocked remote; on a locked remote, the existing recovery process applies. The result is checked after saving to CouchDB; if it cannot be confirmed, refresh the list and try again. CouchDB stores these records together in a local document which does not reject simultaneous updates, so changes from other devices can be overwritten. Pausing synchronisation on the other devices avoids that overlap. Object Storage uses conditional updates; if the server cannot support them, the record is retained.
 
+On a CouchDB remote with Coordinated GC enabled, choose **… → Remove from this remote…** for a retired device or one that will stay offline. After confirmation, its next ordinary synchronisation is blocked. Future collections can proceed with the remaining participants. Collection still starts from **Open Coordinated GC** in Maintenance.
+
+Forgetting an enrolled device's record leaves its GC membership in place. Its ID remains visible in **Review devices**, so you can still select **Remove from this remote…** if the device has been retired.
+
+On the returning device, open **Review devices**. If its original local database has applied the current GC generation, **Rejoin this remote…** lets it synchronise queued edits with the same device ID. If the generation advanced or the database identity cannot be verified, please save and open a copy of any files or conflict versions kept only on that device before using **Reset Synchronisation on This Device**. See [Choosing the authoritative copy](recovery.md#first-choose-the-authoritative-copy).
+
+New devices join the current GC generation after Fetch finishes and the Vault scan succeeds. The same rule applies when a returning device fetches into a fresh local database. If the scan reports a file error, resolve it and complete Fetch before resuming ordinary synchronisation.
+
 ### 2. Notification
 
 #### Notify when the estimated remote storage size exceeds on start up
@@ -1339,6 +1347,8 @@ Initialise journal sent history. On the next sync, every item except this device
 #### Reset Synchronisation on This Device
 
 Restore or reconstruct local database from remote.
+
+When Coordinated GC is enabled, Fast Fetch and Standard Fetch register the new device ID after Fetch and Vault reconciliation complete at the same GC generation. This also applies to an empty Vault on a brand-new device. A failed reconciliation leaves ordinary synchronisation paused. Fast Fetch can resume a checkpoint from the same new database and generation.
 
 ### 4. Total Overhaul
 

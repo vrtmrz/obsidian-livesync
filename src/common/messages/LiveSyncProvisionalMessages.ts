@@ -70,7 +70,8 @@ export const liveSyncProvisionalEnglishMessages = {
         "The current collection status could not be read. Check the connection, then refresh.",
     "Open Coordinated GC": "Open Coordinated GC",
     "Could not open Coordinated GC.": "Could not open Coordinated GC.",
-    "This collection needs manual recovery on the owning device.": "This collection needs manual recovery on the owning device.",
+    "This collection needs manual recovery on the owning device.":
+        "This collection needs manual recovery on the owning device.",
     "History Pin interval": "History Pin interval",
     "Keep a point in the file history when this device observes a change. Older points are kept further apart.":
         "Keep a point in the file history when this device observes a change. Older points are kept further apart.",
@@ -102,7 +103,8 @@ export const liveSyncProvisionalEnglishMessages = {
         "Pending changes could not be checked completely. ${COUNT} Chunks are being held.",
     "Waiting for ${PARTICIPANTS} to confirm the current GC generation. Synchronise these devices, then review again.":
         "Waiting for ${PARTICIPANTS} to confirm the current GC generation. Synchronise these devices, then review again.",
-    "Waiting for the enrolled devices to confirm the current GC generation.": "Waiting for the enrolled devices to confirm the current GC generation.",
+    "Waiting for the enrolled devices to confirm the current GC generation.":
+        "Waiting for the enrolled devices to confirm the current GC generation.",
     "A previous collection still owns the remote lock.": "A previous collection still owns the remote lock.",
     "The remote membership changed during review. Review the remote again.":
         "The remote membership changed during review. Review the remote again.",
@@ -135,21 +137,23 @@ export const liveSyncProvisionalEnglishMessages = {
     "This is a provisional review. Some pending changes could not be checked.":
         "This is a provisional review. Some pending changes could not be checked.",
     "The review is ready.": "The review is ready.",
-    "No candidate Chunks were found. No remote data was changed.": "No candidate Chunks were found. No remote data was changed.",
+    "No candidate Chunks were found. No remote data was changed.":
+        "No candidate Chunks were found. No remote data was changed.",
     "Chunks selected for deletion in this bounded batch: ${COUNT} of at most ${LIMIT}. Current live Chunks: ${LIVE}. Intended survivors after this batch: ${SURVIVORS}.":
         "Chunks selected for deletion in this bounded batch: ${COUNT} of at most ${LIMIT}. Current live Chunks: ${LIVE}. Intended survivors after this batch: ${SURVIVORS}.",
     "${COUNT} additional candidates are deferred to later bounded reviews.":
         "${COUNT} additional candidates are deferred to later bounded reviews.",
     "At least ${COUNT} live Chunks were inspected; the remote enumeration is incomplete.":
         "At least ${COUNT} live Chunks were inspected; the remote enumeration is incomplete.",
-    "Collection ${STATE} since ${STARTED} (owner ${OWNER}).":
-        "Collection ${STATE} since ${STARTED} (owner ${OWNER}).",
-    "Open Maintenance on the owning device to continue this collection.": "Open Maintenance on the owning device to continue this collection.",
+    "Collection ${STATE} since ${STARTED} (owner ${OWNER}).": "Collection ${STATE} since ${STARTED} (owner ${OWNER}).",
+    "Open Maintenance on the owning device to continue this collection.":
+        "Open Maintenance on the owning device to continue this collection.",
     "Recovery copies may remain until every enrolled device has acknowledged this collection. Synchronise the participating devices, then finish recovery when their acknowledgements are recorded.":
         "Recovery copies may remain until every enrolled device has acknowledged this collection. Synchronise the participating devices, then finish recovery when their acknowledgements are recorded.",
     "This remote has not enabled coordinated Garbage Collection. Enabling it declares the existing verified device roster for future collection reviews. Joined devices publish generation-zero (G0) summaries the next time they sync.":
         "This remote has not enabled coordinated Garbage Collection. Enabling it declares the existing verified device roster for future collection reviews. Joined devices publish generation-zero (G0) summaries the next time they sync.",
-    "Collection was not started. No remote Chunks were changed.": "Collection was not started. No remote Chunks were changed.",
+    "Collection was not started. No remote Chunks were changed.":
+        "Collection was not started. No remote Chunks were changed.",
     "The result is shown above, but the remote could not be refreshed.":
         "The result is shown above, but the remote could not be refreshed.",
     "Enabling Coordinated GC was cancelled. No Chunks were changed.":
@@ -208,6 +212,37 @@ export const liveSyncProvisionalEnglishMessages = {
     "Unmute version notices": "Unmute version notices",
     "Forget device record…": "Forget device record…",
     "Forget device record": "Forget device record",
+    "Remove from this remote…": "Remove from this remote…",
+    "Remove from this remote": "Remove from this remote",
+    "Rejoin this remote…": "Rejoin this remote…",
+    "Rejoin this remote": "Rejoin this remote",
+    "Active in Coordinated GC": "Active in Coordinated GC",
+    "No device record": "No device record",
+    "Excluded from Coordinated GC": "Excluded from Coordinated GC",
+    "Coordinated GC holds the remote lock. Refresh after it finishes to change device membership.":
+        "Coordinated GC holds the remote lock. Refresh after it finishes to change device membership.",
+    "This device has been removed from this remote. Ordinary synchronisation is paused.":
+        "This device has been removed from this remote. Ordinary synchronisation is paused.",
+    "This database has applied the current GC generation. You can rejoin with the same device ID.":
+        "This database has applied the current GC generation. You can rejoin with the same device ID.",
+    "Before resetting, please save and open a copy of any files or conflict versions kept only on this device.":
+        "Before resetting, please save and open a copy of any files or conflict versions kept only on this device.",
+    "This local database has no verified membership for the current GC generation.":
+        "This local database has no verified membership for the current GC generation.",
+    "Choose Maintenance → Reset Synchronisation on This Device. After Fetch and Vault reconciliation succeed, the new database joins the current GC generation.":
+        "Choose Maintenance → Reset Synchronisation on This Device. After Fetch and Vault reconciliation succeed, the new database joins the current GC generation.",
+    "Rejoin this remote?": "Rejoin this remote?",
+    "Rejoining allows this device to synchronise its queued edits.":
+        "Rejoining allows this device to synchronise its queued edits.",
+    "Updating Coordinated GC membership…": "Updating Coordinated GC membership…",
+    "This device rejoined Coordinated GC.": "This device rejoined Coordinated GC.",
+    "This device was removed from Coordinated GC.": "This device was removed from Coordinated GC.",
+    "The remote could not confirm the membership change. Review the latest device list before trying again.":
+        "The remote could not confirm the membership change. Review the latest device list before trying again.",
+    "Remove this device from Coordinated GC membership?": "Remove this device from Coordinated GC membership?",
+    "Use this for a retired device or one that will stay offline. Its next ordinary sync will be blocked, and future collections can proceed with the remaining devices.":
+        "Use this for a retired device or one that will stay offline. Its next ordinary sync will be blocked, and future collections can proceed with the remaining devices.",
+    "This action does not start a collection.": "This action does not start a collection.",
     "Version notice choices are saved only for this Vault on this device. Compatibility checks remain enabled.":
         "Version notice choices are saved only for this Vault on this device. Compatibility checks remain enabled.",
     "The notification preference could not be saved. Try again.":

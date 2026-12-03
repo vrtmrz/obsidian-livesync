@@ -230,7 +230,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
                 useObsidianReplicationRibbonFeature(core);
                 useSyncGuardFeature(core, (onBypass) => new SyncGuardOverlay(this.app.workspace.containerEl, onBypass));
                 useDatabaseDiagnosticsFeature(core);
-                useJoinedDevicesFeature(core, serviceHub.context.noticeGroups);
+                useJoinedDevicesFeature(core, serviceHub.context.noticeGroups, coreFeatureViews.deviceSyncPreparation.membership);
                 useRemoteConfiguration(core);
 
                 useSetupProtocolFeature(core, setupManager);

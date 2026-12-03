@@ -10,6 +10,7 @@ import { GC_MAX_COLLECTION_CANDIDATES, type CouchDBGcManagement } from "@vrtmrz/
 import type { LiveSyncCouchDBReplicator } from "@vrtmrz/livesync-commonlib/compat/replication/couchdb/LiveSyncReplicator";
 import type { AgreementReportInspectionOptions } from "./inspectAgreementReports";
 import { registerAppliedGcAcknowledgement } from "./appliedGcAcknowledgement";
+import { createDeviceMembershipManagement, type DeviceMembershipManagement } from "./deviceMembership";
 import { createDeviceSummaryPublication } from "./deviceSummaryPublication";
 import { createHistoryPinService } from "./historyPinService";
 import {
@@ -73,6 +74,7 @@ export type { PreparedDeviceObservations } from "./localDeviceRecording";
 
 export interface DeviceSyncPreparationView {
     readonly management: import("./managementView").CoordinatedGcManagementView;
+    readonly membership: DeviceMembershipManagement;
     clearHistoryPins(): Promise<void>;
     getPrepared(): PreparedDeviceObservations | undefined;
     /** Apply the admitted publication floor to that device's latest observation. */
@@ -490,8 +492,24 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         },
     });
 
+    async function publishForReadmission(scope: DeviceSyncReadmissionScope, check?: () => void) {
+        const active = recording.currentSession();
+        if (!active) return;
+        return summaries.publishForReadmission(
+            scope,
+            () => {
+                check?.();
+                assertActive(active);
+            },
+            () => recording.getPrepared(active)
+        );
+    }
+
     return {
         management,
+        membership: createDeviceMembershipManagement(withCouchDBGcManagement, (scope, _previous, check) =>
+            publishForReadmission(scope, check)
+        ),
         async clearHistoryPins() {
             const active = recording.currentSession();
             if (!active) throw new Error("The local database is unavailable for clearing history Pins.");
@@ -533,16 +551,6 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
                 await source.close();
             }
         },
-        async publishForReadmission(scope) {
-            const active = recording.currentSession();
-            if (!active) {
-                return;
-            }
-            return await summaries.publishForReadmission(
-                scope,
-                () => assertActive(active),
-                () => recording.getPrepared(active)
-            );
-        },
+        publishForReadmission,
     };
 });

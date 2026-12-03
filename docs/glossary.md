@@ -102,6 +102,8 @@ recovery guidance, or diagnostics intended for users.
   CouchDB or Object Storage remote, with the current device first. Records
   describe participation, not current online activity. **Forget device record** removes
   an obsolete device record; it does not delete Vault files or revoke credentials.
+  On a CouchDB remote with Coordinated GC, **Remove from this remote…** excludes a
+  device from ordinary synchronisation and from future collection decisions.
 - **Journal / Journal Sync:** The synchronisation mechanism used with
   S3-compatible Object Storage and non-database remotes. Rather than
   transferring individual files directly, Self-hosted LiveSync groups database
