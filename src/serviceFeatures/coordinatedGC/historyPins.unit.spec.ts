@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
 import type { LocalObservationSequence } from "./deviceObservationIndex";
 import type { PreparedDeviceObservations } from "./index";
-import type { LocalDocumentObservation } from "./localObservations";
 import {
     DEFAULT_HISTORY_PIN_SETTINGS,
     HISTORY_PIN_MAX_AGE_MS,
@@ -52,20 +51,17 @@ function createStores() {
     return { stores, reads, deletions };
 }
 
-function metadata(revisions: readonly { rev: string; chunkIds: readonly string[] }[]): LocalDocumentObservation {
-    return {
-        kind: "metadata",
-        revisions: revisions.map(({ rev, chunkIds }) => ({ rev, chunkIds: [...chunkIds], embeddedChunkIds: [] })),
-    };
-}
+type FileRevisionReferences = Readonly<
+    Partial<Record<string, readonly { rev: string; chunkIds: readonly string[] }[]>>
+>;
 
 function createView(
     initialHeads: readonly { id: string; rev: string }[],
-    initialDocuments: Readonly<Record<string, LocalDocumentObservation | undefined>> = {}
+    initialReferences: FileRevisionReferences = {}
 ) {
     let heads = [...initialHeads];
     let through: LocalObservationSequence = 0;
-    const documents = new Map(Object.entries(initialDocuments));
+    let references = initialReferences;
     const branchAnchors = vi.fn<PreparedDeviceObservations["branchAnchors"]>(() =>
         (async function* () {
             for (const anchor of heads) {
@@ -73,34 +69,32 @@ function createView(
             }
         })()
     );
-    const readDocument = vi.fn<PreparedDeviceObservations["readDocument"]>(async (id) => documents.get(id));
+    const readRevisionReferences = vi.fn<PreparedDeviceObservations["readRevisionReferences"]>(
+        async (id, revision) => references[id]?.find(({ rev }) => rev === revision)?.chunkIds
+    );
     const view: PreparedDeviceObservations = {
         databaseId: DATABASE_ID,
         get through() {
             return through;
         },
         branchAnchors,
-        readDocument,
-        listDocumentIds: async () => [],
+        readRevisionReferences,
         isDescendant: async () => undefined,
     };
 
     return {
         view,
         branchAnchors,
-        readDocument,
+        readRevisionReferences,
         set(
             nextHeads: readonly { id: string; rev: string }[],
             nextThrough: LocalObservationSequence,
-            nextDocuments?: Readonly<Record<string, LocalDocumentObservation | undefined>>
+            nextReferences?: FileRevisionReferences
         ) {
             heads = [...nextHeads];
             through = nextThrough;
-            if (nextDocuments) {
-                documents.clear();
-                for (const [id, document] of Object.entries(nextDocuments)) {
-                    documents.set(id, document);
-                }
+            if (nextReferences) {
+                references = nextReferences;
             }
         },
     };
@@ -113,7 +107,7 @@ async function capture(
     settings: HistoryPinSettings = DEFAULT_HISTORY_PIN_SETTINGS,
     check: () => void = () => undefined
 ) {
-    await pins.capture(view, settings, now, check);
+    return await pins.capture(view, settings, now, check);
 }
 
 describe("history pins", () => {
@@ -122,7 +116,7 @@ describe("history pins", () => {
         expect(HISTORY_PIN_MAX_AGE_MS).toBe(32 * 24 * 60 * 60 * 1000);
     });
 
-    it("captures every initial provenance row and attaches only exact indexed revision references", async () => {
+    it("captures every initial provenance row and attaches exact revision references when available", async () => {
         const { stores } = createStores();
         const pins = openHistoryPins(stores, SCOPE);
         const fixture = createView(
@@ -132,8 +126,8 @@ describe("history pins", () => {
                 { id: "c", rev: "1-c" },
             ],
             {
-                a: metadata([{ rev: "1-a", chunkIds: ["chunk-a", "chunk-a"] }]),
-                b: metadata([{ rev: "1-old", chunkIds: ["chunk-b"] }]),
+                a: [{ rev: "1-a", chunkIds: ["chunk-a", "chunk-a"] }],
+                b: [{ rev: "1-old", chunkIds: ["chunk-b"] }],
             }
         );
 
@@ -150,28 +144,58 @@ describe("history pins", () => {
                 ],
             },
         ]);
-        expect(fixture.readDocument.mock.calls).toEqual([["a"], ["b"], ["c"]]);
+        expect(fixture.readRevisionReferences.mock.calls).toEqual([
+            ["a", "1-a"],
+            ["b", "1-b"],
+            ["c", "1-c"],
+        ]);
     });
 
     it("does no per-file work before the interval and does not recapture equal heads", async () => {
         const { stores } = createStores();
         const pins = openHistoryPins(stores, SCOPE);
         const fixture = createView([{ id: "a", rev: "1-a" }], {
-            a: metadata([{ rev: "1-a", chunkIds: ["chunk-a"] }]),
+            a: [{ rev: "1-a", chunkIds: ["chunk-a"] }],
         });
         await capture(pins, fixture.view, 0);
 
         fixture.set([{ id: "a", rev: "1-a" }], 1);
-        fixture.readDocument.mockClear();
-        await capture(pins, fixture.view, 5 * MINUTE);
+        fixture.readRevisionReferences.mockClear();
+        await expect(capture(pins, fixture.view, 5 * MINUTE)).resolves.toBe(10 * MINUTE);
         expect(fixture.branchAnchors).toHaveBeenCalledTimes(1);
-        expect(fixture.readDocument).not.toHaveBeenCalled();
+        expect(fixture.readRevisionReferences).not.toHaveBeenCalled();
 
-        await capture(pins, fixture.view, 10 * MINUTE);
-        await capture(pins, fixture.view, 20 * MINUTE);
-        expect(fixture.branchAnchors).toHaveBeenCalledTimes(2);
-        expect(fixture.readDocument).not.toHaveBeenCalled();
+        await expect(capture(pins, fixture.view, 10 * MINUTE)).resolves.toBeUndefined();
+        await expect(capture(pins, fixture.view, 20 * MINUTE)).resolves.toBeUndefined();
+        expect(fixture.branchAnchors).toHaveBeenCalledTimes(3);
+        expect(fixture.readRevisionReferences).not.toHaveBeenCalled();
         await expect(pins.list(20 * MINUTE)).resolves.toHaveLength(1);
+    });
+
+    it("captures delayed provenance at the next eligible interval with the same observation cursor", async () => {
+        const { stores } = createStores();
+        const pins = openHistoryPins(stores, SCOPE);
+        const fixture = createView([{ id: "a", rev: "1-a" }], {
+            a: [
+                { rev: "1-a", chunkIds: ["chunk-a1"] },
+                { rev: "2-a", chunkIds: ["chunk-a2"] },
+            ],
+        });
+        fixture.set([{ id: "a", rev: "1-a" }], "5-processed");
+        await capture(pins, fixture.view, 0);
+
+        fixture.set([{ id: "a", rev: "2-a" }], "5-processed");
+        await capture(pins, fixture.view, 5 * MINUTE);
+        await capture(pins, fixture.view, 10 * MINUTE);
+
+        await expect(pins.list(10 * MINUTE)).resolves.toEqual([
+            { sequence: 1, capturedAt: 0, anchors: [{ id: "a", rev: "1-a", chunkIds: ["chunk-a1"] }] },
+            { sequence: 2, capturedAt: 10 * MINUTE, anchors: [{ id: "a", rev: "2-a", chunkIds: ["chunk-a2"] }] },
+        ]);
+        expect(fixture.readRevisionReferences.mock.calls).toEqual([
+            ["a", "1-a"],
+            ["a", "2-a"],
+        ]);
     });
 
     it("reuses unchanged exact revision evidence, reads only changed versions, and records covered deletes", async () => {
@@ -183,13 +207,13 @@ describe("history pins", () => {
                 { id: "b", rev: "1-b" },
             ],
             {
-                a: metadata([{ rev: "1-a", chunkIds: ["chunk-a"] }]),
-                b: metadata([{ rev: "1-b", chunkIds: ["chunk-b1"] }]),
+                a: [{ rev: "1-a", chunkIds: ["chunk-a"] }],
+                b: [{ rev: "1-b", chunkIds: ["chunk-b1"] }],
             }
         );
         await capture(pins, fixture.view, 0);
 
-        fixture.readDocument.mockClear();
+        fixture.readRevisionReferences.mockClear();
         fixture.set(
             [
                 { id: "a", rev: "1-a" },
@@ -197,17 +221,16 @@ describe("history pins", () => {
             ],
             1,
             {
-                a: metadata([{ rev: "1-a", chunkIds: ["chunk-a"] }]),
-                b: metadata([{ rev: "2-b", chunkIds: ["chunk-b2"] }]),
+                b: [{ rev: "2-b", chunkIds: ["chunk-b2"] }],
             }
         );
         await capture(pins, fixture.view, 10 * MINUTE);
-        expect(fixture.readDocument.mock.calls).toEqual([["b"]]);
+        expect(fixture.readRevisionReferences.mock.calls).toEqual([["b", "2-b"]]);
 
-        fixture.readDocument.mockClear();
+        fixture.readRevisionReferences.mockClear();
         fixture.set([{ id: "b", rev: "2-b" }], 2);
         await capture(pins, fixture.view, 20 * MINUTE);
-        expect(fixture.readDocument).not.toHaveBeenCalled();
+        expect(fixture.readRevisionReferences).not.toHaveBeenCalled();
 
         const history = await pins.list(20 * MINUTE);
         expect(history.map(({ sequence }) => sequence)).toEqual([1, 2, 3]);
@@ -227,7 +250,7 @@ describe("history pins", () => {
         const { stores, reads } = createStores();
         const pins = openHistoryPins(stores, SCOPE);
         const fixture = createView([{ id: "a", rev: "1-a" }], {
-            a: metadata([{ rev: "1-a", chunkIds: ["chunk-a"] }]),
+            a: [{ rev: "1-a", chunkIds: ["chunk-a"] }],
         });
         await capture(pins, fixture.view, 0);
         reads.length = 0;
@@ -240,17 +263,20 @@ describe("history pins", () => {
 
         await pins.clear();
         fixture.branchAnchors.mockClear();
+        fixture.readRevisionReferences.mockClear();
         await capture(pins, fixture.view, 10 * MINUTE);
-        expect(fixture.branchAnchors).not.toHaveBeenCalled();
+        expect(fixture.branchAnchors).toHaveBeenCalledTimes(1);
+        expect(fixture.readRevisionReferences).not.toHaveBeenCalled();
         await expect(pins.directory(10 * MINUTE)).resolves.toMatchObject({ pins: [] });
 
         fixture.set([{ id: "a", rev: "1-a" }], 1);
         await capture(pins, fixture.view, 10 * MINUTE);
-        expect(fixture.branchAnchors).toHaveBeenCalledTimes(1);
+        expect(fixture.branchAnchors).toHaveBeenCalledTimes(2);
+        expect(fixture.readRevisionReferences).not.toHaveBeenCalled();
         await expect(pins.list(10 * MINUTE)).resolves.toEqual([]);
 
         fixture.set([{ id: "a", rev: "2-a" }], 2, {
-            a: metadata([{ rev: "2-a", chunkIds: ["chunk-a2"] }]),
+            a: [{ rev: "2-a", chunkIds: ["chunk-a2"] }],
         });
         await capture(pins, fixture.view, 20 * MINUTE);
         await expect(pins.list(20 * MINUTE)).resolves.toMatchObject([{ sequence: 2, anchors: [{ rev: "2-a" }] }]);
@@ -262,7 +288,7 @@ describe("history pins", () => {
         const fixture = createView([], {});
         for (let sequence = 1; sequence <= 40; sequence++) {
             const rev = `${sequence}-rev`;
-            fixture.set([{ id: "a", rev }], sequence, { a: metadata([{ rev, chunkIds: [`chunk-${sequence}`] }]) });
+            fixture.set([{ id: "a", rev }], sequence, { a: [{ rev, chunkIds: [`chunk-${sequence}`] }] });
             await capture(pins, fixture.view, (sequence - 1) * 10 * MINUTE);
         }
 
@@ -283,7 +309,7 @@ describe("history pins", () => {
         await expect(reopened.list(afterExpiry)).resolves.toHaveLength(0);
 
         fixture.set([{ id: "a", rev: "41-rev" }], 41, {
-            a: metadata([{ rev: "41-rev", chunkIds: ["chunk-41"] }]),
+            a: [{ rev: "41-rev", chunkIds: ["chunk-41"] }],
         });
         await capture(reopened, fixture.view, afterExpiry + 10 * MINUTE);
         await expect(reopened.list(afterExpiry + 10 * MINUTE)).resolves.toMatchObject([{ sequence: 41 }]);
@@ -293,14 +319,16 @@ describe("history pins", () => {
         const { stores } = createStores();
         const pins = openHistoryPins(stores, SCOPE);
         const fixture = createView([{ id: "a", rev: "1-a" }], {
-            a: metadata([{ rev: "1-a", chunkIds: ["chunk-a"] }]),
+            a: [{ rev: "1-a", chunkIds: ["chunk-a"] }],
         });
         await capture(pins, fixture.view, 0);
-        await capture(pins, fixture.view, 10 * MINUTE, { intervalMinutes: 10, maxPins: 0 });
+        await expect(
+            capture(pins, fixture.view, 5 * MINUTE, { intervalMinutes: 10, maxPins: 0 })
+        ).resolves.toBeUndefined();
         await expect(pins.directory(10 * MINUTE)).resolves.toMatchObject({ pins: [] });
 
         fixture.set([{ id: "a", rev: "2-a" }], 1, {
-            a: metadata([{ rev: "2-a", chunkIds: ["chunk-a2"] }]),
+            a: [{ rev: "2-a", chunkIds: ["chunk-a2"] }],
         });
         await capture(pins, fixture.view, 20 * MINUTE);
         await expect(pins.list(20 * MINUTE)).resolves.toMatchObject([{ sequence: 2 }]);
@@ -317,6 +345,6 @@ describe("history pins", () => {
 
         await expect(capture(pins, fixture.view, 0, DEFAULT_HISTORY_PIN_SETTINGS, check)).rejects.toBe(cancelled);
         expect(fixture.branchAnchors).not.toHaveBeenCalled();
-        expect(fixture.readDocument).not.toHaveBeenCalled();
+        expect(fixture.readRevisionReferences).not.toHaveBeenCalled();
     });
 });

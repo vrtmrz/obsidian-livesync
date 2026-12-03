@@ -11,12 +11,6 @@ import { isNotFoundError } from "@vrtmrz/livesync-commonlib/compat/common/utils.
 import { isDeviceAgreementControlDocument } from "@vrtmrz/livesync-commonlib/replication";
 import { isPathProbablyObfuscated } from "octagonal-wheels/encryption/obfuscatePath";
 
-type MetadataRevisionObservation = { rev: string; chunkIds: string[]; embeddedChunkIds: string[] };
-
-export type LocalDocumentObservation =
-    | { kind: "metadata"; revisions: MetadataRevisionObservation[] }
-    | { kind: "chunk"; revisions: string[] };
-
 export type LocalObservationChange = {
     id: string;
     changes: readonly { rev: string }[];
@@ -65,7 +59,11 @@ function isChunkId(value: unknown): value is string {
     return typeof value === "string" && value.length > CHeader.length && isChunk(value);
 }
 
-function revisionGeneration(rev: unknown): number {
+export function isObservedChunkList(value: unknown): value is readonly string[] {
+    return Array.isArray(value) && value.every(isChunkId);
+}
+
+export function revisionGeneration(rev: unknown): number {
     const match = typeof rev === "string" && /^([1-9]\d*)-\S+$/.exec(rev);
     const generation = match ? Number(match[1]) : 0;
     return Number.isSafeInteger(generation) ? generation : 0;
@@ -167,34 +165,33 @@ function hasUnreadableMetadataBody(document: ExactDocument): boolean {
     return isRecord(eden) && ENCRYPTED_EDEN_FIELDS.some((key) => key in eden);
 }
 
-function observeMetadataRevision(document: ExactDocument): MetadataRevisionObservation | undefined {
-    const { _rev: rev, type, children, eden, data } = document;
+class UnreadableMetadataError extends Error {}
+
+export function canHaveMetadataReferences(id: string): boolean {
+    return !isChunk(id) && !id.startsWith("_local/") && !id.startsWith("_design/") && !NON_CONTENT_IDS.has(id);
+}
+
+function observeMetadataRevision(document: ExactDocument): readonly string[] | undefined {
+    const { type, children, data } = document;
     if (NON_CONTENT_TYPES.has(type) || isDeviceAgreementControlDocument(document)) {
         return undefined;
     }
     if (hasUnreadableMetadataBody(document)) {
-        throw new Error("The local Metadata revision has no readable body");
+        throw new UnreadableMetadataError("The local Metadata revision has no readable body");
     }
     if (METADATA_TYPES_WITH_CHILDREN.has(type) && "children" in document) {
         if (!Array.isArray(children) || !children.every(isChunkId)) {
-            throw new Error("The local Metadata has invalid Chunk references");
+            throw new UnreadableMetadataError("The local Metadata has invalid Chunk references");
         }
-        const chunkIds = [...new Set(children)];
-        const embeddedChunkIds = isRecord(eden)
-            ? chunkIds.filter((id) => {
-                  const chunk = eden[id];
-                  return isRecord(chunk) && typeof chunk.data === "string";
-              })
-            : [];
-        return { rev, chunkIds, embeddedChunkIds };
+        return [...new Set(children)];
     }
     const inlineBody =
         typeof data === "string" || (Array.isArray(data) && data.every((part) => typeof part === "string"));
     const isLegacy = (type === undefined || type === EntryTypes.NOTE_LEGACY) && children === undefined && inlineBody;
     if (isLegacy || isBareTombstone(document)) {
-        return { rev, chunkIds: [], embeddedChunkIds: [] };
+        return [];
     }
-    throw new Error("The local document has an unsupported Metadata format");
+    throw new UnreadableMetadataError("The local document has an unsupported Metadata format");
 }
 
 export async function readLocalRevisionReferenceObservation(
@@ -204,13 +201,13 @@ export async function readLocalRevisionReferenceObservation(
     signal?: AbortSignal
 ): Promise<LocalRevisionReferenceObservation> {
     const document = await getExactDocument(source, id, { rev: revision }, signal);
-    const observation = observeMetadataRevision(document);
-    return observation ? { kind: "metadata", chunkIds: observation.chunkIds } : { kind: "non-content" };
+    const chunkIds = observeMetadataRevision(document);
+    return chunkIds ? { kind: "metadata", chunkIds } : { kind: "non-content" };
 }
 
 /** Extract verified references from an exact Metadata body already decoded by the database adapter. */
 export function observedRevisionChunkIds(document: unknown, id: string, rev: string): readonly string[] | undefined {
-    return observeMetadataRevision(requireExactDocument(document, id, rev))?.chunkIds;
+    return observeMetadataRevision(requireExactDocument(document, id, rev));
 }
 
 export async function readLocalRevisionReferences(
@@ -219,111 +216,17 @@ export async function readLocalRevisionReferences(
     revision: string,
     signal?: AbortSignal
 ): Promise<readonly string[] | undefined> {
-    const observation = await readLocalRevisionReferenceObservation(source, id, revision, signal);
-    return observation.kind === "metadata" ? observation.chunkIds : undefined;
-}
-
-async function readChunkLeaves(
-    source: LocalObservationSource,
-    id: string,
-    leaves: Set<string>,
-    signal?: AbortSignal
-): Promise<LocalDocumentObservation> {
-    const revisions: string[] = [];
-    for (const rev of leaves) {
-        const document = await getExactDocument(source, id, { rev }, signal);
-        if (document._deleted === true && (document.type === EntryTypes.CHUNK || isBareTombstone(document))) {
-            continue;
-        }
-        if (
-            document.type !== EntryTypes.CHUNK ||
-            typeof document.data !== "string" ||
-            document.isCorrupted === true ||
-            document.e_ === true
-        ) {
-            throw new Error("The local Chunk leaf has no readable body");
-        }
-        revisions.push(rev);
+    if (!canHaveMetadataReferences(id)) {
+        return;
     }
-    return { kind: "chunk", revisions };
-}
-
-async function readMetadataTree(
-    source: LocalObservationSource,
-    id: string,
-    leaves: Set<string>,
-    previous?: LocalDocumentObservation,
-    signal?: AbortSignal
-): Promise<LocalDocumentObservation | undefined> {
-    const revisions: MetadataRevisionObservation[] = [];
-    const ancestry = new Map<string, RevisionAvailability>();
-    for (const rev of leaves) {
-        const document = await getExactDocument(source, id, { rev, revs_info: true }, signal);
-        const observation = observeMetadataRevision(document);
-        if (observation) {
-            revisions.push(observation);
+    try {
+        const observation = await readLocalRevisionReferenceObservation(source, id, revision, signal);
+        return observation.kind === "metadata" ? observation.chunkIds : undefined;
+    } catch (error) {
+        checkCancellation(signal);
+        if (error instanceof UnreadableMetadataError || (isRecord(error) && isNotFoundError(error))) {
+            return;
         }
-        recordAncestry(document, ancestry);
+        throw error;
     }
-
-    // Verified references remain evidence while their exact revisions are on the retained tree.
-    const known = new Map(
-        previous?.kind === "metadata" ? previous.revisions.map((revision) => [revision.rev, revision]) : []
-    );
-    for (const [rev, status] of ancestry) {
-        if (leaves.has(rev)) {
-            continue;
-        }
-        const cached = known.get(rev);
-        if (cached) {
-            revisions.push(status === "available" ? cached : { ...cached, embeddedChunkIds: [] });
-            continue;
-        }
-        if (status === "missing") {
-            continue;
-        }
-        let document: ExactDocument;
-        try {
-            document = await getExactDocument(source, id, { rev }, signal);
-        } catch (error) {
-            // Compaction can remove an ancestor between the history read and the exact read.
-            if (!signal?.aborted && isRecord(error) && isNotFoundError(error) && error.message === "missing") {
-                continue;
-            }
-            throw error;
-        }
-        const observation = observeMetadataRevision(document);
-        if (observation) {
-            revisions.push(observation);
-        }
-    }
-    return revisions.length > 0 ? { kind: "metadata", revisions } : undefined;
-}
-
-/** Read the exact leaves of one local `all_docs` changes row and its retained Metadata history. */
-export async function readLocalDocumentObservation(
-    source: LocalObservationSource,
-    change: LocalObservationChange,
-    previous?: LocalDocumentObservation,
-    signal?: AbortSignal
-): Promise<LocalDocumentObservation | undefined> {
-    checkCancellation(signal);
-    const { id } = change;
-    if (typeof id !== "string" || id.length === 0) {
-        throw new Error("The local changes row has no document ID");
-    }
-    if (id.startsWith("_local/") || id.startsWith("_design/") || NON_CONTENT_IDS.has(id)) {
-        return undefined;
-    }
-    const leaves = new Set(change.changes.map(({ rev }) => rev));
-    if (leaves.size === 0 || [...leaves].some((rev) => revisionGeneration(rev) === 0)) {
-        throw new Error("The local changes row has invalid leaf revisions");
-    }
-    if (isChunk(id)) {
-        if (!isChunkId(id)) {
-            throw new Error("The local Chunk has an invalid document ID");
-        }
-        return await readChunkLeaves(source, id, leaves, signal);
-    }
-    return await readMetadataTree(source, id, leaves, previous, signal);
 }

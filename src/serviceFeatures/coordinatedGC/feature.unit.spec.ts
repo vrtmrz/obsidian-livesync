@@ -82,9 +82,8 @@ async function setup(adapter = "idb", config = new MemoryValueStore()) {
     const replication = {
         onCheckReplicationReady: handlers<IReplicationService>().bailFirstFailure("onCheckReplicationReady"),
         onFiniteReplicationCompleted: handlers<IReplicationService>().bailFirstFailure("onFiniteReplicationCompleted"),
-        onCouchDBGcApplied: handlers<Required<Pick<IReplicationService, "onCouchDBGcApplied">>>().allSettled(
-            "onCouchDBGcApplied"
-        ),
+        onCouchDBGcApplied:
+            handlers<Required<Pick<IReplicationService, "onCouchDBGcApplied">>>().allSettled("onCouchDBGcApplied"),
     };
     const appLifecycle = new AppLifecycle(context, { settingService: setting as unknown as ISettingService });
     const keyValueDB = new TestKeyValueDBService(context, {
@@ -429,6 +428,39 @@ describe("Coordinated GC management status", () => {
 });
 
 describe("Coordinated GC observation preparation", () => {
+    it("defers ten Periodic saves until a scheduled local snapshot and skips draft and Chunk bodies", async () => {
+        const { db, feature, services, settings } = await setup();
+        settings.gcHistoryPinMaxCount = 0;
+        await services.databaseEvents.onDatabaseHasReady();
+        await atPosition(feature, 0);
+        const changes = vi.spyOn(db, "changes");
+        const get = vi.spyOn(db, "get");
+        const bodyReads = () =>
+            get.mock.calls.filter(
+                ([id, options]) => (id === "f:draft.md" || id.startsWith("h:")) && options && "rev" in options
+            );
+        const provenance = createFileReflectionProvenance(services.keyValueDB);
+        let revision: string | undefined;
+        for (let index = 0; index < 10; index++) {
+            const chunkId = `h:draft-${index}`;
+            await db.put({ _id: chunkId, type: "leaf", data: "draft" });
+            const edited = await db.put({ _id: "f:draft.md", _rev: revision, type: "plain", children: [chunkId] });
+            revision = edited.rev;
+            await provenance.set("draft.md" as FilePathWithPrefix, { revision });
+        }
+        await delay(350);
+        expect(changes.mock.calls.filter(([options]) => options?.style === "all_docs")).toEqual([]);
+        expect(bodyReads()).toEqual([]);
+        expect(services.replicator.createRemoteResource).not.toHaveBeenCalled();
+
+        await services.replication.onFiniteReplicationCompleted();
+        await atPosition(feature, 20);
+        expect(changes.mock.calls.filter(([options]) => options?.style === "all_docs")).toEqual([
+            [expect.objectContaining({ since: 0, limit: 32, include_docs: false })],
+        ]);
+        expect(bodyReads()).toEqual([["f:draft.md", { rev: revision }]]);
+    });
+
     it("keeps a persisted opt-out across database, replication, and lifecycle events", async () => {
         const config = new MemoryValueStore();
         await config.setValue("prepare-garbage-collection-in-background", "false");
@@ -480,14 +512,18 @@ describe("Coordinated GC observation preparation", () => {
         });
         await services.replication.onCheckReplicationReady(false);
         await summaryStarted.promise;
+        const file = await db.put({ _id: "f:second.md", type: "plain", children: ["h:second"] });
+        await createFileReflectionProvenance(services.keyValueDB).set("second.md" as FilePathWithPrefix, {
+            revision: file.rev,
+        });
         const page = blockNextWrite(services.keyValueDB.kvDB);
         try {
-            await db.put({ _id: "h:second", type: "leaf", data: "second" });
+            await services.replication.onFiniteReplicationCompleted();
             await page.started;
             await feature.setBackgroundPreparationEnabled(false);
             expect(unsubscribe).toHaveBeenCalledOnce();
             expect(await feature.getBackgroundPreparationEnabled()).toBe(false);
-            expect(await first.readDocument("h:first")).toMatchObject({ kind: "chunk" });
+            expect(await collect(first.branchAnchors())).toHaveLength(1);
         } finally {
             page.release();
             releaseSummary.resolve();
@@ -519,52 +555,49 @@ describe("Coordinated GC observation preparation", () => {
         await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
     });
 
-    it.each(["idb", "indexeddb"])(
-        "coalesces changes and exposes references and branch anchors on %s",
-        async (adapter) => {
-            const { db, feature, services } = await setup(adapter);
-            await services.databaseEvents.onDatabaseHasReady();
-            await atPosition(feature, 0);
-            const feed = vi.spyOn(db, "changes");
-            const first = await db.put({ _id: "f:note.md", type: "plain", children: ["h:available"] });
-            const second = await db.put({ _id: first.id, _rev: first.rev, type: "plain", children: ["h:needed"] });
-            const localChunk = await db.put({ _id: "h:available", type: "leaf", data: "private" });
-            const provenance = createFileReflectionProvenance(services.keyValueDB);
-            const path = "note.md" as FilePathWithPrefix;
-            await provenance.set(path, { revision: first.rev });
+    it.each(["idb", "indexeddb"])("reads exact selected references and fresh branch anchors on %s", async (adapter) => {
+        const { db, feature, services } = await setup(adapter);
+        await services.databaseEvents.onDatabaseHasReady();
+        await atPosition(feature, 0);
+        const feed = vi.spyOn(db, "changes");
+        const first = await db.put({ _id: "f:note.md", type: "plain", children: ["h:available"] });
+        const second = await db.put({ _id: first.id, _rev: first.rev, type: "plain", children: ["h:needed"] });
+        await db.put({ _id: "h:available", type: "leaf", data: "private" });
+        const provenance = createFileReflectionProvenance(services.keyValueDB);
+        const path = "note.md" as FilePathWithPrefix;
+        await provenance.set(path, { revision: first.rev });
 
-            const prepared = await atPosition(feature, 3);
-            const preparationReads = feed.mock.calls
-                .map(([options]) => options)
-                .filter((options) => options?.style === "all_docs");
-            expect(preparationReads).toEqual([expect.objectContaining({ since: 0, include_docs: false })]);
-            expect(await prepared.listDocumentIds()).toEqual([first.id, localChunk.id]);
-            expect(await prepared.readDocument(localChunk.id)).toEqual({ kind: "chunk", revisions: [localChunk.rev] });
-            expect(await prepared.readDocument("h:needed")).toBeUndefined();
-            expect(await prepared.readDocument(first.id)).toMatchObject({
-                revisions: [
-                    { rev: second.rev, chunkIds: ["h:needed"] },
-                    { rev: first.rev, chunkIds: ["h:available"] },
-                ],
-            });
-            expect(await collect(prepared.branchAnchors())).toEqual([{ id: first.id, rev: first.rev }]);
-            await provenance.set(path, { revision: second.rev });
-            expect(await collect(prepared.branchAnchors())).toEqual([{ id: first.id, rev: second.rev }]);
-        }
-    );
+        await services.replication.onFiniteReplicationCompleted();
+        const prepared = await atPosition(feature, 3);
+        const preparationReads = feed.mock.calls
+            .map(([options]) => options)
+            .filter((options) => options?.style === "all_docs");
+        expect(preparationReads).toEqual([expect.objectContaining({ since: 0, include_docs: false })]);
+        expect(await prepared.readRevisionReferences("h:available", "1-chunk")).toBeUndefined();
+        expect(await prepared.readRevisionReferences(first.id, first.rev)).toEqual(["h:available"]);
+        expect(await prepared.readRevisionReferences(second.id, second.rev)).toEqual(["h:needed"]);
+        expect(await collect(prepared.branchAnchors())).toEqual([{ id: first.id, rev: first.rev }]);
+        await provenance.set(path, { revision: second.rev });
+        expect(await collect(prepared.branchAnchors())).toEqual([{ id: first.id, rev: second.rev }]);
+    });
 
     it("admits Periodic synchronisation at the previous verified position while the next page waits for storage", async () => {
         const { db, feature, services } = await setup();
+        const { remote, resource, dispose } = setupSummaryRemote();
+        services.replicator.createRemoteResource.mockResolvedValue(resource);
         await db.put({ _id: "h:first", type: "leaf", data: "first" });
         await services.databaseEvents.onDatabaseHasReady();
         const initial = await atPosition(feature, 1);
         const blocked = blockNextWrite(services.keyValueDB.kvDB);
         try {
             await db.put({ _id: "h:second", type: "leaf", data: "second" });
-            await blocked.started;
             expect(await services.replication.onFiniteReplicationCompleted()).toBe(true);
+            await blocked.started;
             expect(await services.replication.onCheckReplicationReady(false)).toBe(true);
             expect(feature.getPrepared()?.through).toBe(initial.through);
+            await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+            const [peer] = await readDeviceSyncSummaries(remote);
+            expect(peer).toMatchObject({ status: "verified", evidence: { through: initial.through } });
         } finally {
             blocked.release();
         }
@@ -653,6 +686,54 @@ describe("Coordinated GC observation preparation", () => {
         }
     });
 
+    it("samples a changed offline anchor at the next Pin cadence without another edit or network request", async () => {
+        const { settings, db, services, feature } = await setup();
+        settings.couchDB_URI = "https://couchdb.invalid";
+        settings.couchDB_DBNAME = "offline-pin";
+        const { remote, resource, dispose } = setupSummaryRemote();
+        remote.readAgreementAuthority = async () => ({ revision: null, deviceIds: remote.deviceIds });
+        services.replicator.createRemoteResource.mockResolvedValue(resource);
+        const file = { _id: "f:offline.md", type: "plain" };
+        const path = "offline.md" as FilePathWithPrefix;
+        const provenance = createFileReflectionProvenance(services.keyValueDB);
+        const original = await db.put({ ...file, children: ["h:initial"] });
+        await provenance.set(path, { revision: original.rev });
+        await services.databaseEvents.onDatabaseHasReady();
+        const { databaseId } = await atPosition(feature, 1);
+        await services.replication.onCheckReplicationReady(false);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+
+        const local = openHistoryPins(
+            services.keyValueDB,
+            JSON.stringify([databaseId, remote.remoteId, remote.deviceId])
+        );
+        const published = (await local.list(Date.now()))[0];
+        expect(published?.anchors).toEqual([{ id: original.id, rev: original.rev, chunkIds: ["h:initial"] }]);
+        const realNow = Date.now.bind(Date);
+        const offset = published.capturedAt + 600_000 - 1_800 - realNow();
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + offset);
+        onTestFinished(() => clock.mockRestore());
+        await delay(350);
+        const changes = vi.spyOn(db, "changes");
+        const draft = await db.put({ ...file, _rev: original.rev, children: ["h:offline"] });
+
+        await delay(350);
+        expect(changes.mock.calls.filter(([options]) => options?.style === "all_docs")).toEqual([]);
+        await provenance.set(path, { revision: draft.rev });
+        await vi.waitFor(
+            async () => {
+                const pins = await local.list(Date.now());
+                expect(pins[pins.length - 1]?.anchors).toEqual([
+                    { id: draft.id, rev: draft.rev, chunkIds: ["h:offline"] },
+                ]);
+            },
+            { timeout: 3000 }
+        );
+        expect(changes.mock.calls.filter(([options]) => options?.style === "all_docs")).toHaveLength(1);
+        expect(services.replicator.createRemoteResource).toHaveBeenCalledOnce();
+        expect(await readHistoryPins(remote, { deviceId: remote.deviceId, databaseId }, Date.now())).toHaveLength(1);
+    });
+
     it("uses current LiveSync Pin preferences at each exchange", async () => {
         const { settings, db, services, feature } = await setup();
         settings.couchDB_URI = "https://couchdb.invalid";
@@ -721,7 +802,7 @@ describe("Coordinated GC observation preparation", () => {
         await provenance.set("unread.md" as FilePathWithPrefix, { revision: "2-0123456789abcdef0123456789abcdef" });
         await services.databaseEvents.onDatabaseHasReady();
         const prepared = await atPosition(feature, 1);
-        const readDocument = vi.spyOn(prepared, "readDocument");
+        const readReferences = vi.spyOn(prepared, "readRevisionReferences");
         const enter = promiseWithResolvers<void>();
         const release = promiseWithResolvers<void>();
         const documents = new Map<string, { payload: unknown; rev: string }>();
@@ -777,11 +858,12 @@ describe("Coordinated GC observation preparation", () => {
             },
         });
         await exchangeDeviceSyncSummaries(remote, prepared, services.keyValueDB, () => {});
-        expect(readDocument).not.toHaveBeenCalled();
+        expect(readReferences).not.toHaveBeenCalled();
         expect(documents.size).toBe(1);
         rejectWrites = true;
         const edit = await db.put({ _id: file.id, _rev: file.rev, type: "plain", children: ["h:new"] });
         await provenance.set("known.md" as FilePathWithPrefix, { revision: edit.rev });
+        await services.replication.onFiniteReplicationCompleted();
         await atPosition(feature, 2);
         await services.replication.onCheckReplicationReady(false);
         await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(2));
@@ -801,11 +883,11 @@ describe("Coordinated GC observation preparation", () => {
         await services.databaseEvents.onDatabaseHasReady();
         const first = await atPosition(feature, 1);
         await services.appLifecycle.onSuspending();
-        await expect(first.readDocument("h:old")).rejects.toThrow();
+        await expect(first.readRevisionReferences("h:old", "1-old")).rejects.toThrow();
         const feed = vi.spyOn(host.db, "changes");
         await services.appLifecycle.onResumed();
         await atPosition(feature, 1);
-        expect(feed.mock.calls[0][0]).toMatchObject({ since: 1 });
+        await vi.waitFor(() => expect(feed).toHaveBeenCalledWith(expect.objectContaining({ since: 1 })));
         settings.remoteType = REMOTE_P2P;
         await services.setting.onSettingChanged(settings);
         await services.replication.onCheckReplicationReady(true);
@@ -816,17 +898,18 @@ describe("Coordinated GC observation preparation", () => {
         const blocked = blockNextWrite(services.keyValueDB.kvDB);
         try {
             await host.db.put({ _id: "h:pending", type: "leaf", data: "pending" });
+            await services.replication.onFiniteReplicationCompleted();
             await blocked.started;
             await host.replace();
             expect(feature.getPrepared()).toBeUndefined();
-            await expect(beforeReset.listDocumentIds()).rejects.toThrow();
+            await expect(collect(beforeReset.branchAnchors())).rejects.toThrow();
             expect(await services.replication.onCheckReplicationReady(false)).toBe(true);
         } finally {
             blocked.release();
         }
         const replacement = await atPosition(feature, 0);
         expect(replacement.databaseId).not.toBe(first.databaseId);
-        expect(await replacement.listDocumentIds()).toEqual([]);
+        expect(await collect(replacement.branchAnchors())).toEqual([]);
     });
 
     it("discards a prepared remote write when the Vault settings change before PUT", async () => {
@@ -872,9 +955,24 @@ describe("Coordinated GC observation preparation", () => {
         const { replicationStatics, createRemoteResource } = services.replicator;
         replicationStatics.value = { syncStatus: "CONNECTED", couchDB: { phase: "continuous" } };
         await vi.waitFor(() => expect(createRemoteResource).toHaveBeenCalledOnce());
-        await db.put({ _id: "h:one", type: "leaf", data: "1" });
-        await db.put({ _id: "h:two", type: "leaf", data: "2" });
+        // Let the initial connection snapshot settle before testing spaced saves within the LiveSync interval.
+        await delay(350);
+        const changes = vi.spyOn(db, "changes");
+        const path2id = vi.spyOn(services.path, "path2id");
+        const first = await db.put({ _id: "f:live.md", type: "plain", children: ["h:one"] });
+        const provenance = createFileReflectionProvenance(services.keyValueDB);
+        await provenance.set("live.md" as FilePathWithPrefix, { revision: first.rev });
+        await delay(350);
+        const second = await db.put({ _id: first.id, _rev: first.rev, type: "plain", children: ["h:two"] });
+        await provenance.set("live.md" as FilePathWithPrefix, { revision: second.rev });
+        await delay(350);
+        expect(changes.mock.calls.filter(([options]) => options?.style === "all_docs")).toEqual([]);
+        expect(path2id).not.toHaveBeenCalled();
+
+        await services.replication.onFiniteReplicationCompleted();
         await atPosition(feature, 2);
+        expect(changes.mock.calls.filter(([options]) => options?.style === "all_docs")).toHaveLength(1);
+        expect(path2id).toHaveBeenCalledOnce();
         expect(createRemoteResource).toHaveBeenCalledOnce();
         replicationStatics.value = { syncStatus: "CLOSED", couchDB: { phase: "idle" } };
         replicationStatics.value = { syncStatus: "PAUSED", couchDB: { phase: "continuous" } };
@@ -1198,6 +1296,72 @@ describe("Coordinated GC summary publication", () => {
         expect(sourceAfter.doc_count).toBe(sourceBefore.doc_count);
         expect(await hostA.db.get(file._id)).toEqual(documentBefore);
     });
+
+    it.each([true, false])(
+        "uses only positive observations for a compacted required agreement after reopening (observed=%s)",
+        async (observed) => {
+            const { db, feature, services, settings } = await setup();
+            settings.gcHistoryPinMaxCount = 0;
+            const { remote, resource, dispose } = setupSummaryRemote();
+            remote.readAgreementAuthority = async () => ({ revision: null, deviceIds: remote.deviceIds });
+            services.replicator.createRemoteResource.mockResolvedValue(resource);
+
+            const file = { _id: "f:retained.md", type: "plain" };
+            const first = await db.put({ ...file, children: ["h:older"] });
+            const latest = await db.put({ ...file, _rev: first.rev, children: ["h:latest"] });
+            await db.bulkDocs(["h:older", "h:latest", "h:orphan"].map((_id) => ({ _id, type: "leaf", data: _id })));
+            if (!observed) {
+                await db.compact();
+            }
+            const provenance = createFileReflectionProvenance(services.keyValueDB);
+            const path = "retained.md" as FilePathWithPrefix;
+            await provenance.set(path, { revision: first.rev });
+            await services.databaseEvents.onDatabaseHasReady();
+            await atPosition(feature, 5);
+            await services.replication.onCheckReplicationReady(false);
+            await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1));
+
+            // Provenance can reach an existing revision without changing the local PouchDB sequence.
+            await provenance.set(path, { revision: latest.rev });
+            await services.replication.onCheckReplicationReady(false);
+            await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(2));
+            const [head] = await readDeviceSyncSummaries(remote);
+            expect(head).toMatchObject({
+                status: "verified",
+                evidence: { through: 5, anchors: [{ id: file._id, rev: latest.rev }] },
+            });
+            const [agreement] = await readDeviceAgreementReports(remote);
+            expect(agreement.report?.files).toEqual([
+                { id: file._id, agreements: { latest: latest.rev, previous: first.rev } },
+            ]);
+            await db.compact();
+            await expect(db.get(file._id, { rev: first.rev })).rejects.toMatchObject({ status: 404 });
+            await services.appLifecycle.onSuspending();
+            await services.appLifecycle.onResumed();
+            await atPosition(feature, 5);
+
+            const createRemoteSource = vi.mocked(createCouchDBDiagnosticSource);
+            createRemoteSource.mockReturnValueOnce({ ...createLocalDiagnosticSource(db), close: async () => {} });
+            const inspection = await feature.inspectRemoteCandidates({
+                readPendingReferences: async () => [{ deviceId: remote.deviceId, chunkIds: [], coverage: "complete" }],
+            });
+            if (observed) {
+                expect(inspection).toMatchObject({
+                    status: "complete",
+                    protected: ["h:latest", "h:older"],
+                    candidates: ["h:orphan"],
+                    held: [],
+                });
+            } else {
+                expect(inspection).toMatchObject({
+                    status: "partial",
+                    protected: ["h:latest"],
+                    candidates: [],
+                    held: ["h:older", "h:orphan"],
+                });
+            }
+        }
+    );
 
     it("publishes current summaries and holds candidates after protected revisions are compacted", async () => {
         const { db, feature, services } = await setup();

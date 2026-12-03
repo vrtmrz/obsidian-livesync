@@ -76,13 +76,11 @@ export function createHistoryPinService(
 
     return {
         readSettings,
-        capture(view: PreparedDeviceObservations, check: () => void) {
+        capture(view: PreparedDeviceObservations, check: () => void): Promise<number | undefined> {
             return withSemaphore(access, async () => {
                 check();
                 const owner = await ownerStore(view.databaseId, check);
-                if (owner) {
-                    await owner.store.capture(view, readSettings(), Date.now(), check);
-                }
+                return await owner?.store.capture(view, readSettings(), Date.now(), check);
             });
         },
         async exchange(session: DeviceSyncSummarySession, view: PreparedDeviceObservations, check: () => void) {

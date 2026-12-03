@@ -6,6 +6,7 @@ import type { PreparedDeviceObservations } from "./index";
 import type { LocalObservationSequence } from "./deviceObservationIndex";
 
 export type HistoryPinAnchor = DeviceSyncSummaryEvidence["anchors"][number];
+type HistoryPinHead = Pick<HistoryPinAnchor, "id" | "rev">;
 
 export interface HistoryPin {
     readonly sequence: number;
@@ -29,12 +30,13 @@ export interface HistoryPinDirectory {
 }
 
 export interface HistoryPinStore {
+    /** Returns the next eligible Unix time in milliseconds if capture is deferred by its interval. */
     capture(
         view: PreparedDeviceObservations,
         settings: HistoryPinSettings,
         now: number,
         check: () => void
-    ): Promise<void>;
+    ): Promise<number | undefined>;
     directory(now: number): Promise<HistoryPinDirectory>;
     list(now: number): Promise<readonly HistoryPin[]>;
     clear(): Promise<void>;
@@ -210,8 +212,8 @@ function compareText(left: string, right: string): number {
     return left < right ? -1 : left > right ? 1 : 0;
 }
 
-async function fingerprintHeads(anchors: readonly HistoryPinAnchor[]): Promise<string> {
-    const rows = anchors
+async function fingerprintHeads(heads: readonly HistoryPinHead[]): Promise<string> {
+    const rows = heads
         .map(({ id, rev }) => [id, rev] as const)
         .sort(
             ([leftId, leftRev], [rightId, rightRev]) => compareText(leftId, rightId) || compareText(leftRev, rightRev)
@@ -219,7 +221,7 @@ async function fingerprintHeads(anchors: readonly HistoryPinAnchor[]): Promise<s
     return await computeFileContentHash(new Blob([JSON.stringify(rows)]));
 }
 
-function sameHeads(left: readonly HistoryPinAnchor[], right: readonly HistoryPinAnchor[]): boolean {
+function sameHeads(left: readonly HistoryPinHead[], right: readonly HistoryPinHead[]): boolean {
     if (left.length !== right.length) {
         return false;
     }
@@ -227,51 +229,48 @@ function sameHeads(left: readonly HistoryPinAnchor[], right: readonly HistoryPin
     return right.every((anchor) => byId.get(anchor.id) === anchor.rev);
 }
 
-async function collectAnchors(
-    view: PreparedDeviceObservations,
-    previous: HistoryPin | undefined,
-    check: () => void
-): Promise<{ anchors: HistoryPinAnchor[]; changed: boolean }> {
-    const previousById = new Map(previous?.anchors.map((anchor) => [anchor.id, anchor]) ?? []);
+async function readHeads(view: PreparedDeviceObservations, check: () => void): Promise<HistoryPinHead[]> {
     const seen = new Set<string>();
-    const anchors: HistoryPinAnchor[] = [];
-    let changed = previous === undefined;
-
+    const heads: HistoryPinHead[] = [];
     for await (const observed of view.branchAnchors()) {
         check();
         if (!observed.id || !observed.rev || seen.has(observed.id)) {
             throw new Error("Invalid file provenance in History Pin observation");
         }
         seen.add(observed.id);
-        const prior = previousById.get(observed.id);
-        if (prior?.rev === observed.rev) {
+        heads.push({ id: observed.id, rev: observed.rev });
+    }
+    return heads;
+}
+
+async function collectAnchors(
+    view: PreparedDeviceObservations,
+    heads: readonly HistoryPinHead[],
+    previous: HistoryPin | undefined,
+    check: () => void
+): Promise<HistoryPinAnchor[]> {
+    const previousById = new Map(previous?.anchors.map((anchor) => [anchor.id, anchor]) ?? []);
+    const anchors: HistoryPinAnchor[] = [];
+    for (const head of heads) {
+        check();
+        const prior = previousById.get(head.id);
+        if (prior?.rev === head.rev) {
             anchors.push(copyAnchor(prior));
             continue;
         }
 
-        changed = true;
+        const chunkIds = await view.readRevisionReferences(head.id, head.rev);
         check();
-        const observation = await view.readDocument(observed.id);
-        check();
-        const exact =
-            observation?.kind === "metadata" && observation.revisions.find((revision) => revision.rev === observed.rev);
-        if (exact) {
-            if (
-                !Array.isArray(exact.chunkIds) ||
-                !exact.chunkIds.every((id) => typeof id === "string" && id.length > 0)
-            ) {
-                throw new Error("Invalid indexed Chunk references for History Pin revision");
-            }
-            anchors.push({ id: observed.id, rev: observed.rev, chunkIds: [...new Set(exact.chunkIds)] });
-        } else {
-            anchors.push({ id: observed.id, rev: observed.rev });
+        if (chunkIds === undefined) {
+            anchors.push(head);
+            continue;
         }
+        if (!Array.isArray(chunkIds) || !chunkIds.every((id) => typeof id === "string" && id.length > 0)) {
+            throw new Error("Invalid Chunk references for History Pin revision");
+        }
+        anchors.push({ ...head, chunkIds: [...new Set(chunkIds)] });
     }
-
-    if (previous && seen.size !== previous.anchors.length) {
-        changed = true;
-    }
-    return { anchors, changed };
+    return anchors;
 }
 
 function allocateQuotas(maxPins: number): [number, number, number] {
@@ -478,31 +477,25 @@ export function openHistoryPins(storage: FileReflectionProvenanceStoreFactory, s
 
             const latest = state.pins[state.pins.length - 1];
             const lastCapturedAt = state.lastCapturedAt ?? latest?.capturedAt;
-            if (lastCapturedAt !== undefined && now - lastCapturedAt < intervalMs) {
-                return;
-            }
-            if (state.lastHeadFingerprint !== undefined && view.through === state.lastObservedThrough) {
-                return;
+            if (lastCapturedAt !== undefined && now < lastCapturedAt + intervalMs) {
+                return lastCapturedAt + intervalMs;
             }
 
             const previous = latest ? await readPin(pinPrefix, latest) : undefined;
             check();
-            const { anchors, changed } = await collectAnchors(view, previous, check);
+            const heads = await readHeads(view, check);
             check();
-            const fingerprint = previous === undefined ? await fingerprintHeads(anchors) : undefined;
-            check();
-            if (
-                (previous && !changed && sameHeads(previous.anchors, anchors)) ||
-                (!previous && state.lastHeadFingerprint !== undefined && fingerprint === state.lastHeadFingerprint)
-            ) {
-                state = { ...state, lastObservedThrough: view.through };
-                check();
-                await saveState(stateKey, state);
-                check();
+            if (previous && sameHeads(previous.anchors, heads)) {
                 return;
             }
 
-            const headFingerprint = fingerprint ?? (await fingerprintHeads(anchors));
+            const headFingerprint = await fingerprintHeads(heads);
+            check();
+            if (!previous && headFingerprint === state.lastHeadFingerprint) {
+                return;
+            }
+
+            const anchors = await collectAnchors(view, heads, previous, check);
             check();
             if (state.nextSequence >= Number.MAX_SAFE_INTEGER) {
                 throw new Error("History Pin sequence limit has been reached");

@@ -26,7 +26,7 @@ import {
     type AgreementPointReader,
 } from "./agreementPoints";
 import { matchesAgreementMember, membersForAuthority } from "./agreementMembership";
-import type { PreparedDeviceObservations } from "./index";
+import type { PreparedDeviceObservations } from "./localDeviceRecording";
 import type { AgreementReportInspectionOptions, AgreementReportInspectionScope } from "./inspectAgreementReports";
 import type { HistoryPinService } from "./historyPinService";
 import { pruneExpiredHistoryPins } from "./historyPinTransport";
@@ -62,9 +62,8 @@ async function prepareSummary(
             anchors.push({ id: anchor.id, rev: anchor.rev });
             continue;
         }
-        const observation = await view.readDocument(anchor.id);
-        const exact = observation?.kind === "metadata" && observation.revisions.find(({ rev }) => rev === anchor.rev);
-        anchors.push(exact ? { ...anchor, chunkIds: exact.chunkIds } : anchor);
+        const chunkIds = await view.readRevisionReferences(anchor.id, anchor.rev);
+        anchors.push(chunkIds !== undefined ? { ...anchor, chunkIds } : anchor);
     }
     return { databaseId: view.databaseId, through: view.through, anchors };
 }
@@ -205,9 +204,10 @@ async function publishObservedHistory(
     check: () => void
 ): Promise<"complete" | "partial" | "stale"> {
     const report = await history.exportReport(check, async (id, revision, qualified) => {
-        if (qualified) return;
-        const doc = await view.readDocument(id);
-        return doc?.kind === "metadata" ? doc.revisions.find((item) => item.rev === revision)?.chunkIds : undefined;
+        if (qualified) {
+            return;
+        }
+        return await view.readRevisionReferences(id, revision);
     });
     if (!(await checkAuthority())) return "stale";
     check();
@@ -303,7 +303,7 @@ export function createDeviceSummaryExchange(
             );
             check();
             if (!history) return reports;
-            const comparison = await history.record(check, view.isDescendant, recorded);
+            const comparison = await history.record(check, view.isDescendant, recorded, view.readRevisionReferences);
             check();
             recorded = comparison;
             read = history.read;
@@ -446,7 +446,9 @@ export function createDeviceSummaryExchange(
                         }
                         return prepareSummary(view, { includeExactReferences: false });
                     },
-                    Object.prototype.hasOwnProperty.call(previous, scope.deviceId) ? previous[scope.deviceId] : undefined
+                    Object.prototype.hasOwnProperty.call(previous, scope.deviceId)
+                        ? previous[scope.deviceId]
+                        : undefined
                 );
                 connection.check();
                 if (!own) return;
@@ -572,6 +574,18 @@ export function createDeviceSummaryExchange(
                 ...options,
                 readPreviousSummaries: (remote) => fingerprints.get(summaryIndexKey(databaseId, remote)),
                 readHistoryPins: (remote, members) => historyPins.forInspection(remote, members, connection.check),
+                async readLocalAgreementHistory(remote, participants, members) {
+                    const history = await openAgreementPointHistory(storage, remote, databaseId, participants, members);
+                    connection.check();
+                    if (history) {
+                        return async (id, revision) => {
+                            connection.check();
+                            const references = await history.readRevisionReferences(id, revision);
+                            connection.check();
+                            return references;
+                        };
+                    }
+                },
                 withSession: async (use) => {
                     const value = await withSummarySession(connection, async (remote) => {
                         const result = await use(remote);

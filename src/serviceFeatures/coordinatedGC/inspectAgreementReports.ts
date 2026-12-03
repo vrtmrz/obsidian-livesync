@@ -1,3 +1,4 @@
+import type { AgreementRevisionReferenceReader } from "./agreementPoints";
 import { matchesAgreementMember } from "./agreementMembership";
 import type { HistoryPin } from "./historyPins";
 import { protectHistoryPinChunks } from "./historyPinProtection";
@@ -79,6 +80,11 @@ export interface AgreementReportInspectionOptions extends Pick<
     readPreviousSummaries?: (
         session: DeviceSyncSummarySession
     ) => Promise<Readonly<Record<string, DeviceSyncSummaryFingerprint>> | undefined>;
+    readLocalAgreementHistory?: (
+        session: DeviceSyncSummarySession,
+        participants: readonly DeviceSyncSummaryParticipant[],
+        members: readonly DeviceAgreementMember[]
+    ) => Promise<AgreementRevisionReferenceReader | undefined>;
     readHistoryPins?: (
         session: DeviceSyncSummarySession,
         members: readonly DeviceAgreementMember[]
@@ -130,7 +136,7 @@ function readIfAvailable<T>(read: () => Promise<T>): Promise<T | undefined> {
         .catch((): undefined => undefined);
 }
 
-async function readObserverEvidence(options: AgreementReportInspectionOptions, includePins = false) {
+async function readObserverEvidence(options: AgreementReportInspectionOptions, includeLocalEvidence = false) {
     return await readIfAvailable(() =>
         options.withSession(async (session) => {
             const [authority, prior] = await Promise.all([
@@ -205,10 +211,25 @@ async function readObserverEvidence(options: AgreementReportInspectionOptions, i
                 owners,
             };
             const pins =
-                includePins && options.readHistoryPins
+                includeLocalEvidence && options.readHistoryPins
                     ? await readIfAvailable(() => options.readHistoryPins!(session, scope.members))
                     : undefined;
-            return { scope, members, membershipVerified, summaries, reports, deviceId: session.deviceId, pins };
+            const localHistory =
+                includeLocalEvidence && participants && membershipVerified
+                    ? await readIfAvailable(async () =>
+                          options.readLocalAgreementHistory?.(session, participants, scope.members)
+                      )
+                    : undefined;
+            return {
+                scope,
+                members,
+                membershipVerified,
+                summaries,
+                reports,
+                deviceId: session.deviceId,
+                pins,
+                localHistory,
+            };
         })
     );
 }
@@ -222,8 +243,9 @@ async function readPending(
     const known = new Set(scope.deviceIds);
     const devices = new Map<string, DevicePendingReferences>();
     let onlyExpectedDevices = true;
-    for (const { deviceId, chunkIds, coverage, localObservation } of
-        (await readIfAvailable(async () => await read?.(scope))) ?? []) {
+    for (const { deviceId, chunkIds, coverage, localObservation } of (await readIfAvailable(
+        async () => await read?.(scope)
+    )) ?? []) {
         if (!known.has(deviceId)) {
             onlyExpectedDevices = false;
             continue;
@@ -388,11 +410,7 @@ function plannedCollectionEvidence(
         result.coverage.enumerationComplete &&
         !result.coverage.changedDuringRun &&
         result.issues.every(({ reason }) => reason === "participant-coverage");
-    const projectable =
-        historyComplete &&
-        localObservationComplete &&
-        stable &&
-        current?.onlyExpectedDevices === true;
+    const projectable = historyComplete && localObservationComplete && stable && current?.onlyExpectedDevices === true;
     const projectableCandidateIds = !projectable
         ? []
         : [...new Set(pendingComplete ? result.candidates : [...result.candidates, ...result.held])].sort();
@@ -412,8 +430,14 @@ function plannedCollectionEvidence(
 export async function inspectAgreementReports(
     options: AgreementReportInspectionOptions
 ): Promise<AgreementReportInspectionResult> {
-    const { source, range, signal, readMissingRevisionReferences, readPendingReferences } = options;
+    const { source, range, signal, readPendingReferences } = options;
     const before = signal?.aborted ? undefined : await readObserverEvidence(options, true);
+    const localHistory = before?.localHistory;
+    const readMissingRevisionReferences = localHistory
+        ? async (id: string, revision: string) =>
+              (await readIfAvailable(() => localHistory(id, revision))) ??
+              (await options.readMissingRevisionReferences?.(id, revision))
+        : options.readMissingRevisionReferences;
     const pending = before && (await readPending(readPendingReferences, before.scope));
     const participants = before && pending ? participantEvidence(before, pending) : undefined;
     let result = await inspectChunkCandidates({

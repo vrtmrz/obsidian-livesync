@@ -1,28 +1,22 @@
 import { LOG_LEVEL_VERBOSE, REMOTE_COUCHDB } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { ObsidianLiveSyncSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { Semaphore, withSemaphore } from "octagonal-wheels/concurrency/semaphore";
-import { cancelableDelay } from "octagonal-wheels/promises";
 import {
     createServiceFeature,
     type NecessaryServices,
 } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
-import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 import type { ChunkCandidateResult, DiagnosticDatabaseSource } from "@vrtmrz/livesync-commonlib/diagnostics";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
 import { GC_MAX_COLLECTION_CANDIDATES, type CouchDBGcManagement } from "@vrtmrz/livesync-commonlib/replication";
 import type { LiveSyncCouchDBReplicator } from "@vrtmrz/livesync-commonlib/compat/replication/couchdb/LiveSyncReplicator";
-import { createFileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
-import type { AgreementPointAncestryCheck } from "./agreementPoints";
-import { isLocalRevisionDescendant, readLocalRevisionReferences } from "./localObservations";
 import type { AgreementReportInspectionOptions } from "./inspectAgreementReports";
-import type { HistoryPinSettings } from "./historyPins";
 import { createHistoryPinService } from "./historyPinService";
 import {
-    openDeviceObservationIndex,
-    type DeviceObservationIndex,
-    type LocalObservationPageSource,
-    type LocalObservationSequence,
-} from "./deviceObservationIndex";
+    createLocalDeviceRecording,
+    LIVE_SUMMARY_INTERVAL_MS,
+    localDatabaseId,
+    type LocalRecordingSession,
+    type PreparedDeviceObservations,
+} from "./localDeviceRecording";
 
 import {
     createDeviceSummaryExchange,
@@ -75,13 +69,7 @@ type PreparationHost = NecessaryServices<
     never
 >;
 
-/** The cursor covers a processed prefix of this local database. Rows and branch anchors are positive observations. */
-export interface PreparedDeviceObservations extends Pick<DeviceObservationIndex, "readDocument" | "listDocumentIds"> {
-    readonly databaseId: string;
-    readonly through: LocalObservationSequence;
-    branchAnchors(): AsyncIterable<{ id: string; rev: string }>;
-    readonly isDescendant: AgreementPointAncestryCheck;
-}
+export type { PreparedDeviceObservations } from "./localDeviceRecording";
 
 export interface DeviceSyncPreparationView {
     readonly management: import("./managementView").CoordinatedGcManagementView;
@@ -99,22 +87,8 @@ export interface DeviceSyncPreparationView {
     ): Promise<ChunkCandidateResult>;
 }
 
-type BackgroundPreparation = {
-    controller: AbortController;
-    unobserveStatus: () => void;
-    unobserveChanges?: () => void;
-};
-
-type ObservationData = { databaseId: string; index: DeviceObservationIndex; through?: LocalObservationSequence };
-
-type Session = {
-    owner: LiveSyncLocalDB;
-    background?: BackgroundPreparation;
-    data?: ObservationData;
-    opening?: Promise<ObservationData>;
-};
-
-type ApplicationCouchDBGcManagement = CouchDBGcManagement & Pick<LiveSyncCouchDBReplicator, "withDeviceSyncSummaryStore">;
+type ApplicationCouchDBGcManagement = CouchDBGcManagement &
+    Pick<LiveSyncCouchDBReplicator, "withDeviceSyncSummaryStore">;
 
 function hasCouchDBGcManagement(value: unknown): value is ApplicationCouchDBGcManagement {
     if (typeof value !== "object" || value === null) {
@@ -131,109 +105,36 @@ function hasCouchDBGcManagement(value: unknown): value is ApplicationCouchDBGcMa
     ].every((name) => typeof methods[name] === "function");
 }
 
-function localSource(owner: LiveSyncLocalDB): LocalObservationPageSource {
-    return {
-        get: (id, options) => owner.readFromDatabase((db) => db.get(id, options)),
-        readChanges: (since, limit) =>
-            owner.readFromDatabase((db) =>
-                Promise.resolve(db.changes({ since, limit, style: "all_docs", include_docs: false, return_docs: true }))
-            ),
-    };
-}
-
-// PouchDB 9 provides id() on the local adapters. The public DefinitelyTyped interface omits it.
-function hasAdapterId(database: object): database is { id(): Promise<unknown> } {
-    return "id" in database && typeof database.id === "function";
-}
-
-async function localDatabaseId(owner: LiveSyncLocalDB): Promise<string> {
-    return await owner.readFromDatabase(async (db) => {
-        if (hasAdapterId(db)) {
-            const id = await db.id();
-            if (typeof id === "string" && id.length > 0) {
-                return id;
-            }
-        }
-        throw new Error("Local database identity is unavailable");
-    });
-}
-
-const COALESCE_MS = 250;
-const LIVE_SUMMARY_INTERVAL_MS = 60_000;
-const BACKGROUND_PREPARATION_KEY = "prepare-garbage-collection-in-background";
-
 export const useCoordinatedGC = createServiceFeature(({ services }: PreparationHost): DeviceSyncPreparationView => {
     const log = createInstanceLogFunction("SF:CoordinatedGC", services.API);
-    const provenance = createFileReflectionProvenance(services.keyValueDB, true);
-    const preferenceAccess = Semaphore(1);
-    let preference: { suffix: string; enabled: boolean } | undefined;
-    let readingPreferenceFor: string | undefined;
-    let savedPinSettings: HistoryPinSettings | undefined;
-    let session: Session | undefined;
-    let timer: ReturnType<typeof cancelableDelay> | undefined;
-    let running = false;
-    let pending = false;
-    let suspended = false;
-    let unloaded = false;
-
-    function getPrepared(active = session, allowEmptyPrefix = false): PreparedDeviceObservations | undefined {
-        if (!active?.data || session !== active || eligibleOwner() !== active.owner) {
-            return;
-        }
-        const { databaseId, index } = active.data;
-        const through = active.data.through ?? (allowEmptyPrefix ? 0 : undefined);
-        if (through === undefined) {
-            return;
-        }
-        const checked = async <T>(read: () => Promise<T>): Promise<T> => {
-            assertActive(active);
-            const value = await read();
-            assertActive(active);
-            return value;
-        };
-        return {
-            databaseId,
-            through,
-            readDocument: (id) => checked(() => index.readDocument(id)),
-            listDocumentIds: (after) => checked(() => index.listDocumentIds(after)),
-            isDescendant: (id, ancestor, descendant) =>
-                checked(() => isLocalRevisionDescendant(localSource(active.owner), id, ancestor, descendant)),
-            async *branchAnchors() {
-                const paths = await checked(() => provenance.listPaths!());
-                for (const path of paths) {
-                    const record = await checked(() => provenance.get(path));
-                    if (!record) {
-                        continue;
-                    }
-                    if (!record.revision) {
-                        throw new Error("File reflection provenance has no revision");
-                    }
-                    const id = await checked(() => services.path.path2id(path));
-                    yield { id, rev: record.revision };
-                }
-            },
-        };
-    }
-
+    const logVerbose = (message: string) => log(message, LOG_LEVEL_VERBOSE);
     const historyPins = createHistoryPinService(services.keyValueDB, () => services.setting.currentSettings());
+    const recording = createLocalDeviceRecording(services, historyPins, {
+        retired() {
+            summaries.retire();
+            historyPins.retire();
+        },
+        backgroundRetired: () => summaries.retireBackground(),
+        beforeReplication: () => summaries.request(),
+        liveConnected: () => summaries.request(),
+        liveChanged: () => summaries.request(LIVE_SUMMARY_INTERVAL_MS),
+        log: logVerbose,
+    });
     const summaries = createDeviceSummaryExchange(
-        getPrepared,
+        recording.getPrepared,
         () => services.setting.currentSettings(),
         services.replicator,
         services.keyValueDB,
-        (message) => log(message, LOG_LEVEL_VERBOSE),
+        logVerbose,
         historyPins
     );
-    const statistics = services.replicator.replicationStatics;
+    recording.installHooks();
+    const { assertActive } = recording;
 
     async function withDiagnosticSource<T>(
-        active: Session,
+        active: LocalRecordingSession,
         signal: AbortSignal | undefined,
-        use: (
-            source: DiagnosticDatabaseSource,
-            databaseId: string,
-            settings: ObsidianLiveSyncSettings
-        ) => Promise<T>
+        use: (source: DiagnosticDatabaseSource, databaseId: string, settings: ObsidianLiveSyncSettings) => Promise<T>
     ): Promise<T> {
         assertActive(active);
         const [{ createCouchDBDiagnosticSource }, databaseId] = await Promise.all([
@@ -258,21 +159,8 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         }
     }
 
-    function readMissingRevisionReferences(active: Session, signal?: AbortSignal) {
-        return async (id: string, revision: string): Promise<readonly string[] | undefined> => {
-            assertActive(active);
-            const indexed = await getPrepared(active, true)?.readDocument(id);
-            const known = indexed?.kind === "metadata" && indexed.revisions.find((item) => item.rev === revision);
-            const references = known
-                ? known.chunkIds
-                : await readLocalRevisionReferences(localSource(active.owner), id, revision, signal);
-            assertActive(active);
-            return references;
-        };
-    }
-
     async function inspectManagement(
-        active: Session,
+        active: LocalRecordingSession,
         expectedSettingsIdentity: string,
         expectedLockedRunId?: string,
         confirmedCandidates?: readonly GcDeletion[]
@@ -283,17 +171,21 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
                 databaseId !== currentDatabaseId ||
                 getCouchDBReplicatorConfigurationIdentity(settings) !== expectedSettingsIdentity
             ) {
-                throw new Error("The configured remote or local database changed during Garbage Collection inspection.");
+                throw new Error(
+                    "The configured remote or local database changed during Garbage Collection inspection."
+                );
             }
             const sourcePosition = await source.info();
             const inspection = await summaries.inspectRemote(
                 {
                     source,
                     plannedCollection: true,
-                    readMissingRevisionReferences: readMissingRevisionReferences(active),
+                    readMissingRevisionReferences: (id, rev) => recording.readRevisionReferences(active, id, rev),
                     async readPendingReferences(scope) {
                         assertActive(active);
-                        const observed = await readLocalLiveLeafReferences(active.owner, scope, () => assertActive(active));
+                        const observed = await readLocalLiveLeafReferences(active.owner, scope, () =>
+                            assertActive(active)
+                        );
                         if ((await localDatabaseId(active.owner)) !== currentDatabaseId) {
                             throw new Error("The local database changed during Garbage Collection inspection.");
                         }
@@ -308,7 +200,9 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
             const planned = inspection.planned;
             const ids = hasTrustedCollectionProjection(planned)
                 ? planned.projectableCandidateIds
-                      .filter((id) => !confirmedCandidates || confirmedCandidates.some((candidate) => candidate.id === id))
+                      .filter(
+                          (id) => !confirmedCandidates || confirmedCandidates.some((candidate) => candidate.id === id)
+                      )
                       .slice(0, GC_MAX_COLLECTION_CANDIDATES)
                 : [];
             const { candidates, failedIds } = await readCandidateRevisions(source, ids);
@@ -352,320 +246,35 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         return admitted.value;
     }
 
-    const continuous = () => {
-        const { couchDB, syncStatus } = statistics.value;
-        return couchDB?.phase === "continuous" && (syncStatus === "CONNECTED" || syncStatus === "PAUSED");
-    };
-
-    const preferenceScope = () => services.setting.currentSettings().additionalSuffixOfDatabaseName ?? "";
-    const readBackgroundPreparationEnabled = async () =>
-        (await services.config.getValue(BACKGROUND_PREPARATION_KEY, "true")) !== "false";
-    const getBackgroundPreparationEnabled = () => withSemaphore(preferenceAccess, readBackgroundPreparationEnabled);
-    const currentPreference = () => (preference?.suffix === preferenceScope() ? preference.enabled : undefined);
-
-    function readPreference(suffix: string) {
-        if (readingPreferenceFor === suffix) {
-            return;
-        }
-        readingPreferenceFor = suffix;
-        void withSemaphore(preferenceAccess, async () => {
-            if (unloaded || suffix !== preferenceScope() || preference?.suffix === suffix) {
-                return;
-            }
-            const enabled = await readBackgroundPreparationEnabled();
-            if (!unloaded && suffix === preferenceScope()) {
-                preference = { suffix, enabled };
-                request();
-            }
-        })
-            .catch(() => {
-                log("The background Garbage Collection preference could not be read.", LOG_LEVEL_VERBOSE);
-            })
-            .finally(() => {
-                if (readingPreferenceFor === suffix) {
-                    readingPreferenceFor = undefined;
-                }
-            });
-    }
-
-    function eligibleOwner() {
-        if (unloaded || suspended || !services.database.isDatabaseReady()) {
-            return;
-        }
-        const settings = services.setting.currentSettings();
-        if (settings.isConfigured && settings.remoteType === REMOTE_COUCHDB) {
-            return services.database.localDatabaseDirect;
-        }
-    }
-
-    function stopPreparing() {
-        const background = session?.background;
-        if (session && background) {
-            session.background = undefined;
-            background.controller.abort();
-            background.unobserveStatus();
-            background.unobserveChanges?.();
-        }
-        timer?.cancel();
-        timer = undefined;
-        pending = false;
-    }
-
-    function retire() {
-        summaries.retire();
-        historyPins.retire();
-        stopPreparing();
-        session = undefined;
-    }
-
-    function assertActive(active: Session) {
-        if (session !== active || eligibleOwner() !== active.owner) {
-            throw new Error("Local observation session has ended");
-        }
-    }
-
-    function startPreparing(active: Session) {
-        let wasContinuous = false;
-        const onStatus = () => {
-            if (!canPrepare(active, background)) {
-                return;
-            }
-            const connected = continuous();
-            if (connected && !wasContinuous && getPrepared(active)) {
-                summaries.request();
-            }
-            if (!connected && wasContinuous) {
-                summaries.retireBackground();
-            }
-            wasContinuous = connected;
-        };
-        const background: BackgroundPreparation = {
-            controller: new AbortController(),
-            unobserveStatus: () => statistics.offChanged(onStatus),
-        };
-        active.background = background;
-        statistics.onChanged(onStatus);
-        onStatus();
-    }
-
-    function sessionData(active: Session): Promise<ObservationData> {
-        if (active.data) {
-            return Promise.resolve(active.data);
-        }
-        return (active.opening ??= (async () => {
-            assertActive(active);
-            const databaseId = await localDatabaseId(active.owner);
-            assertActive(active);
-            const index = openDeviceObservationIndex(databaseId, services.keyValueDB);
-            const through = await index.readCheckpoint();
-            assertActive(active);
-            return (active.data = { databaseId, index, through });
-        })().finally(() => {
-            active.opening = undefined;
-        }));
-    }
-
-    function canPrepare(active: Session, background: BackgroundPreparation) {
-        return (
-            session === active &&
-            active.background === background &&
-            currentPreference() === true &&
-            eligibleOwner() === active.owner
-        );
-    }
-
-    async function prepare(active: Session, background: BackgroundPreparation) {
-        if (!canPrepare(active, background)) {
-            return;
-        }
-        background.unobserveChanges ??= active.owner.managers.changeManager.addCallback(() => {
-            if (!canPrepare(active, background)) {
-                return;
-            }
-            request();
-            if (continuous()) summaries.request(LIVE_SUMMARY_INTERVAL_MS);
-        });
-        const data = await sessionData(active);
-        if (!canPrepare(active, background)) {
-            return;
-        }
-        const { index, through } = data;
-        const result = await index.preparePage(localSource(active.owner), through ?? 0, background.controller.signal);
-        assertActive(active);
-        data.through = result.through;
-        if (!canPrepare(active, background)) {
-            return;
-        }
-        if (continuous() && through !== result.through) summaries.request(LIVE_SUMMARY_INTERVAL_MS);
-        if (result.more) {
-            pending = true;
-        } else {
-            const view = getPrepared(active);
-            if (view) {
-                try {
-                    await historyPins.capture(view, () => {
-                        if (!canPrepare(active, background)) throw new Error("History Pin capture has ended.");
-                    });
-                } catch {
-                    if (canPrepare(active, background))
-                        log("History Pin preparation will resume on the next change.", LOG_LEVEL_VERBOSE);
-                }
-            }
-        }
-    }
-
-    function schedule() {
-        const active = session;
-        const background = active?.background;
-        if (running || timer !== undefined || !pending || !active || !background) {
-            return;
-        }
-        const delay = cancelableDelay(COALESCE_MS);
-        timer = delay;
-        void delay.promise.then(async () => {
-            if (timer !== delay) {
-                return;
-            }
-            timer = undefined;
-            pending = false;
-            running = true;
-            try {
-                await prepare(active, background);
-            } catch {
-                if (canPrepare(active, background)) {
-                    log("Device observations will resume from the last verified position.", LOG_LEVEL_VERBOSE);
-                }
-            } finally {
-                running = false;
-                schedule();
-            }
-        });
-    }
-
-    function request() {
-        const owner = eligibleOwner();
-        if (owner !== session?.owner) {
-            retire();
-            if (owner) {
-                session = { owner };
-            }
-        }
-        const active = session;
-        if (!active) {
-            return;
-        }
-        const suffix = preferenceScope();
-        if (preference?.suffix !== suffix) {
-            if (active.background) {
-                stopPreparing();
-                summaries.retireBackground();
-            }
-            readPreference(suffix);
-            return;
-        }
-        if (!preference.enabled) {
-            if (!active.data && !active.opening) {
-                void sessionData(active).catch(() => {
-                    if (session === active) {
-                        log("The verified position for Garbage Collection could not be read.", LOG_LEVEL_VERBOSE);
-                    }
-                });
-            }
-            return;
-        }
-        if (!active.background) {
-            startPreparing(active);
-        }
-        pending = true;
-        schedule();
-    }
-
-    const requestAndContinue = () => {
-        request();
-        return Promise.resolve(true);
-    };
-    services.databaseEvents.onDatabaseHasReady.addHandler(() => {
-        // A physical connection can be reopened on the same LiveSyncLocalDB owner.
-        retire();
-        return requestAndContinue();
-    });
-    services.replication.onCheckReplicationReady.addHandler(() => {
-        request();
-        if (session?.background) {
-            summaries.request();
-        }
-        return Promise.resolve(true);
-    });
-    services.replication.onFiniteReplicationCompleted.addHandler(requestAndContinue);
     services.replication.onCouchDBGcApplied?.addHandler(async (scope) => {
-        const active = session;
-        if (!active) return true;
+        const active = recording.currentSession();
+        if (!active) {
+            return true;
+        }
         try {
-            if ((await localDatabaseId(active.owner)) !== scope.databaseId) return true;
+            if ((await localDatabaseId(active.owner)) !== scope.databaseId) {
+                return true;
+            }
             await summaries.acknowledgeAppliedGeneration(
                 scope,
                 () => assertActive(active),
-                async () => {
-                    await sessionData(active);
-                    return getPrepared(active, true);
-                }
+                () => recording.openVerifiedPrefix(active)
             );
         } catch {
-            log("The applied GC generation could not be published to the remote.", LOG_LEVEL_VERBOSE);
+            logVerbose("The applied GC generation could not be published to the remote.");
         }
         return true;
-    });
-    services.setting.onSettingChanged.addHandler(() => {
-        savedPinSettings = historyPins.readSettings();
-        summaries.retire();
-        historyPins.retire();
-        return requestAndContinue();
-    });
-    services.setting.onSettingSaved.addHandler(() => {
-        const previous = savedPinSettings;
-        const current = historyPins.readSettings();
-        savedPinSettings = current;
-        if (previous?.intervalMinutes !== current.intervalMinutes || previous?.maxPins !== current.maxPins) {
-            request();
-            if (session?.background && continuous()) {
-                summaries.request();
-            }
-        }
-        return Promise.resolve(true);
-    });
-    const close = (owner: LiveSyncLocalDB) => {
-        if (owner === session?.owner) {
-            retire();
-        }
-        return Promise.resolve(true);
-    };
-    services.databaseEvents.onCloseDatabase.addHandler(close);
-    services.databaseEvents.onUnloadDatabase.addHandler(close);
-    services.databaseEvents.onResetDatabase.addHandler(close);
-    services.appLifecycle.onSuspending.addHandler(() => {
-        suspended = true;
-        retire();
-        return Promise.resolve(true);
-    });
-    services.appLifecycle.onResumed.addHandler(() => {
-        suspended = false;
-        return requestAndContinue();
-    });
-    services.appLifecycle.onBeforeUnload.addHandler(() => {
-        unloaded = true;
-        retire();
-        return Promise.resolve(true);
     });
 
     const management = createCoordinatedGcManagementView({
         async readStatus(): Promise<CoordinatedGcStatus> {
             const settings = services.setting.currentSettings();
-            const active = session;
+            const active = recording.currentSession();
             if (
                 !settings.isConfigured ||
                 settings.remoteType !== REMOTE_COUCHDB ||
                 !active ||
-                eligibleOwner() !== active.owner
+                !recording.isActive(active)
             ) {
                 return { kind: "unavailable" };
             }
@@ -677,9 +286,11 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         },
         async inspect() {
             const settings = services.setting.currentSettings();
-            const active = session;
+            const active = recording.currentSession();
             if (!settings.isConfigured || settings.remoteType !== REMOTE_COUCHDB) {
-                const localId = active ? await localDatabaseId(active.owner).catch((): undefined => undefined) : undefined;
+                const localId = active
+                    ? await localDatabaseId(active.owner).catch((): undefined => undefined)
+                    : undefined;
                 return {
                     review: blockedGcReview("unconfigured", localId),
                     context: {
@@ -689,7 +300,7 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
                     },
                 };
             }
-            if (!active || eligibleOwner() !== active.owner) {
+            if (!active || !recording.isActive(active)) {
                 return {
                     review: blockedGcReview("source-unavailable"),
                     context: {
@@ -727,13 +338,13 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
             }
         },
         async currentContext(expected) {
-            const active = session;
+            const active = recording.currentSession();
             const settings = services.setting.currentSettings();
             if (
                 !active ||
                 !settings.isConfigured ||
                 settings.remoteType !== REMOTE_COUCHDB ||
-                eligibleOwner() !== active.owner ||
+                !recording.isActive(active) ||
                 getCouchDBReplicatorConfigurationIdentity(settings) !== expected.settingsFingerprint
             ) {
                 return;
@@ -760,7 +371,7 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         },
         async enrol() {
             const settings = { ...services.setting.currentSettings() };
-            const active = session;
+            const active = recording.currentSession();
             if (!settings.isConfigured || settings.remoteType !== REMOTE_COUCHDB || !active) {
                 throw new Error("A configured active CouchDB Replicator is required to enrol this device.");
             }
@@ -769,13 +380,12 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         },
         async collect(request, context, selection) {
             const settings = { ...services.setting.currentSettings() };
-            const active = context.session as Session;
+            const active = context.session as LocalRecordingSession;
             const reviewedRemoteId = selection.scope?.remoteId;
             if (
                 !settings.isConfigured ||
                 settings.remoteType !== REMOTE_COUCHDB ||
-                session !== active ||
-                eligibleOwner() !== active.owner ||
+                !recording.isActive(active) ||
                 !reviewedRemoteId ||
                 getCouchDBReplicatorConfigurationIdentity(settings) !== context.settingsFingerprint ||
                 (await localDatabaseId(active.owner)) !== context.localDatabaseId
@@ -821,13 +431,13 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
             );
         },
         async recheckCandidates(plan, confirmed) {
-            const active = session;
+            const active = recording.currentSession();
             const settings = services.setting.currentSettings();
             if (
                 !active ||
                 !settings.isConfigured ||
                 settings.remoteType !== REMOTE_COUCHDB ||
-                eligibleOwner() !== active.owner
+                !recording.isActive(active)
             ) {
                 return new Set<string>();
             }
@@ -876,7 +486,8 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
                 if (
                     unexpectedBlockers.length > 0 ||
                     (latest.kind !== "ready" && latest.kind !== "provisional") ||
-                    (latest.kind === "ready" && latest.pendingCoverage.some(({ coverage }) => coverage !== "complete")) ||
+                    (latest.kind === "ready" &&
+                        latest.pendingCoverage.some(({ coverage }) => coverage !== "complete")) ||
                     latest.pendingCoverage.find(({ deviceId }) => deviceId === latest.scope?.observerDeviceId)
                         ?.localObservation !== "complete" ||
                     (latest.kind === "ready" && latest.diagnostics.status !== "complete") ||
@@ -902,31 +513,17 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
     return {
         management,
         async clearHistoryPins() {
-            const active = session;
+            const active = recording.currentSession();
             if (!active) throw new Error("The local database is unavailable for clearing history Pins.");
             await historyPins.clear(await localDatabaseId(active.owner), () => assertActive(active));
             if (active.background) summaries.request();
         },
-        getBackgroundPreparationEnabled,
-        async setBackgroundPreparationEnabled(enabled) {
-            await withSemaphore(preferenceAccess, async () => {
-                const suffix = preferenceScope();
-                await services.config.setValue(BACKGROUND_PREPARATION_KEY, enabled ? "true" : "false");
-                if (unloaded || suffix !== preferenceScope()) {
-                    return;
-                }
-                preference = { suffix, enabled };
-                if (!enabled) {
-                    stopPreparing();
-                    summaries.retireBackground();
-                }
-                request();
-            });
-        },
-        getPrepared,
+        getBackgroundPreparationEnabled: recording.getBackgroundPreparationEnabled,
+        setBackgroundPreparationEnabled: (enabled) => recording.setBackgroundPreparationEnabled(enabled),
+        getPrepared: recording.getPrepared,
         getObservedSummaries: summaries.getObserved,
         async inspectRemoteCandidates(options = {}) {
-            const active = session;
+            const active = recording.currentSession();
             if (!active) throw new Error("The local database is unavailable for Garbage Collection inspection.");
             assertActive(active);
             const [{ createCouchDBDiagnosticSource }, databaseId] = await Promise.all([
@@ -948,22 +545,8 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
                     {
                         ...options,
                         source,
-                        async readMissingRevisionReferences(id, revision) {
-                            assertActive(active);
-                            const indexed = await getPrepared(active, true)?.readDocument(id);
-                            const known =
-                                indexed?.kind === "metadata" && indexed.revisions.find((item) => item.rev === revision);
-                            const references = known
-                                ? known.chunkIds
-                                : await readLocalRevisionReferences(
-                                      localSource(active.owner),
-                                      id,
-                                      revision,
-                                      options.signal
-                                  );
-                            assertActive(active);
-                            return references;
-                        },
+                        readMissingRevisionReferences: (id, rev) =>
+                            recording.readRevisionReferences(active, id, rev, options.signal),
                     },
                     databaseId,
                     () => assertActive(active)
@@ -973,26 +556,14 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
             }
         },
         async publishForReadmission(scope) {
-            const active = session;
+            const active = recording.currentSession();
             if (!active) {
                 return;
             }
             return await summaries.publishForReadmission(
                 scope,
                 () => assertActive(active),
-                async () => {
-                    const prepared = getPrepared(active);
-                    if (prepared) {
-                        return prepared;
-                    }
-                    const enabled = currentPreference() ?? (await getBackgroundPreparationEnabled());
-                    if (enabled) {
-                        return;
-                    }
-                    await sessionData(active);
-                    // An empty prefix makes no observation claims. Recorded branch anchors still apply.
-                    return getPrepared(active, true);
-                }
+                () => recording.readmissionView(active)
             );
         },
     };

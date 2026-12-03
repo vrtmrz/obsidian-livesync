@@ -1,3 +1,4 @@
+import { isObservedChunkList } from "./localObservations";
 import { matchesAgreementMember } from "./agreementMembership";
 import type { ChunkCandidateFileEvidence } from "@vrtmrz/livesync-commonlib/diagnostics";
 import type { SimpleStore } from "@vrtmrz/livesync-commonlib/compat/common/utils";
@@ -37,13 +38,17 @@ export type AgreementPointChunkResolver = (
     qualified: boolean
 ) => Promise<readonly string[] | undefined>;
 
+export type AgreementRevisionReferenceReader = (id: string, revision: string) => Promise<readonly string[] | undefined>;
+
 export type AgreementPointHistory = {
     /** Read only points already verified in this observer and membership scope. */
     readonly read: AgreementPointReader;
+    readonly readRevisionReferences: AgreementRevisionReferenceReader;
     record(
         check: () => void,
         isDescendant: AgreementPointAncestryCheck,
-        previous?: AgreementComparison
+        previous?: AgreementComparison,
+        readRevisionReferences?: AgreementRevisionReferenceReader
     ): Promise<AgreementComparison>;
     /** Capture the history after recording, under the same publisher serialisation. */
     exportReport(check: () => void, resolveChunkIds?: AgreementPointChunkResolver): Promise<DeviceAgreementReport>;
@@ -55,7 +60,12 @@ const FILE_KEY_PREFIX = "file:";
 const FILE_KEY_END = "file;";
 const PAGE_SIZE = 32;
 
-type StoredAgreementPoints = AgreementPoints & { latestScope?: string; previousScope?: string };
+type StoredAgreementPoints = AgreementPoints & {
+    latestScope?: string;
+    previousScope?: string;
+    latestChunkIds?: readonly string[];
+    previousChunkIds?: readonly string[];
+};
 
 function isNonEmptyString(value: unknown): value is string {
     return typeof value === "string" && value.length > 0;
@@ -74,10 +84,12 @@ function parseAgreementPoints(value: unknown): StoredAgreementPoints | undefined
         return undefined;
     }
     if (isRecord(value) && isNonEmptyString(value.latest)) {
-        const { latest, previous, latestScope, previousScope } = value;
+        const { latest, previous, latestScope, previousScope, latestChunkIds, previousChunkIds } = value;
+        const latestReferences = isObservedChunkList(latestChunkIds) ? { latestChunkIds } : undefined;
+        const previousReferences = isObservedChunkList(previousChunkIds) ? { previousChunkIds } : undefined;
         if (isOptionalScope(latestScope) && isOptionalScope(previousScope)) {
             if (previous === undefined && previousScope === undefined) {
-                return { latest, ...(latestScope && { latestScope }) };
+                return { latest, ...(latestScope && { latestScope }), ...latestReferences };
             }
             if (isNonEmptyString(previous) && previous !== latest) {
                 return {
@@ -85,6 +97,8 @@ function parseAgreementPoints(value: unknown): StoredAgreementPoints | undefined
                     previous,
                     ...(latestScope && { latestScope }),
                     ...(previousScope && { previousScope }),
+                    ...latestReferences,
+                    ...previousReferences,
                 };
             }
         }
@@ -215,6 +229,40 @@ function qualifiedPoints(points: StoredAgreementPoints | undefined, floorScope?:
     }
 }
 
+function knownReferences(points: StoredAgreementPoints | undefined, revision: string) {
+    if (points?.latest === revision) {
+        return points.latestChunkIds;
+    }
+    if (points?.previous === revision) {
+        return points.previousChunkIds;
+    }
+}
+
+async function retainReferences(
+    fileId: string,
+    next: StoredAgreementPoints,
+    current: StoredAgreementPoints | undefined,
+    read: AgreementRevisionReferenceReader,
+    check: () => void
+): Promise<StoredAgreementPoints> {
+    const resolve = async (revision: string) => {
+        try {
+            return knownReferences(current, revision) ?? (await read(fileId, revision));
+        } catch {
+            return undefined;
+        } finally {
+            check();
+        }
+    };
+    const latestChunkIds = await resolve(next.latest);
+    const previousChunkIds = next.previous === undefined ? undefined : await resolve(next.previous);
+    return {
+        ...next,
+        ...(latestChunkIds !== undefined && { latestChunkIds }),
+        ...(previousChunkIds !== undefined && { previousChunkIds }),
+    };
+}
+
 async function recordAgreements(
     candidates: Map<string, string>,
     scopeDigest: string,
@@ -222,7 +270,8 @@ async function recordAgreements(
     floorScope: string | undefined,
     check: () => void,
     isDescendant: AgreementPointAncestryCheck,
-    previous?: AgreementComparison
+    previous?: AgreementComparison,
+    readRevisionReferences?: AgreementRevisionReferenceReader
 ): Promise<AgreementComparison> {
     let changed = false;
     for (const [fileId, revision] of candidates) {
@@ -273,6 +322,9 @@ async function recordAgreements(
             };
         }
 
+        if (readRevisionReferences) {
+            next = await retainReferences(fileId, next, current, readRevisionReferences, check);
+        }
         await store.set(key, next);
         changed = true;
         check();
@@ -366,10 +418,11 @@ async function exportHistory(
         const retained = [points.latest, points.previous].filter(isNonEmptyString).sort(compareCodeUnits);
         const revisions: AgreementPointRevision[] = [];
         for (const revision of retained) {
-            let chunkIds: readonly string[] | undefined;
-            if (resolveChunkIds) {
+            const qualifiedRevision = qualified.includes(revision);
+            let chunkIds = qualifiedRevision ? undefined : knownReferences(points, revision);
+            if (chunkIds === undefined && resolveChunkIds) {
                 try {
-                    chunkIds = await resolveChunkIds(id, revision, qualified.includes(revision));
+                    chunkIds = await resolveChunkIds(id, revision, qualifiedRevision);
                 } catch {
                     complete = false;
                 }
@@ -377,7 +430,7 @@ async function exportHistory(
             }
             if (chunkIds !== undefined) {
                 revisions.push({ revision, chunkIds });
-            } else if (!qualified.includes(revision)) {
+            } else if (!qualifiedRevision) {
                 revisions.push({ revision });
             }
         }
@@ -423,14 +476,25 @@ export async function openAgreementPointHistory(
     const floorScope =
         floors.length > 0 ? await computeFileContentHash(new Blob([JSON.stringify([digest, floors])])) : undefined;
     const store = stores.openSimpleStore<unknown>(`${STORE_KIND}-${digest}`);
-    const candidates = unanimousAgreements(reports);
     const { databaseId, publication, fingerprint } = own;
     const owner = { databaseId, publication, fingerprint };
 
     return {
         read: createAgreementPointReader(store, floorScope),
-        record: (check, isDescendant, previous) =>
-            recordAgreements(candidates, floorScope ?? digest, store, floorScope, check, isDescendant, previous),
+        async readRevisionReferences(id, revision) {
+            return knownReferences(parseAgreementPoints(await store.get(fileKey(id))), revision);
+        },
+        record: (check, isDescendant, previous, readRevisionReferences) =>
+            recordAgreements(
+                unanimousAgreements(reports),
+                floorScope ?? digest,
+                store,
+                floorScope,
+                check,
+                isDescendant,
+                previous,
+                readRevisionReferences
+            ),
         exportReport: (check, resolveChunkIds) =>
             exportHistory(store, floorScope, expectedMembers !== undefined, owner, members, check, resolveChunkIds),
     };

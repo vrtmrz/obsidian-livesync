@@ -303,6 +303,58 @@ describe("observer agreement point history", () => {
         expect(stores.values.size).toBe(1);
     });
 
+    it("retains exact positives separate from qualification across a readmission floor and restart", async () => {
+        const stores = createStores();
+        const deviceIds = ["phone"];
+        const session = makeSession(deviceIds);
+        async function openAt(revision: string, publication: number, floor?: VerifiedParticipant) {
+            const heads = [admittedReport("phone", publication, 9, filePoints("note", revision))];
+            return (await openAgreementPointHistory(
+                stores,
+                session,
+                LOCAL_DATABASE_ID,
+                heads,
+                membersFrom(heads, floor ? [floor] : [])
+            ))!;
+        }
+
+        const before = await openAt("1-earlier", 1);
+        await before.record(
+            () => {},
+            descendant,
+            undefined,
+            async () => ["h:retained"]
+        );
+        const floor = admittedReport("phone", 2, 9);
+        const after = await openAt("2-admitted", 2, floor);
+        await after.record(
+            () => {},
+            descendant,
+            undefined,
+            async () => undefined
+        );
+        const restarted = await openAt("2-admitted", 3, floor);
+        await expect(restarted.readRevisionReferences("note", "1-earlier")).resolves.toEqual(["h:retained"]);
+        await expect(restarted.readRevisionReferences("note", "2-admitted")).resolves.toBeUndefined();
+        await expect(restarted.readRevisionReferences("other-note", "1-earlier")).resolves.toBeUndefined();
+        await expect(
+            restarted.exportReport(
+                () => {},
+                (id, rev, qualified) =>
+                    qualified ? Promise.resolve(undefined) : restarted.readRevisionReferences(id, rev)
+            )
+        ).resolves.toMatchObject({
+            coverage: "complete",
+            files: [
+                {
+                    id: "note",
+                    agreements: { latest: "2-admitted" },
+                    revisions: [{ revision: "1-earlier", chunkIds: ["h:retained"] }],
+                },
+            ],
+        });
+    });
+
     it("keeps a requalified older point after recording its verified descendant in the same admission scope", async () => {
         const stores = createStores();
         const deviceIds = ["phone"];
