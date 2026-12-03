@@ -12,7 +12,7 @@ import type {
 } from "@vrtmrz/livesync-commonlib/replication";
 import type { AgreementReportInspectionScope, DevicePendingReferences } from "./inspectAgreementReports";
 
-type GcDeletion = CouchDBGcCollectionRequest["candidates"][number];
+export type GcDeletion = CouchDBGcCollectionRequest["candidates"][number];
 
 export type CoordinatedGcBlockerCode =
     | "unconfigured"
@@ -73,7 +73,7 @@ export interface CoordinatedGcManagementContext {
     readonly settingsFingerprint: string;
 }
 
-interface ConfirmedGcSelection {
+export interface ConfirmedGcSelection {
     readonly localDatabaseId?: string;
     readonly scope?: AgreementReportInspectionScope;
     readonly candidates: readonly GcDeletion[];

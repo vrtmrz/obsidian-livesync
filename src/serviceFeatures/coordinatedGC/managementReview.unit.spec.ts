@@ -4,14 +4,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EntryTypes } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 import type { ChunkCandidateResult } from "@vrtmrz/livesync-commonlib/diagnostics";
-import type { DeviceAgreementMember, GcGenerationControl } from "@vrtmrz/livesync-commonlib/replication";
+import type { DeviceAgreementMember, GcCollectionPlan, GcGenerationControl } from "@vrtmrz/livesync-commonlib/replication";
 import type { AgreementReportInspectionResult, AgreementReportInspectionScope } from "./inspectAgreementReports";
+import { sameOrderedIds } from "./agreementMembership";
 import {
-    confirmedCandidateIntersection,
     createManagementReview,
     hasTrustedCollectionProjection,
     readLocalLiveLeafReferences,
 } from "./managementReview";
+import {
+    confirmedCandidateIntersection,
+    hasAcceptableCollectionCoverage,
+    matchesConfirmedGcSelection,
+    matchesLockedCollectionPlan,
+} from "./collectionRecheck";
 
 PouchDB.plugin(MemoryAdapter);
 
@@ -42,7 +48,6 @@ afterEach(async () => {
         await db.destroy();
     }
 });
-
 const members: DeviceAgreementMember[] = [
     { deviceId: "A", databaseId: "db-A" },
     { deviceId: "B", databaseId: "db-B" },
@@ -310,7 +315,100 @@ describe("coordinated GC management preview", () => {
         );
     });
 
-    it("allows only the unchanged exact pairs from the confirmed selection to survive recheck", () => {
+});
+
+describe("coordinated GC collection recheck", () => {
+    const candidate = { id: "potential", rev: "2-potential" };
+
+    function createLockedReview(pendingComplete: boolean) {
+        const lockedScope: AgreementReportInspectionScope = {
+            ...scope,
+            controlRevision: "5-locked",
+            control: {
+                state: "preparing",
+                completedGeneration: 1,
+                runId: "run-A",
+                owner: "A",
+                started: 1000,
+            },
+        };
+        const base = result(pendingComplete);
+        const inspection: AgreementReportInspectionResult = {
+            ...base,
+            planned: { ...base.planned!, scope: lockedScope },
+        };
+        const review = createManagementReview(inspection, "db-A", [candidate], [], "run-A");
+        const plan: GcCollectionPlan = {
+            remoteId: lockedScope.remoteId,
+            owner: { deviceId: "A", databaseId: "db-A" },
+            runId: "run-A",
+            started: 1000,
+            candidates: [candidate],
+            precedingGeneration: 1,
+            controlRevision: "5-locked",
+            members,
+        };
+        if (!matchesLockedCollectionPlan(plan, review)) {
+            throw new Error("Expected the test review to match the locked collection plan.");
+        }
+        return { lockedScope, review, plan };
+    }
+
+    it("matches the active lock and the plan remote, owner, generation, and members", () => {
+        const { review, plan } = createLockedReview(true);
+        expect(matchesLockedCollectionPlan(plan, review)).toBe(true);
+        expect(matchesLockedCollectionPlan({ ...plan, runId: "other-run" }, review)).toBe(false);
+        expect(matchesLockedCollectionPlan({ ...plan, precedingGeneration: 0 }, review)).toBe(false);
+        expect(
+            matchesLockedCollectionPlan({ ...plan, members: [{ ...members[0], databaseId: "other-db" }] }, review)
+        ).toBe(false);
+        expect(
+            matchesLockedCollectionPlan({ ...plan, owner: { ...plan.owner, deviceId: "B" } }, review)
+        ).toBe(false);
+    });
+
+    it("requires the reviewed control revision and exact candidates", () => {
+        const { lockedScope, plan } = createLockedReview(true);
+        const confirmed = { scope: lockedScope, localDatabaseId: "db-A", candidates: [candidate] };
+        expect(matchesConfirmedGcSelection(plan, confirmed, lockedScope)).toBe(true);
+        expect(
+            matchesConfirmedGcSelection(
+                plan,
+                { ...confirmed, candidates: [{ id: candidate.id, rev: "3-new" }] },
+                lockedScope
+            )
+        ).toBe(false);
+        expect(
+            matchesConfirmedGcSelection(
+                plan,
+                { ...confirmed, scope: { ...lockedScope, controlRevision: "6-new" } },
+                lockedScope
+            )
+        ).toBe(false);
+    });
+
+    it("preserves the ready and provisional coverage rules", () => {
+        const ready = createLockedReview(true).review;
+        const provisional = createLockedReview(false).review;
+        expect(ready.kind).toBe("ready");
+        expect(hasAcceptableCollectionCoverage(ready)).toBe(true);
+        expect(provisional.kind).toBe("provisional");
+        expect(hasAcceptableCollectionCoverage(provisional)).toBe(true);
+        expect(
+            hasAcceptableCollectionCoverage({
+                ...ready,
+                diagnostics: { ...ready.diagnostics, coverage: { ...ready.diagnostics.coverage, changedDuringRun: true } },
+            })
+        ).toBe(false);
+        expect(
+            hasAcceptableCollectionCoverage({
+                ...provisional,
+                blockers: [...provisional.blockers, { ...provisional.blockers[0], code: "source-unavailable" }],
+            })
+        ).toBe(false);
+    });
+
+    it("keeps only unchanged candidate IDs and revisions", () => {
         expect(
             confirmedCandidateIntersection(
                 [
@@ -325,5 +423,11 @@ describe("coordinated GC management preview", () => {
                 ]
             )
         ).toEqual([{ id: "chunk-C", rev: "1-C" }]);
+    });
+
+    it("compares ordered ID lists by both contents and position", () => {
+        expect(sameOrderedIds(["A", "B"], ["A", "B"])).toBe(true);
+        expect(sameOrderedIds(["A", "B"], ["B", "A"])).toBe(false);
+        expect(sameOrderedIds(["A"], ["A", "B"])).toBe(false);
     });
 });

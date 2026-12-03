@@ -5,9 +5,7 @@ import type { ChunkCandidateResult, DiagnosticDatabaseSource } from "@vrtmrz/liv
 import { GC_MAX_COLLECTION_CANDIDATES } from "@vrtmrz/livesync-commonlib/replication";
 import type { AgreementReportInspectionResult, AgreementReportInspectionScope, DevicePendingReferences, PlannedCollectionEvidence } from "./inspectAgreementReports";
 import { readLocalRevisionReferenceObservation } from "./localObservations";
-import type { CoordinatedGcBlocker, CoordinatedGcReview } from "./managementView";
-
-export type GcDeletion = import("@vrtmrz/livesync-commonlib/replication").CouchDBGcCollectionRequest["candidates"][number];
+import type { CoordinatedGcBlocker, CoordinatedGcReview, GcDeletion } from "./managementView";
 
 export function emptyCandidateResult(): ChunkCandidateResult {
     return {
@@ -231,60 +229,6 @@ export function blockedGcReview(
         deferredCandidateCount: 0,
         blockers: [createGcBlocker(code, { participantIds })],
     };
-}
-
-export function sameMemberBindings(
-    left: readonly AgreementReportInspectionScope["members"][number][],
-    right: readonly AgreementReportInspectionScope["members"][number][]
-): boolean {
-    if (left.length !== right.length) {
-        return false;
-    }
-    const members = new Map(right.map((member) => [member.deviceId, member]));
-    return left.every((member) => {
-        const other = members.get(member.deviceId);
-        return (
-            other !== undefined &&
-            other.databaseId === member.databaseId &&
-            other.floor?.publication === member.floor?.publication &&
-            other.floor?.fingerprint === member.floor?.fingerprint &&
-            other.floor?.lastAppliedGC === member.floor?.lastAppliedGC
-        );
-    });
-}
-
-export function sameSummaryOwners(
-    left: AgreementReportInspectionScope["owners"],
-    right: AgreementReportInspectionScope["owners"]
-): boolean {
-    if (left.length !== right.length) return false;
-    const owners = new Map(right.map((owner) => [owner.deviceId, owner]));
-    return left.every((owner) => {
-        const other = owners.get(owner.deviceId);
-        return (
-            other !== undefined &&
-            other.databaseId === owner.databaseId &&
-            other.publication === owner.publication &&
-            other.fingerprint === owner.fingerprint
-        );
-    });
-}
-
-export function sameIds(left: readonly string[], right: readonly string[]): boolean {
-    return left.length === right.length && left.every((id, index) => id === right[index]);
-}
-
-export function sameGcDeletions(left: readonly GcDeletion[], right: readonly GcDeletion[]): boolean {
-    return left.length === right.length && left.every(({ id, rev }, index) => id === right[index]?.id && rev === right[index]?.rev);
-}
-
-/** Keep only confirmed exact source pairs which still classify as candidates. */
-export function confirmedCandidateIntersection(
-    confirmed: readonly GcDeletion[],
-    rechecked: readonly GcDeletion[]
-): GcDeletion[] {
-    const current = new Map(rechecked.map(({ id, rev }) => [id, rev]));
-    return confirmed.filter(({ id, rev }) => current.get(id) === rev).map(({ id, rev }) => ({ id, rev }));
 }
 
 export function hasTrustedCollectionProjection(planned: PlannedCollectionEvidence | undefined): planned is PlannedCollectionEvidence {

@@ -5,6 +5,10 @@ import type {
     DeviceSyncSummarySession,
 } from "@vrtmrz/livesync-commonlib/replication";
 
+export function sameOrderedIds(left: readonly string[], right: readonly string[]): boolean {
+    return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
 export function matchesAgreementMember(report: DeviceSyncSummaryParticipant, member: DeviceAgreementMember): boolean {
     if (report.status !== "verified" || report.deviceId !== member.deviceId || report.databaseId !== member.databaseId)
         return false;

@@ -177,6 +177,7 @@ describe("Coordinated GC joined-device actions", () => {
         const locked = { ...unlocked, locked: true } as const;
 
         expect(canRemoveJoinedDeviceFromCoordinatedGc(unlocked, "active")).toBe(true);
+        expect(canRemoveJoinedDeviceFromCoordinatedGc(undefined, "active")).toBe(false);
         expect(canRemoveJoinedDeviceFromCoordinatedGc(unlocked, "excluded")).toBe(false);
         expect(canRemoveJoinedDeviceFromCoordinatedGc(unlocked, "unverified")).toBe(false);
         expect(canRemoveJoinedDeviceFromCoordinatedGc(unlocked, "missing")).toBe(false);
@@ -201,6 +202,7 @@ describe("Coordinated GC joined-device actions", () => {
         };
 
         expect(canRejoinJoinedDeviceToCoordinatedGc(eligible)).toBe(true);
+        expect(canRejoinJoinedDeviceToCoordinatedGc(undefined)).toBe(false);
         expect(canRejoinJoinedDeviceToCoordinatedGc({ ...eligible, locked: true })).toBe(false);
         expect(canRejoinJoinedDeviceToCoordinatedGc(fetchRequired)).toBe(false);
         expect(canRejoinJoinedDeviceToCoordinatedGc({ ...eligible, self: { membership: "unknown" } })).toBe(false);

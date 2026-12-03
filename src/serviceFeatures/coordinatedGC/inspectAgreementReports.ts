@@ -1,5 +1,5 @@
 import type { AgreementRevisionReferenceReader } from "./agreementPoints";
-import { matchesAgreementMember } from "./agreementMembership";
+import { matchesAgreementMember, sameOrderedIds } from "./agreementMembership";
 import type { HistoryPin } from "./historyPins";
 import { protectHistoryPinChunks } from "./historyPinProtection";
 import {
@@ -103,10 +103,6 @@ function sameEdition(left?: DeviceSyncSummaryFingerprint, right?: DeviceSyncSumm
         left?.publication === right?.publication &&
         left?.fingerprint === right?.fingerprint
     );
-}
-
-function sameIds(left: readonly string[], right: readonly string[]): boolean {
-    return left.length === right.length && left.every((id, index) => id === right[index]);
 }
 
 function sameMembers(
@@ -345,7 +341,7 @@ function changedObservers(
         after.deviceId !== before.deviceId ||
         after.membershipVerified !== before.membershipVerified ||
         !sameMembers(after.scope.members, before.members) ||
-        !sameIds(after.scope.deviceIds, before.scope.deviceIds) ||
+        !sameOrderedIds(after.scope.deviceIds, before.scope.deviceIds) ||
         currentPending.onlyExpectedDevices !== priorPending.onlyExpectedDevices
     ) {
         return [undefined];
@@ -358,7 +354,7 @@ function changedObservers(
             before.reports.get(id)?.edition !== after.reports.get(id)?.edition ||
             beforePending?.coverage !== afterPending?.coverage ||
             beforePending?.localObservation !== afterPending?.localObservation ||
-            !sameIds(beforePending?.chunkIds ?? [], afterPending?.chunkIds ?? [])
+            !sameOrderedIds(beforePending?.chunkIds ?? [], afterPending?.chunkIds ?? [])
         );
     });
 }
@@ -395,7 +391,7 @@ function plannedCollectionEvidence(
         after.membershipVerified &&
         participants.every(({ historyCoverage }) => historyCoverage === "complete") &&
         sameMembers(before.scope.members, new Map(after.scope.members.map((member) => [member.deviceId, member]))) &&
-        sameIds(before.scope.deviceIds, after.scope.deviceIds);
+        sameOrderedIds(before.scope.deviceIds, after.scope.deviceIds);
     const pendingComplete =
         current !== undefined &&
         current.onlyExpectedDevices &&

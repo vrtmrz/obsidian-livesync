@@ -6,12 +6,11 @@
     import InfoNote from "@/modules/services/LiveSyncUI/components/InfoNote.svelte";
     import { $msg as translate } from "@/common/translation";
     import {
-        canRemoveJoinedDeviceFromCoordinatedGc,
-        canRejoinJoinedDeviceToCoordinatedGc,
+        canRemoveJoinedDeviceFromCoordinatedGc as canRemoveFromRemote,
+        canRejoinJoinedDeviceToCoordinatedGc as canRejoinRemote,
         joinedDevicesGcMembershipFor,
     } from "./view";
     import type {
-        JoinedDevicesCoordinatedGcProjection,
         JoinedDeviceRow,
         JoinedDevicesDialogOptions,
         JoinedDevicesView,
@@ -117,14 +116,6 @@
         }
     }
 
-    function canRemoveFromRemote(deviceId: string, coordinatedGc: JoinedDevicesCoordinatedGcProjection | undefined = view?.coordinatedGc) {
-        return coordinatedGc ? canRemoveJoinedDeviceFromCoordinatedGc(coordinatedGc, deviceId) : false;
-    }
-
-    function canRejoinRemote(coordinatedGc: JoinedDevicesCoordinatedGcProjection | undefined = view?.coordinatedGc) {
-        return coordinatedGc ? canRejoinJoinedDeviceToCoordinatedGc(coordinatedGc) : false;
-    }
-
     function gcMembershipFor(device: JoinedDeviceRow) {
         const coordinatedGc = view?.coordinatedGc;
         return coordinatedGc ? joinedDevicesGcMembershipFor(coordinatedGc, device) : undefined;
@@ -142,7 +133,7 @@
                 .setWarning(true)
                 .onClick(() => toggleConfirmation(device, "forget")));
         }
-        if (canRemoveFromRemote(device.id)) {
+        if (canRemoveFromRemote(view?.coordinatedGc, device.id)) {
             deviceMenu.addItem((item) => {
                 item.setTitle(translate("Remove from this remote…"))
                     .setIcon("user-round-minus")
@@ -166,7 +157,7 @@
     }
 
     function toggleRejoinConfirmation() {
-        if (disposed || busy || !canRejoinRemote()) return;
+        if (disposed || busy || !canRejoinRemote(view?.coordinatedGc)) return;
         confirmingAction = confirmingAction?.kind === "rejoin" ? undefined : { kind: "rejoin" };
         errorMessage = "";
         statusMessage = "";
@@ -226,10 +217,8 @@
             action === "remove-from-remote"
                 ? confirmingAction?.kind === "remove-from-remote" && confirmingAction.deviceId === device.id
                 : confirmingAction?.kind === "rejoin";
-        if (!dialogOptions || disposed || busy || !isConfirmed || coordinatedGc?.kind !== "available" || coordinatedGc.locked) {
-            return;
-        }
-        if (action === "remove-from-remote" && (device.self || !canRemoveFromRemote(device.id, coordinatedGc))) return;
+        if (!dialogOptions || disposed || busy || !isConfirmed) return;
+        if (action === "remove-from-remote" && (device.self || !canRemoveFromRemote(coordinatedGc, device.id))) return;
         if (action === "rejoin" && (!device.self || !canRejoinRemote(coordinatedGc))) return;
 
         coordinatedGcActionId = device.id;
@@ -520,7 +509,7 @@
                                         aria-label={translate("More actions for ${DEVICE}", { DEVICE: device.id })}
                                         title={translate("More actions for ${DEVICE}", { DEVICE: device.id })}
                                         aria-haspopup="menu"
-                                        disabled={busy || (!device.hasDeviceRecord && !canRemoveFromRemote(device.id))}
+                                        disabled={busy || (!device.hasDeviceRecord && !canRemoveFromRemote(view?.coordinatedGc, device.id))}
                                         onclick={(event) => openDeviceMenu(event, device)}
                                     >
                                         …

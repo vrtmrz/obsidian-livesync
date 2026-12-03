@@ -72,20 +72,22 @@ export function joinedDevicesGcMembershipFor(
 }
 
 export function canRemoveJoinedDeviceFromCoordinatedGc(
-    coordinatedGc: JoinedDevicesCoordinatedGcProjection,
+    coordinatedGc: JoinedDevicesCoordinatedGcProjection | undefined,
     deviceId: string
 ): boolean {
     return (
-        coordinatedGc.kind === "available" &&
+        coordinatedGc?.kind === "available" &&
         !coordinatedGc.locked &&
         coordinatedGc.self.membership === "active" &&
         coordinatedGc.participants[deviceId] === "active"
     );
 }
 
-export function canRejoinJoinedDeviceToCoordinatedGc(coordinatedGc: JoinedDevicesCoordinatedGcProjection): boolean {
+export function canRejoinJoinedDeviceToCoordinatedGc(
+    coordinatedGc: JoinedDevicesCoordinatedGcProjection | undefined
+): boolean {
     return (
-        coordinatedGc.kind === "available" &&
+        coordinatedGc?.kind === "available" &&
         !coordinatedGc.locked &&
         coordinatedGc.self.membership === "excluded" &&
         coordinatedGc.self.rejoin === "eligible"

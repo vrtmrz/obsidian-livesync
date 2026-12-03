@@ -19,6 +19,12 @@ import {
     type LocalRecordingSession,
     type PreparedDeviceObservations,
 } from "./localDeviceRecording";
+import {
+    confirmedCandidateIntersection,
+    hasAcceptableCollectionCoverage,
+    matchesConfirmedGcSelection,
+    matchesLockedCollectionPlan,
+} from "./collectionRecheck";
 
 import {
     createDeviceSummaryExchange,
@@ -34,13 +40,7 @@ import {
     markManagementSourceChanged,
     readCandidateRevisions,
     readLocalLiveLeafReferences,
-    type GcDeletion,
     sameDiagnosticSourcePosition,
-    sameGcDeletions,
-    confirmedCandidateIntersection,
-    sameIds,
-    sameMemberBindings,
-    sameSummaryOwners,
 } from "./managementReview";
 
 export type { DeviceSyncReadmissionScope, VerifiedReadmissionPublication } from "./deviceSyncSummaries";
@@ -55,6 +55,7 @@ import {
     createCoordinatedGcManagementView,
     type CoordinatedGcReview,
     type CoordinatedGcStatus,
+    type GcDeletion,
 } from "./managementView";
 
 type PreparationHost = NecessaryServices<
@@ -431,55 +432,14 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
                     plan.runId,
                     plan.candidates
                 );
-                const locked = latest.scope?.control;
-                if (
-                    !latest.scope ||
-                    !locked ||
-                    (locked.state !== "preparing" && locked.state !== "reconciling") ||
-                    locked.runId !== plan.runId ||
-                    locked.owner !== plan.owner.deviceId ||
-                    plan.remoteId !== latest.scope.remoteId ||
-                    plan.owner.deviceId !== latest.scope.observerDeviceId ||
-                    plan.owner.databaseId !== latest.localDatabaseId ||
-                    locked.completedGeneration !== plan.precedingGeneration ||
-                    !sameMemberBindings(plan.members, latest.scope.members) ||
-                    !latest.scope.membershipVerified ||
-                    !sameMemberBindings(latest.members, plan.members)
-                ) {
+                if (!matchesLockedCollectionPlan(plan, latest)) {
                     return new Set<string>();
                 }
-                if (
-                    confirmed &&
-                    (confirmed.scope?.remoteId !== plan.remoteId ||
-                        confirmed.scope.controlRevision !== plan.controlRevision ||
-                        confirmed.localDatabaseId !== plan.owner.databaseId ||
-                        (confirmed.scope.control?.completedGeneration ?? 0) !== plan.precedingGeneration ||
-                        !sameMemberBindings(confirmed.scope.members, plan.members) ||
-                        !sameIds(confirmed.scope.deviceIds, latest.scope.deviceIds) ||
-                        !sameSummaryOwners(confirmed.scope.owners, latest.scope.owners) ||
-                        !sameGcDeletions(confirmed.candidates, plan.candidates))
-                ) {
+                if (confirmed && !matchesConfirmedGcSelection(plan, confirmed, latest.scope)) {
                     return new Set<string>();
                 }
-                const unexpectedBlockers = latest.blockers.filter(
-                    ({ code }) => code !== "retention-unknown" || latest.kind !== "provisional"
-                );
                 const recheckedCandidates = confirmedCandidateIntersection(plan.candidates, latest.candidates);
-                if (
-                    unexpectedBlockers.length > 0 ||
-                    (latest.kind !== "ready" && latest.kind !== "provisional") ||
-                    (latest.kind === "ready" &&
-                        latest.pendingCoverage.some(({ coverage }) => coverage !== "complete")) ||
-                    latest.pendingCoverage.find(({ deviceId }) => deviceId === latest.scope?.observerDeviceId)
-                        ?.localObservation !== "complete" ||
-                    (latest.kind === "ready" && latest.diagnostics.status !== "complete") ||
-                    (latest.kind === "provisional" &&
-                        (latest.diagnostics.status !== "partial" ||
-                            latest.diagnostics.issues.length === 0 ||
-                            latest.diagnostics.issues.some(({ reason }) => reason !== "participant-coverage"))) ||
-                    !latest.diagnostics.coverage.enumerationComplete ||
-                    latest.diagnostics.coverage.changedDuringRun
-                ) {
+                if (!hasAcceptableCollectionCoverage(latest)) {
                     return new Set<string>();
                 }
                 // Only the verified collector retires other devices' expired Pin documents.
@@ -521,22 +481,7 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         async inspectRemoteCandidates(options = {}) {
             const active = recording.currentSession();
             if (!active) throw new Error("The local database is unavailable for Garbage Collection inspection.");
-            assertActive(active);
-            const [{ createCouchDBDiagnosticSource }, databaseId] = await Promise.all([
-                import("@vrtmrz/livesync-commonlib/diagnostics"),
-                localDatabaseId(active.owner),
-            ]);
-            assertActive(active);
-            const settings = { ...services.setting.currentSettings() };
-            const source = createCouchDBDiagnosticSource({
-                settings,
-                signal: options.signal,
-                fetch: (request, init) =>
-                    settings.useRequestAPI
-                        ? services.API.nativeFetch(request, init)
-                        : services.API.webCompatFetch(request, init),
-            });
-            try {
+            return await withDiagnosticSource(active, options.signal, async (source, databaseId) => {
                 return await summaries.inspectRemote(
                     {
                         ...options,
@@ -547,9 +492,7 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
                     databaseId,
                     () => assertActive(active)
                 );
-            } finally {
-                await source.close();
-            }
+            });
         },
         publishForReadmission,
     };
