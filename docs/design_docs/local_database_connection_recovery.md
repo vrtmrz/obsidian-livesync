@@ -7,6 +7,33 @@ controlled Linux Obsidian verification. The reviewed baseline remains
 Self-hosted LiveSync 1.0.50 with Commonlib 0.5.0. Natural iOS background
 connection loss and recovery on a physical iPhone remain unverified.
 
+## iOS Vault scans after returning to the foreground
+
+The unreleased change for [#1393](https://github.com/vrtmrz/obsidian-livesync/issues/1393)
+holds new Vault scan work as soon as the iOS document becomes hidden. A scan
+already in progress can finish work it has started. Before admitting another
+file, it checks readiness through the selection captured from
+`services.database.readiness`. The same rule applies during
+start-up, when the local database can be open and the application is still
+waiting for its first scan to finish.
+
+On return to the foreground, a successful check of the selected connection
+allows the scan to continue. If recovery replaces the connection to the same
+database, the scanner collects a fresh file list. An explicit database switch,
+reset, or shutdown releases waiting scans and stops them from
+starting another file. A second hide during a check keeps new work on hold
+until the next foreground check succeeds.
+
+When the scan finishes with individual file failures, the existing scan summary
+reports the number of failures. The log records the affected paths and any
+available error details.
+
+`npm run test:e2e:obsidian:startup-scan-resume` exercises this sequence in
+Linux Obsidian with a healthy IndexedDB connection and simulated iOS visibility
+events. It holds the foreground check open, verifies that the scanner starts no
+new file, then releases the check and verifies the edited file's content and
+revision ancestry.
+
 ## Detection and ownership
 
 On foreground return, the Obsidian host asks the database owner to run
@@ -48,12 +75,16 @@ operations.
 
 ## Resume and retained reflection work
 
-After reopen, accepted local file work is completed before receiver dispatch is
-released, and replication resumes only when the recovery preparation succeeds
-and the app is visible and not suspended. Existing user and settings suspension
-is preserved. The current failed operation is not replayed by the connection
-observer. A failed local completion keeps work held and reports that restarting
-Obsidian is required; recovery is not retried continuously.
+After reopening an active database, the host releases file dispatch so pending
+local file events can run. It waits for the captured batch to finish before
+calling `onAfterDatabaseRecovery`. If the batch fails, the host pauses file
+dispatch again and asks the user to restart Obsidian.
+
+Replication can resume after recovery preparation succeeds, while the app is
+visible and user and settings suspension allow synchronisation. The original
+failed operation's owner controls any retry. During start-up, reopening can
+restore database access for the scan before the normal start-up sequence
+completes pending file events.
 
 An already-started received Metadata reflection retains its known document ID
 and revision when the operation owner reports an incomplete result or throws.

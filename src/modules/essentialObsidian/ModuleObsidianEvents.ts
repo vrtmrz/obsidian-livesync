@@ -13,6 +13,8 @@ import {
     hiddenFilesProcessingCount,
 } from "@vrtmrz/livesync-commonlib/compat/mock_and_interop/stores";
 import type { LiveSyncCore } from "@/main.ts";
+import { useObsidianVisibilityLifecycle } from "@/serviceFeatures/obsidianVisibilityLifecycle";
+import type { ObsidianReplicatorService } from "@/modules/services/ObsidianServices";
 import { compatGlobal } from "@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions";
 import { NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
 
@@ -97,94 +99,31 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
     }
 
     registerWatchEvents() {
-        this.setHasFocus = this.setHasFocus.bind(this);
-        this.watchWindowVisibility = this.watchWindowVisibility.bind(this);
+        const replicator = this.services.replicator as ObsidianReplicatorService;
+        const visibility = useObsidianVisibilityLifecycle(this.services, {
+            boundedActivityCounts: [
+                replicator.boundedRemoteActivityCount,
+                replicator.boundedLocalApplicationActivityCount,
+            ],
+            scheduleVisibilityCheck: (check) =>
+                scheduleTask("watch-window-visibility", 100, () => fireAndForget(check)),
+            log: this._log,
+        });
         this.watchWorkspaceOpen = this.watchWorkspaceOpen.bind(this);
         this.watchOnline = this.watchOnline.bind(this);
         // Already bound
         // eslint-disable-next-line @typescript-eslint/unbound-method -- The handler is bound above before registration.
         this.plugin.registerEvent(this.app.workspace.on("file-open", this.watchWorkspaceOpen));
-        // Already bound
-        // eslint-disable-next-line @typescript-eslint/unbound-method -- The handler is bound above before registration.
-        this.plugin.registerDomEvent(activeDocument, "visibilitychange", this.watchWindowVisibility);
-        this.plugin.registerDomEvent(compatGlobal, "focus", () => this.setHasFocus(true));
-        this.plugin.registerDomEvent(compatGlobal, "blur", () => this.setHasFocus(false));
+        this.plugin.registerDomEvent(activeDocument, "visibilitychange", () => visibility.onVisibilityChanged());
+        visibility.initialiseVisibility();
+        this.plugin.registerDomEvent(compatGlobal, "focus", () => visibility.onFocusChanged(true));
+        this.plugin.registerDomEvent(compatGlobal, "blur", () => visibility.onFocusChanged(false));
         // Already bound
         // eslint-disable-next-line @typescript-eslint/unbound-method -- The handler is bound above before registration.
         this.plugin.registerDomEvent(compatGlobal, "online", this.watchOnline);
         // Already bound
         // eslint-disable-next-line @typescript-eslint/unbound-method -- The handler is bound above before registration.
         this.plugin.registerDomEvent(compatGlobal, "offline", this.watchOnline);
-    }
-
-    hasFocus = true;
-    isLastHidden = false;
-    private boundedActivityEndHandler?: (value: { readonly value: number }) => unknown;
-    private deferredBoundedLifecycle?: "suspend-if-hidden" | "restart-continuous-if-visible";
-
-    private get boundedActivityCounts(): ReactiveSource<number>[] {
-        const replicator = this.services.replicator as typeof this.services.replicator & {
-            boundedLocalApplicationActivityCount: ReactiveSource<number>;
-        };
-        return [replicator.boundedRemoteActivityCount, replicator.boundedLocalApplicationActivityCount];
-    }
-
-    private hasBoundedActivity() {
-        return this.boundedActivityCounts.some((count) => count.value > 0);
-    }
-
-    private keepReplicationActiveInBackground() {
-        return (
-            this.settings.keepReplicationActiveInBackground &&
-            (this.settings.liveSync || this.settings.periodicReplication) &&
-            !this.services.API.isMobile()
-        );
-    }
-
-    private async applyDeferredBoundedActivityLifecycle() {
-        if (this.hasBoundedActivity()) {
-            this.deferLifecycleUntilBoundedActivityEnds();
-            return;
-        }
-        const deferredLifecycle = this.deferredBoundedLifecycle;
-        this.deferredBoundedLifecycle = undefined;
-        const keepActiveInBackground = this.keepReplicationActiveInBackground();
-        if (deferredLifecycle === "suspend-if-hidden" && !this.services.context.isHostActive()) {
-            if (!keepActiveInBackground) await this.services.appLifecycle.onSuspending();
-            return;
-        }
-        if (
-            deferredLifecycle === "restart-continuous-if-visible" &&
-            this.services.context.isHostActive() &&
-            keepActiveInBackground &&
-            this.settings.liveSync
-        ) {
-            await this.services.appLifecycle.onSuspending();
-            await this.services.appLifecycle.onResuming();
-            await this.services.appLifecycle.onResumed();
-        }
-    }
-
-    private deferLifecycleUntilBoundedActivityEnds() {
-        if (this.boundedActivityEndHandler) return;
-        const counts = this.boundedActivityCounts;
-        const handler = () => {
-            if (this.hasBoundedActivity()) return;
-            for (const count of counts) count.offChanged(handler);
-            this.boundedActivityEndHandler = undefined;
-            fireAndForget(() => this.applyDeferredBoundedActivityLifecycle());
-        };
-        this.boundedActivityEndHandler = handler;
-        for (const count of counts) count.onChanged(handler);
-    }
-
-    setHasFocus(hasFocus: boolean) {
-        this.hasFocus = hasFocus;
-        this.watchWindowVisibility();
-    }
-
-    watchWindowVisibility() {
-        scheduleTask("watch-window-visibility", 100, () => fireAndForget(() => this.watchWindowVisibilityAsync()));
     }
 
     watchOnline(event: Event) {
@@ -200,92 +139,6 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
         }
     }
 
-    async watchWindowVisibilityAsync() {
-        if (this.settings.suspendFileWatching) {
-            if (this.settings.isConfigured && this.services.appLifecycle.isReady() && this.hasBoundedActivity()) {
-                const isHidden = !this.services.context.isHostActive();
-                this.isLastHidden = isHidden;
-                this.deferredBoundedLifecycle = isHidden ? "suspend-if-hidden" : undefined;
-                this.deferLifecycleUntilBoundedActivityEnds();
-            }
-            return;
-        }
-        if (!this.settings.isConfigured) return;
-        if (!this.services.appLifecycle.isReady()) return;
-
-        if (this.isLastHidden && !this.hasFocus) {
-            // NO OP while non-focused after made hidden;
-            return;
-        }
-
-        const isHidden = !this.services.context.isHostActive();
-        if (this.isLastHidden === isHidden) {
-            return;
-        }
-
-        const boundedActivityInProgress = this.hasBoundedActivity();
-        if (!isHidden && boundedActivityInProgress && this.deferredBoundedLifecycle === "suspend-if-hidden") {
-            this.isLastHidden = false;
-            this.deferredBoundedLifecycle = undefined;
-            return;
-        }
-        this.isLastHidden = isHidden;
-
-        if (!isHidden && !(await this.services.databaseEvents.onBeforeDatabaseResume())) {
-            return;
-        }
-
-        const pendingFileEventsCommitted = await this.services.fileProcessing.commitPendingFileEvents();
-        if (!pendingFileEventsCommitted) {
-            this._log(
-                "Pending file events remain because their commit did not complete before the window visibility changed.",
-                LOG_LEVEL_NOTICE
-            );
-        }
-
-        // Desktop opt-in (LiveSync/Periodic only): keep the background channel running while the
-        // window is hidden, instead of suspending on hide. On hide we skip the suspend for both
-        // modes (LiveSync's continuous replication and Periodic's timer both stall otherwise);
-        // becoming visible reopens normally, and for LiveSync additionally forces a teardown first
-        // (see the resume branch) so a stalled continuous channel is always replaced.
-        const keepActiveInBackground = this.keepReplicationActiveInBackground();
-
-        if (isHidden) {
-            if (boundedActivityInProgress && !keepActiveInBackground) {
-                this.deferredBoundedLifecycle = "suspend-if-hidden";
-                this.deferLifecycleUntilBoundedActivityEnds();
-            } else if (!keepActiveInBackground) {
-                await this.services.appLifecycle.onSuspending();
-            }
-        } else {
-            // suspend all temporary.
-            if (this.services.appLifecycle.isSuspended()) return;
-            if (boundedActivityInProgress && keepActiveInBackground && this.settings.liveSync) {
-                this.deferredBoundedLifecycle = "restart-continuous-if-visible";
-                this.deferLifecycleUntilBoundedActivityEnds();
-                return;
-            }
-            // Only the continuous (LiveSync) channel can go stalled-but-not-terminated: PouchDB
-            // emits paused/retry while the replicator keeps its AbortController set, so the reopen
-            // below would no-op on exactly the channel that needs replacing. Force a teardown first
-            // so becoming visible always re-establishes a fresh channel (restoring the default's
-            // reset-on-visibility). Periodic mode has no such channel — its timer just resumes via
-            // the normal path below — so this teardown is gated on liveSync to avoid needlessly
-            // bouncing it. The teardown's closeReplication() aborts synchronously while the reopen is
-            // deferred (fireAndForget + awaited isReplicationReady/initializeDatabaseForReplication),
-            // so the aborted continuousReplication run (and its shareRunningResult lock) unwinds in
-            // microtasks before the reopen runs: it neither double-opens nor gets swallowed by the
-            // still-registered shared run.
-            if (keepActiveInBackground && this.settings.liveSync) {
-                await this.services.appLifecycle.onSuspending();
-            }
-            // Resume is not gated on focus in this branch, but note the top-of-handler check
-            // (isLastHidden && !hasFocus) still defers the whole handler when the window becomes
-            // visible again while unfocused; in that case recovery happens on the next focus.
-            await this.services.appLifecycle.onResuming();
-            await this.services.appLifecycle.onResumed();
-        }
-    }
     watchWorkspaceOpen(file: TFile | null) {
         if (this.settings.suspendFileWatching) return;
         if (!this.settings.isConfigured) return;

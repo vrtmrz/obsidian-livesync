@@ -325,6 +325,40 @@ function lastNumericInput() {
     return input;
 }
 
+function registerLocalDatabaseDeleteAction() {
+    const resetDatabase = vi.fn<(options: { cancelPendingUse: true }) => Promise<boolean>>();
+    const resetIsReady = vi.fn();
+    const initialiseDatabase = vi.fn(async () => true);
+    const performRestart = vi.fn();
+    const askRestart = vi.fn();
+    const addPanel = vi.fn((_parent: HTMLElement, heading: string) => ({
+        then(callback: (paneEl: HTMLElement) => void) {
+            if (heading === "Reset") {
+                callback({} as HTMLElement);
+            }
+            return Promise.resolve();
+        },
+    }));
+    const host = {
+        createEl: vi.fn(),
+        services: {
+            appLifecycle: { askRestart, performRestart, resetIsReady },
+            database: { resetDatabase },
+            databaseEvents: { initialiseDatabase },
+        },
+    };
+
+    paneMaintenance.call(host as never, {} as HTMLElement, { addPanel } as never);
+    const setting = maintenanceHarness.createdSettings.find(
+        ({ name }) => name === "Delete local database to reset or uninstall Self-hosted LiveSync"
+    );
+    if (!setting?.click) {
+        throw new Error("Delete local database action was not registered");
+    }
+
+    return { click: setting.click, resetDatabase, resetIsReady, initialiseDatabase, performRestart, askRestart };
+}
+
 describe("paneMaintenance", () => {
     it("wires shared Pin preferences and invokes the Coordinated GC command on click", async () => {
         const management = { readStatus: vi.fn(), review: vi.fn(), run: vi.fn(), enrol: vi.fn() };
@@ -478,47 +512,38 @@ describe("paneMaintenance", () => {
         expect(maintenanceHarness.logger).not.toHaveBeenCalledWith("Deleted all data on remote server", "notice");
     });
 
-    it("reports when database initialisation after a local reset does not complete", async () => {
-        const resetDatabase = vi.fn(async () => undefined);
-        const initialiseDatabase = vi.fn(async () => false);
-        const addPanel = vi.fn((_parent: HTMLElement, heading: string) => ({
-            then(callback: (paneEl: HTMLElement) => void) {
-                if (heading === "Reset") {
-                    callback({} as HTMLElement);
-                }
-                return Promise.resolve();
-            },
-        }));
-        const host = {
-            core: {},
-            createEl: vi.fn(),
-            editingSettings: {},
-            isConfiguredAs: vi.fn(),
-            onlyOnCouchDB: vi.fn(),
-            onlyOnCouchDBOrMinIO: vi.fn(),
-            onlyOnMinIO: vi.fn(),
-            services: {
-                appLifecycle: { askRestart: vi.fn() },
-                database: { resetDatabase },
-                databaseEvents: { initialiseDatabase },
-                setting: { saveSettingData: vi.fn() },
-            },
-        };
+    it.each(["completed", "incomplete", "exception"] as const)(
+        "marks the application not ready before local database deletion (%s)",
+        async (outcome) => {
+            const { click, resetDatabase, resetIsReady, initialiseDatabase, performRestart, askRestart } =
+                registerLocalDatabaseDeleteAction();
+            if (outcome === "exception") {
+                const error = new Error("reset failed");
+                resetDatabase.mockRejectedValue(error);
+                await expect(click()).rejects.toBe(error);
+            } else {
+                resetDatabase.mockResolvedValue(outcome === "completed");
+                await click();
+            }
 
-        paneMaintenance.call(host as never, {} as HTMLElement, { addPanel } as never);
-        const deleteLocalDatabase = maintenanceHarness.createdSettings.find(
-            ({ name }) => name === "Delete local database to reset or uninstall Self-hosted LiveSync"
-        );
-        if (!deleteLocalDatabase?.click) {
-            throw new Error("Delete local database action was not registered");
+            expect(resetIsReady).toHaveBeenCalledOnce();
+            expect(resetIsReady).toHaveBeenCalledBefore(resetDatabase);
+            expect(resetDatabase).toHaveBeenCalledExactlyOnceWith({ cancelPendingUse: true });
+            expect(initialiseDatabase).not.toHaveBeenCalled();
+            expect(performRestart).not.toHaveBeenCalled();
+            expect(askRestart).not.toHaveBeenCalled();
+            expect(maintenanceHarness.logger).not.toHaveBeenCalledWith(
+                "Ui.Common.LocalDatabaseInitialisationFailed",
+                "notice"
+            );
+            const failureNotice = "The local database reset did not complete.";
+            if (outcome === "completed") {
+                expect(maintenanceHarness.logger).not.toHaveBeenCalledWith(failureNotice, "notice");
+            } else {
+                expect(maintenanceHarness.logger).toHaveBeenCalledWith(failureNotice, "notice");
+            }
         }
-
-        await deleteLocalDatabase.click();
-
-        expect(resetDatabase).toHaveBeenCalledOnce();
-        expect(initialiseDatabase).toHaveBeenCalledOnce();
-        expect(maintenanceHarness.logger).toHaveBeenCalledWith("Ui.Common.LocalDatabaseInitialisationFailed", "notice");
-    });
+    );
 
     it("removes the broken journal toggle and preserves received history reset semantics", async () => {
         const checkpoint = {

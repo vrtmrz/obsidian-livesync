@@ -1,26 +1,35 @@
 import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
+import type { DatabaseUse } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
 import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "octagonal-wheels/common/logger";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
+import { EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED } from "@/common/events";
 
 type RecoveryHost = NecessaryServices<
     "API" | "database" | "databaseEvents" | "appLifecycle" | "fileProcessing" | "replicator" | "setting",
     never
 >;
 
-type RecoveryServices = Pick<
-    RecoveryHost["services"],
-    "database" | "databaseEvents" | "appLifecycle" | "fileProcessing" | "replicator" | "setting"
->;
+type RecoveryAttempt = {
+    readonly selection: DatabaseUse;
+    readonly resumeReplication: boolean;
+    readonly databaseOnly: boolean;
+    readonly isCurrent: () => boolean;
+};
 
 export interface DatabaseRecoveryDispatch {
     pauseDispatch(): Promise<void>;
     resumeDispatch(): void;
 }
 
+/** Whether this host holds database access while hidden. */
+export function holdsDatabaseWhenHidden(host: { API: Pick<RecoveryHost["services"]["API"], "getPlatform"> }): boolean {
+    return host.API.getPlatform() === "ios";
+}
+
 /** Mutable state and the host capabilities owned by one recovery composition. */
 export interface DatabaseConnectionRecoveryContext {
-    readonly services: RecoveryServices;
+    readonly services: RecoveryHost["services"];
     readonly dispatch: DatabaseRecoveryDispatch;
     /** Host activity phase for recovery work; readiness and explicit suspension have separate owners. */
     readonly isHostActive: () => boolean;
@@ -70,45 +79,52 @@ function reportFailure(context: DatabaseConnectionRecoveryContext, error?: unkno
 /** Resume dispatch and retained file work before allowing replication lifecycle handlers to resume. */
 async function resumePendingWork(
     context: DatabaseConnectionRecoveryContext,
-    resumeReplication: boolean
+    attempt: RecoveryAttempt
 ): Promise<boolean> {
-    const isHostActive = context.isHostActive;
-    if (context.stopping) {
+    if (!attempt.isCurrent()) {
         return false;
     }
     context.lostDatabase = undefined;
+    if (attempt.databaseOnly) {
+        return true;
+    }
     context.paused = false;
     context.dispatch.resumeDispatch();
-    if (!(await context.services.fileProcessing.commitPendingFileEvents())) {
-        context.paused = true;
-        await context.dispatch.pauseDispatch();
-        return reportFailure(context);
-    }
-    if (context.stopping) {
+    const committed = await context.services.fileProcessing.commitPendingFileEvents();
+    if (!attempt.isCurrent()) {
         return false;
     }
+    if (!committed) {
+        context.paused = true;
+        await context.dispatch.pauseDispatch();
+        return attempt.isCurrent() && reportFailure(context);
+    }
     if (!(await context.services.databaseEvents.onAfterDatabaseRecovery())) {
-        return reportFailure(context);
+        return attempt.isCurrent() && reportFailure(context);
     }
-    if (resumeReplication && isHostActive() && !context.services.appLifecycle.isSuspended()) {
+    if (!attempt.isCurrent()) {
+        return false;
+    }
+    if (attempt.resumeReplication && context.isHostActive() && !context.services.appLifecycle.isSuspended()) {
         await context.services.appLifecycle.onResuming();
-        await context.services.appLifecycle.onResumed();
+        if (attempt.isCurrent()) {
+            await context.services.appLifecycle.onResumed();
+        }
     }
-    return !context.stopping;
+    return attempt.isCurrent();
 }
 
 /** Read the current connection, then pause, drain, and replace only a failed current owner. */
 async function ensureDatabaseConnection(
     context: DatabaseConnectionRecoveryContext,
-    resumeReplication: boolean
+    attempt: RecoveryAttempt
 ): Promise<boolean> {
     const { services } = context;
-    const isHostActive = context.isHostActive;
     const log = context.log;
     if (
-        context.stopping ||
+        !attempt.isCurrent() ||
         context.recoveryFailed ||
-        !services.appLifecycle.isReady() ||
+        (!attempt.databaseOnly && !services.appLifecycle.isReady()) ||
         !services.setting.currentSettings().isConfigured
     ) {
         return false;
@@ -118,55 +134,50 @@ async function ensureDatabaseConnection(
         return false;
     }
     if (selected === context.lostDatabase) {
-        return await replaceLostDatabase(context, selected, resumeReplication);
+        return await replaceLostDatabase(context, selected, attempt);
     }
     let readable: boolean;
     try {
         readable = await services.database.canReadCurrentDatabaseInfo();
     } catch (error) {
-        if (services.database.localDatabaseDirect !== selected) {
+        if (!attempt.isCurrent() || services.database.localDatabaseDirect !== selected) {
             return false;
         }
         log(error, LOG_LEVEL_VERBOSE);
         context.lostDatabase = selected;
-        return await replaceLostDatabase(context, selected, resumeReplication);
+        return await replaceLostDatabase(context, selected, attempt);
     }
-    if (!readable) {
+    if (!readable || !attempt.isCurrent()) {
         return false;
     }
+    if (attempt.databaseOnly) {
+        return true;
+    }
     if (context.paused) {
-        return await resumePendingWork(context, resumeReplication);
+        return await resumePendingWork(context, attempt);
     }
     // A failed transaction can settle while its connection remains usable. Publish that
     // availability so retained work can use its existing allowance without replacing the Pouch.
-    if (isHostActive() && !(await services.databaseEvents.onAfterDatabaseRecovery())) {
-        return reportFailure(context);
+    if (context.isHostActive() && !(await services.databaseEvents.onAfterDatabaseRecovery())) {
+        return attempt.isCurrent() && reportFailure(context);
     }
-    return true;
+    return attempt.isCurrent();
 }
 
 /** Pause and drain only a failed owned connection before its existing serialised replacement. */
 async function replaceLostDatabase(
     context: DatabaseConnectionRecoveryContext,
     selected: LiveSyncLocalDB,
-    resumeReplication: boolean
+    attempt: RecoveryAttempt
 ): Promise<boolean> {
     const { services } = context;
     // Invalidate readiness without clearing application readiness: foreground events still need to run.
     selected.isReady = false;
     selected.stopReads();
-    context.paused = true;
-    const dispatchedWork = context.dispatch.pauseDispatch();
-    const suspended = await services.appLifecycle.onSuspending();
-    const retired = await services.replicator.onCloseActiveReplication();
-    await dispatchedWork;
-    if (context.stopping) {
+    if (!attempt.databaseOnly && !(await pauseForReplacement(context, attempt))) {
         return false;
     }
-    if (!suspended || !retired) {
-        return reportFailure(context);
-    }
-    if (!context.isHostActive()) {
+    if (!attempt.isCurrent() || !context.isHostActive()) {
         return false;
     }
     if (context.attemptedSinceResume) {
@@ -174,11 +185,12 @@ async function replaceLostDatabase(
     }
     context.attemptedSinceResume = true;
 
-    const reopened = await services.database.reopenDatabase(selected, {
-        databaseEvents: services.databaseEvents,
-        replicator: services.replicator,
-    });
-    if (context.stopping) {
+    const reopened = await services.database.reopenDatabase(
+        selected,
+        { databaseEvents: services.databaseEvents, replicator: services.replicator },
+        { prepareForRecovery: !attempt.databaseOnly, isCurrent: attempt.isCurrent }
+    );
+    if (!attempt.isCurrent()) {
         return false;
     }
     if (!reopened) {
@@ -187,23 +199,47 @@ async function replaceLostDatabase(
             services.database.localDatabaseDirect !== selected &&
             (await services.database.canReadCurrentDatabaseInfo())
         ) {
-            return await resumePendingWork(context, resumeReplication);
+            return await resumePendingWork(context, attempt);
         }
-        return reportFailure(context);
+        return attempt.isCurrent() && reportFailure(context);
     }
-    return await resumePendingWork(context, resumeReplication);
+    return await resumePendingWork(context, attempt);
+}
+
+async function pauseForReplacement(context: DatabaseConnectionRecoveryContext, attempt: RecoveryAttempt) {
+    const { appLifecycle, replicator } = context.services;
+    context.paused = true;
+    const dispatchedWork = context.dispatch.pauseDispatch();
+    if (holdsDatabaseWhenHidden(context.services)) {
+        context.services.context.events.emitEvent(EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED, attempt.selection);
+    }
+    const suspended = await appLifecycle.onSuspending();
+    const retired = attempt.isCurrent() && (await replicator.onCloseActiveReplication());
+    await dispatchedWork;
+    if (!attempt.isCurrent()) {
+        return false;
+    }
+    return (suspended && retired) || reportFailure(context);
 }
 
 /** Share an in-flight inspection and recovery attempt between simultaneous error and resume signals. */
 export function requestDatabaseConnectionRecovery(
     context: DatabaseConnectionRecoveryContext,
-    resumeReplication: boolean
+    resumeReplication: boolean,
+    isCurrentUseCheck?: () => boolean
 ): Promise<boolean> {
     if (context.running) {
         return context.running;
     }
-    const operation = ensureDatabaseConnection(context, resumeReplication).catch((error) =>
-        reportFailure(context, error)
+    const attempt: RecoveryAttempt = {
+        selection: context.services.database.readiness.capture(),
+        resumeReplication,
+        // Start-up flushes file events after its first Vault scan. That scan needs only the physical connection here.
+        databaseOnly: isCurrentUseCheck !== undefined && !context.services.appLifecycle.isReady(),
+        isCurrent: () => !context.stopping && (isCurrentUseCheck?.() ?? true),
+    };
+    const operation = ensureDatabaseConnection(context, attempt).catch(
+        (error) => attempt.isCurrent() && reportFailure(context, error)
     );
     context.running = operation;
     void operation.finally(() => {
@@ -214,13 +250,38 @@ export function requestDatabaseConnectionRecovery(
     return operation;
 }
 
-function handleBeforeDatabaseResume(context: DatabaseConnectionRecoveryContext): Promise<boolean> {
-    // The host invokes this once per hidden-to-visible transition, not for every focus event.
-    if (!context.running) {
-        context.attemptedSinceResume = false;
-        if (context.lostDatabase) {
-            context.recoveryFailed = false;
+function resetRecoveryAttempt(context: DatabaseConnectionRecoveryContext): void {
+    context.attemptedSinceResume = false;
+    // Retry a lost connection on the next foreground. A failure replaying retained work still requires a restart.
+    if (context.lostDatabase) {
+        context.recoveryFailed = false;
+    }
+}
+
+function requestDatabaseUseCheck(context: DatabaseConnectionRecoveryContext, source: "foreground" | "operation") {
+    return context.services.database.readiness.resume(async (isCurrent) => {
+        // A later foreground may need its own probe while obsolete recovery is still draining.
+        // Let that work settle before sharing connection replacement or dispatch state again.
+        if (context.running) {
+            await context.running;
         }
+        const isCurrentForeground = () => isCurrent() && context.isHostActive();
+        if (context.stopping || !isCurrentForeground()) {
+            return false;
+        }
+        if (source === "foreground") {
+            resetRecoveryAttempt(context);
+        }
+        return await requestDatabaseConnectionRecovery(context, source === "operation", isCurrentForeground);
+    });
+}
+
+function handleBeforeDatabaseResume(context: DatabaseConnectionRecoveryContext): Promise<boolean> {
+    if (holdsDatabaseWhenHidden(context.services)) {
+        return requestDatabaseUseCheck(context, "foreground");
+    }
+    if (!context.running) {
+        resetRecoveryAttempt(context);
     }
     return requestDatabaseConnectionRecovery(context, false);
 }
@@ -232,11 +293,21 @@ async function handleLocalDatabaseError(
     if (context.stopping || selected !== context.services.database.localDatabaseDirect) {
         return true;
     }
+    if (holdsDatabaseWhenHidden(context.services)) {
+        if (!context.isHostActive()) {
+            context.services.database.readiness.hold();
+            return false;
+        }
+        return await requestDatabaseUseCheck(context, "operation");
+    }
     return await requestDatabaseConnectionRecovery(context, true);
 }
 
 function handleBeforeUnload(context: DatabaseConnectionRecoveryContext): Promise<boolean> {
     context.stopping = true;
+    if (holdsDatabaseWhenHidden(context.services)) {
+        context.services.database.readiness.stop();
+    }
     // Existing shutdown flush must be allowed to settle and retain failed operations.
     if (context.paused) {
         context.dispatch.resumeDispatch();

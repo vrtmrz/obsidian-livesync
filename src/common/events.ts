@@ -1,4 +1,5 @@
 import { createLiveSyncEventHub } from "@vrtmrz/livesync-commonlib/context";
+import type { DatabaseUse } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
 // import type ObsidianLiveSyncPlugin from "../main";
 
 export const EVENT_PLUGIN_LOADED = "plugin-loaded";
@@ -9,6 +10,8 @@ export const EVENT_VAULT_REFLECTION_FAILED = "vault-reflection-failed";
 /** Device-local SyncGuard preferences changed without changing replication settings. */
 export const EVENT_SYNC_GUARD_PREFERENCES_CHANGED = "sync-guard-preferences-changed";
 export const EVENT_LEAF_ACTIVE_CHANGED = "leaf-active-changed";
+/** The database selection whose recovery is suspending the application. */
+export const EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED = "database-recovery-suspension-requested";
 
 export const EVENT_REQUEST_OPEN_SETTINGS = "request-open-settings";
 export const EVENT_REQUEST_OPEN_SETUP_URI = "request-open-setup-uri";
@@ -34,6 +37,7 @@ declare global {
         [EVENT_PLUGIN_UNLOADED]: undefined;
         [EVENT_VAULT_REFLECTION_FAILED]: undefined;
         [EVENT_SYNC_GUARD_PREFERENCES_CHANGED]: undefined;
+        [EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED]: DatabaseUse;
         [EVENT_REQUEST_OPEN_PLUGIN_SYNC_DIALOG]: undefined;
         [EVENT_REQUEST_OPEN_SETTINGS]: undefined;
         [EVENT_REQUEST_RELOAD_SETTING_TAB]: undefined;
