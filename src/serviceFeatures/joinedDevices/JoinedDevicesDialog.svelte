@@ -360,7 +360,7 @@
                                     {#if view.coordinatedGc.self.rejoin === "eligible"}
                                         <p>
                                             {translate(
-                                                "This database has applied the current GC generation. You can rejoin with the same device ID."
+                                                "This database has applied the current GC generation. The remote must also verify this device's previous Summary Head before allowing the same device ID to rejoin."
                                             )}
                                         </p>
                                         {#if confirmingAction?.kind === "rejoin"}
@@ -398,6 +398,15 @@
                                                 </button>
                                             </div>
                                         {/if}
+                                        <details>
+                                            <summary>{translate("If this device cannot rejoin")}</summary>
+                                            <p>
+                                                {translate(
+                                                    "When the remote is reachable, refresh and try again. If this device still cannot rejoin, you can use Fetch."
+                                                )}
+                                            </p>
+                                            {@render freshFetchGuidance()}
+                                        </details>
                                     {:else}
                                         {@render freshFetchGuidance()}
                                     {/if}

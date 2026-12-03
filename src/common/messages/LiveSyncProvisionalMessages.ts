@@ -223,8 +223,11 @@ export const liveSyncProvisionalEnglishMessages = {
         "Coordinated GC holds the remote lock. Refresh after it finishes to change device membership.",
     "This device has been removed from this remote. Ordinary synchronisation is paused.":
         "This device has been removed from this remote. Ordinary synchronisation is paused.",
-    "This database has applied the current GC generation. You can rejoin with the same device ID.":
-        "This database has applied the current GC generation. You can rejoin with the same device ID.",
+    "This database has applied the current GC generation. The remote must also verify this device's previous Summary Head before allowing the same device ID to rejoin.":
+        "This database has applied the current GC generation. The remote must also verify this device's previous Summary Head before allowing the same device ID to rejoin.",
+    "If this device cannot rejoin": "If this device cannot rejoin",
+    "When the remote is reachable, refresh and try again. If this device still cannot rejoin, you can use Fetch.":
+        "When the remote is reachable, refresh and try again. If this device still cannot rejoin, you can use Fetch.",
     "Before resetting, please save and open a copy of any files or conflict versions kept only on this device.":
         "Before resetting, please save and open a copy of any files or conflict versions kept only on this device.",
     "This local database has no verified membership for the current GC generation.":

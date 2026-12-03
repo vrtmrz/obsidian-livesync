@@ -287,7 +287,7 @@ On a CouchDB remote with Coordinated GC enabled, choose **… → Remove from th
 
 Forgetting an enrolled device's record leaves its GC membership in place. Its ID remains visible in **Review devices**, so you can still select **Remove from this remote…** if the device has been retired.
 
-On the returning device, open **Review devices**. If its original local database has applied the current GC generation, **Rejoin this remote…** lets it synchronise queued edits with the same device ID. If the generation advanced or the database identity cannot be verified, please save and open a copy of any files or conflict versions kept only on that device before using **Reset Synchronisation on This Device**. See [Choosing the authoritative copy](recovery.md#first-choose-the-authoritative-copy).
+On the returning device, open **Review devices**. Choose **Rejoin this remote…** to synchronise queued edits with the same device ID. This requires the original local database to have applied the current GC generation and the remote to verify the device's previous Device Sync Summary. If the remote is unavailable, refresh and try again when it is reachable. If the generation has advanced or the database or its previous summary still cannot be verified, please save and open a copy of any files or conflict versions kept only on that device before using **Reset Synchronisation on This Device**. See [Choosing the authoritative copy](recovery.md#first-choose-the-authoritative-copy).
 
 New devices join the current GC generation after Fetch finishes and the Vault scan succeeds. The same rule applies when a returning device fetches into a fresh local database. If the scan reports a file error, resolve it and complete Fetch before resuming ordinary synchronisation.
 
