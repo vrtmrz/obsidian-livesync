@@ -31,74 +31,38 @@ vi.mock("@/deps.ts", () => {
         }
     }
 
-    class Dropdown {
-        readonly kind = "dropdown";
-        readonly options = new Map<string, string>();
-        value = "";
-        disabled = false;
-        handler?: (value: string) => void;
-
-        addOption(value: string, label: string) {
-            this.options.set(value, label);
-            return this;
-        }
+    class TextComponent {
+        readonly inputEl = {
+            valueAsNumber: NaN,
+            value: "",
+            setAttribute: vi.fn(),
+            setAttr: vi.fn(),
+            toggleClass: vi.fn(),
+            addEventListener: (_event: string, handler: () => void) => {
+                this.commit = handler;
+            },
+        };
+        commit?: () => void;
 
         setValue(value: string) {
-            this.value = value;
-            return this;
+            this.inputEl.value = value;
         }
 
-        setDisabled(disabled: boolean) {
-            this.disabled = disabled;
-            return this;
-        }
-
-        onChange(handler: (value: string) => void) {
-            this.handler = handler;
-            return this;
+        type(value: string) {
+            this.inputEl.value = value;
+            this.inputEl.valueAsNumber = value === "" ? NaN : Number(value);
         }
 
         change(value: string) {
-            this.value = value;
-            this.handler?.(value);
-        }
-    }
-
-    class Text {
-        readonly kind = "text";
-        value = "";
-        disabled = false;
-        readonly inputEl = {
-            type: "text",
-            min: "",
-            step: "",
-            valueAsNumber: Number.NaN,
-            changeListeners: [] as (() => void)[],
-            addEventListener: (event: string, handler: () => void) => {
-                if (event === "change") this.inputEl.changeListeners.push(handler);
-            },
-        };
-
-        setValue(value: string) {
-            this.value = value;
-            this.inputEl.valueAsNumber = Number(value);
-            return this;
-        }
-
-        setDisabled(disabled: boolean) {
-            this.disabled = disabled;
-            return this;
-        }
-
-        change(value: number) {
-            this.value = String(value);
-            this.inputEl.valueAsNumber = value;
-            this.inputEl.changeListeners.forEach((handler) => handler());
+            this.type(value);
+            this.commit?.();
         }
     }
 
     class Setting {
         readonly row: SettingRow;
+        readonly settingEl = { toggleClass: vi.fn() };
+        setTooltip = vi.fn();
 
         constructor(_parent: HTMLElement) {
             this.row = { name: "", desc: "" };
@@ -122,56 +86,34 @@ vi.mock("@/deps.ts", () => {
             return this;
         }
 
-        addDropdown(callback: (component: Dropdown) => void) {
-            const component = new Dropdown();
-            this.row.control = component;
-            callback(component);
-            return this;
-        }
-
-        addText(callback: (component: Text) => void) {
-            const component = new Text();
+        addText(callback: (component: TextComponent) => void) {
+            const component = new TextComponent();
             this.row.control = component;
             callback(component);
             return this;
         }
     }
 
-    return { Setting };
+    return { Setting, TextComponent };
 });
 
-vi.mock("@/common/translation", () => ({ $msg: (message: string) => message }));
+vi.mock("@/common/translation", () => ({
+    $msg: (message: string) => message,
+    translateLiveSyncMessage: (message: string) => message,
+}));
 vi.mock("@vrtmrz/livesync-commonlib/compat/common/logger", () => ({
     LOG_LEVEL_NOTICE: 3,
     Logger: (message: string) => settingsHarness.notices.push(message),
 }));
 
-import type { DeviceSyncPreparationView } from "@/serviceFeatures/coordinatedGC";
-import { showCoordinatedGcDeviceSettings } from "./coordinatedGcDeviceSettings.ts";
+import { showCoordinatedGcBackgroundSetting } from "./coordinatedGcDeviceSettings.ts";
+import { LiveSyncSetting } from "./LiveSyncSetting.ts";
 
 type ToggleControl = { kind: "toggle"; value: boolean; disabled: boolean; change(value: boolean): void };
-type DropdownControl = {
-    kind: "dropdown";
-    options: Map<string, string>;
-    value: string;
-    disabled: boolean;
-    change(value: string): void;
-};
-type TextControl = {
-    kind: "text";
-    value: string;
-    disabled: boolean;
-    inputEl: { min: string; step: string };
-    change(value: number): void;
-};
-
 function createPreparation() {
     return {
         getBackgroundPreparationEnabled: vi.fn(() => Promise.resolve(true)),
         setBackgroundPreparationEnabled: vi.fn((_enabled: boolean) => Promise.resolve()),
-        getHistoryPinSettings: vi.fn(() => Promise.resolve({ intervalMinutes: 60 as const, maxPins: 24 })),
-        setHistoryPinSettings: vi.fn((_settings: { intervalMinutes?: 10 | 60; maxPins?: number }) => Promise.resolve()),
-        clearHistoryPins: vi.fn(() => Promise.resolve()),
     };
 }
 
@@ -198,68 +140,45 @@ function deferred<T>() {
     return { promise, resolve, reject };
 }
 
-describe("Coordinated GC device settings", () => {
+describe("Coordinated GC background setting", () => {
     beforeEach(() => {
         settingsHarness.rows.length = 0;
         settingsHarness.notices.length = 0;
         vi.clearAllMocks();
     });
 
-    it("loads local defaults and renders only the selected device settings", async () => {
+    it("loads the local background preparation setting without writing it", async () => {
         const preparation = createPreparation();
-        showCoordinatedGcDeviceSettings({} as HTMLElement, preparation as unknown as DeviceSyncPreparationView, true);
+        showCoordinatedGcBackgroundSetting({} as HTMLElement, preparation);
 
         expect(settingsHarness.rows.map(({ name }) => name)).toEqual([
             "Prepare for garbage collection in the background",
-            "History Pin interval",
-            "Maximum history Pins on this device",
         ]);
         expect(preparation.setBackgroundPreparationEnabled).not.toHaveBeenCalled();
-        expect(preparation.setHistoryPinSettings).not.toHaveBeenCalled();
-        expect(preparation.clearHistoryPins).not.toHaveBeenCalled();
 
         await flushAsyncUi();
 
         expect(preparation.getBackgroundPreparationEnabled).toHaveBeenCalledOnce();
-        expect(preparation.getHistoryPinSettings).toHaveBeenCalledOnce();
         expect((row("Prepare for garbage collection in the background").control as ToggleControl).value).toBe(true);
-        expect((row("History Pin interval").control as DropdownControl).value).toBe("60");
-        const maximum = row("Maximum history Pins on this device").control as TextControl;
-        expect(maximum.value).toBe("24");
-        expect(maximum.inputEl).toMatchObject({ min: "1", step: "1" });
         expect(settingsHarness.notices).toEqual([]);
     });
 
     it("keeps the background control unavailable when its local preference cannot be read", async () => {
         const preparation = createPreparation();
         preparation.getBackgroundPreparationEnabled.mockRejectedValueOnce(new Error("local read failed"));
-        showCoordinatedGcDeviceSettings({} as HTMLElement, preparation as unknown as DeviceSyncPreparationView, true);
+        showCoordinatedGcBackgroundSetting({} as HTMLElement, preparation);
 
         await flushAsyncUi();
 
         expect(settingsHarness.notices).toEqual(["Could not read the background garbage collection preference."]);
         expect((row("Prepare for garbage collection in the background").control as ToggleControl).disabled).toBe(true);
-        expect((row("History Pin interval").control as DropdownControl).disabled).toBe(false);
-        expect((row("Maximum history Pins on this device").control as TextControl).disabled).toBe(false);
-    });
-
-    it("keeps Pin controls unavailable when their local settings cannot be read", async () => {
-        const preparation = createPreparation();
-        preparation.getHistoryPinSettings.mockRejectedValueOnce(new Error("local read failed"));
-        showCoordinatedGcDeviceSettings({} as HTMLElement, preparation as unknown as DeviceSyncPreparationView, false);
-
-        await flushAsyncUi();
-
-        expect(settingsHarness.notices).toEqual(["Could not read this device's history Pin settings."]);
-        expect((row("Prepare for garbage collection in the background").control as ToggleControl).disabled).toBe(false);
-        expect((row("History Pin interval").control as DropdownControl).disabled).toBe(true);
     });
 
     it("restores a failed background update and disables the control while saving", async () => {
         const preparation = createPreparation();
         const pendingWrite = deferred<void>();
         preparation.setBackgroundPreparationEnabled.mockReturnValueOnce(pendingWrite.promise);
-        showCoordinatedGcDeviceSettings({} as HTMLElement, preparation as unknown as DeviceSyncPreparationView, false);
+        showCoordinatedGcBackgroundSetting({} as HTMLElement, preparation);
         await flushAsyncUi();
 
         const toggle = row("Prepare for garbage collection in the background").control as ToggleControl;
@@ -275,38 +194,42 @@ describe("Coordinated GC device settings", () => {
         expect(toggle.disabled).toBe(false);
         expect(settingsHarness.notices).toEqual(["Could not save the background garbage collection preference."]);
     });
+});
 
-    it("retains Pin limits, rejects invalid maximums, and restores a failed interval update", async () => {
-        const preparation = createPreparation();
-        const pendingWrite = deferred<void>();
-        showCoordinatedGcDeviceSettings({} as HTMLElement, preparation as unknown as DeviceSyncPreparationView, true);
-        await flushAsyncUi();
-
-        const maximum = row("Maximum history Pins on this device").control as TextControl;
-        maximum.change(0);
-        await flushAsyncUi();
-        expect(preparation.setHistoryPinSettings).not.toHaveBeenCalled();
-        expect(maximum.value).toBe("24");
-
-        maximum.change(40);
-        expect(maximum.disabled).toBe(true);
-        await flushAsyncUi();
-        expect(preparation.setHistoryPinSettings).toHaveBeenCalledWith({ maxPins: 40 });
-        expect(maximum.value).toBe("40");
-        expect(maximum.disabled).toBe(false);
-
-        preparation.setHistoryPinSettings.mockReturnValueOnce(pendingWrite.promise);
-        const interval = row("History Pin interval").control as DropdownControl;
-        interval.change("10");
-        expect(interval.disabled).toBe(true);
-        await flushAsyncUi();
-        expect(preparation.setHistoryPinSettings).toHaveBeenCalledWith({ intervalMinutes: 10 });
-
-        pendingWrite.reject(new Error("local write failed"));
-        await flushAsyncUi();
-
-        expect(interval.value).toBe("60");
-        expect(interval.disabled).toBe(false);
-        expect(settingsHarness.notices).toEqual(["Could not update this device's history Pins."]);
+it("wires the advanced Pin count and saves only non-negative safe integers", async () => {
+    const editingSettings = { gcHistoryPinMaxCount: 32 };
+    const saveSettings = vi.fn(async () => {});
+    LiveSyncSetting.env = {
+        settingComponents: [],
+        editingSettings,
+        saveSettings,
+        requestUpdate: vi.fn(),
+    } as unknown as typeof LiveSyncSetting.env;
+    const setting = new LiveSyncSetting({} as HTMLElement).autoWireNumeric("gcHistoryPinMaxCount", {
+        clampMin: 0,
+        clampMax: Number.MAX_SAFE_INTEGER,
+        safeInteger: true,
     });
+    const count = row("Maximum history Pins on this device").control as {
+        change(value: string): void;
+        type(value: string): void;
+        inputEl: { setAttribute: ReturnType<typeof vi.fn>; value: string };
+    };
+    expect(setting.settingEl.toggleClass).toHaveBeenCalledWith("sls-setting-advanced", true);
+    expect(count.inputEl.value).toBe("32");
+    expect(count.inputEl.setAttribute).toHaveBeenCalledWith("min", "0");
+    expect(count.inputEl.setAttribute).toHaveBeenCalledWith("step", "1");
+
+    for (const invalid of ["", "-1", "1.5", "9007199254740992"]) {
+        count.change(invalid);
+    }
+    expect(saveSettings).not.toHaveBeenCalled();
+    expect(editingSettings.gcHistoryPinMaxCount).toBe(32);
+
+    count.type("0");
+    expect(saveSettings).not.toHaveBeenCalled();
+    count.change("0");
+    await flushAsyncUi();
+    expect(saveSettings).toHaveBeenCalledExactlyOnceWith(["gcHistoryPinMaxCount"]);
+    expect(editingSettings.gcHistoryPinMaxCount).toBe(0);
 });

@@ -155,7 +155,7 @@ export class LiveSyncSetting extends Setting {
     }
     autoWireNumeric(
         key: AllNumericItemKey,
-        opt: AutoWireOption & { clampMin?: number; clampMax?: number; acceptZero?: boolean }
+        opt: AutoWireOption & { clampMin?: number; clampMax?: number; acceptZero?: boolean; safeInteger?: boolean }
     ) {
         const conf = this.autoWireSetting(key, opt);
         this.addText((text) => {
@@ -166,6 +166,9 @@ export class LiveSyncSetting extends Setting {
             if (opt.clampMax !== undefined) {
                 text.inputEl.setAttribute("max", `${opt.clampMax}`);
             }
+            if (opt.safeInteger) {
+                text.inputEl.setAttribute("step", "1");
+            }
             let lastError = false;
             const setValue = onlyWhenChanged((value: string) => {
                 text.setValue(value);
@@ -174,11 +177,8 @@ export class LiveSyncSetting extends Setting {
                 if (!lastError) setValue(`${LiveSyncSetting.env.editingSettings[key]}`);
             };
             this.invalidateValue();
-            text.onChange(async (TextValue) => {
-                const parsedValue = Number(TextValue);
-                const value = parsedValue;
-                let hasError = false;
-                if (isNaN(value)) hasError = true;
+            const saveValue = async (value: number) => {
+                let hasError = opt.safeInteger ? !Number.isSafeInteger(value) : isNaN(value);
                 if (opt.clampMax !== undefined && opt.clampMax < value) hasError = true;
                 if (opt.clampMin !== undefined && opt.clampMin > value) {
                     if (opt.acceptZero && value == 0) {
@@ -203,8 +203,15 @@ export class LiveSyncSetting extends Setting {
                     lastError = true;
                     return false;
                 }
-            });
+            };
             text.inputEl.setAttr("type", "number");
+            if (opt.safeInteger) {
+                text.inputEl.addEventListener("change", () => {
+                    void saveValue(text.inputEl.valueAsNumber);
+                });
+            } else {
+                text.onChange((input) => saveValue(Number(input)));
+            }
             this.autoWireComponent(this.autoWiredComponent, conf, opt);
         });
         return this;

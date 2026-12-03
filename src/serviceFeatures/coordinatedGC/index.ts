@@ -87,8 +87,6 @@ export interface DeviceSyncPreparationView {
     readonly management: import("./managementView").CoordinatedGcManagementView;
     getBackgroundPreparationEnabled(): Promise<boolean>;
     setBackgroundPreparationEnabled(enabled: boolean): Promise<void>;
-    getHistoryPinSettings(): Promise<HistoryPinSettings>;
-    setHistoryPinSettings(settings: Partial<HistoryPinSettings>): Promise<void>;
     clearHistoryPins(): Promise<void>;
     getPrepared(): PreparedDeviceObservations | undefined;
     /** Apply the admitted publication floor to that device's latest observation. */
@@ -170,6 +168,7 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
     const preferenceAccess = Semaphore(1);
     let preference: { suffix: string; enabled: boolean } | undefined;
     let readingPreferenceFor: string | undefined;
+    let savedPinSettings: HistoryPinSettings | undefined;
     let session: Session | undefined;
     let timer: ReturnType<typeof cancelableDelay> | undefined;
     let running = false;
@@ -216,9 +215,7 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         };
     }
 
-    const historyPins = createHistoryPinService(services.keyValueDB, services.config, () =>
-        services.setting.currentSettings()
-    );
+    const historyPins = createHistoryPinService(services.keyValueDB, () => services.setting.currentSettings());
     const summaries = createDeviceSummaryExchange(
         getPrepared,
         () => services.setting.currentSettings(),
@@ -619,9 +616,22 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         return true;
     });
     services.setting.onSettingChanged.addHandler(() => {
+        savedPinSettings = historyPins.readSettings();
         summaries.retire();
         historyPins.retire();
         return requestAndContinue();
+    });
+    services.setting.onSettingSaved.addHandler(() => {
+        const previous = savedPinSettings;
+        const current = historyPins.readSettings();
+        savedPinSettings = current;
+        if (previous?.intervalMinutes !== current.intervalMinutes || previous?.maxPins !== current.maxPins) {
+            request();
+            if (session?.background && continuous()) {
+                summaries.request();
+            }
+        }
+        return Promise.resolve(true);
     });
     const close = (owner: LiveSyncLocalDB) => {
         if (owner === session?.owner) {
@@ -891,11 +901,6 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
 
     return {
         management,
-        getHistoryPinSettings: historyPins.readSettings,
-        async setHistoryPinSettings(settings) {
-            await historyPins.setSettings(settings);
-            request();
-        },
         async clearHistoryPins() {
             const active = session;
             if (!active) throw new Error("The local database is unavailable for clearing history Pins.");

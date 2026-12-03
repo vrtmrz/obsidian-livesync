@@ -1,4 +1,4 @@
-import { type ObsidianLiveSyncSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import { DEFAULT_SETTINGS, type ObsidianLiveSyncSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import {
     EVENT_REQUEST_RELOAD_SETTING_TAB,
     EVENT_SETTING_SAVED,
@@ -119,6 +119,40 @@ export class ObsidianSettingService<T extends ObsidianServiceContext> extends Se
         };
         delete persisted.syncGuardEnabled;
         delete persisted.syncGuardMinimumFiles;
+        await this.seedHistoryPinSettings(persisted);
         return persisted as unknown as ObsidianLiveSyncSettings;
+    }
+
+    private async seedHistoryPinSettings(persisted: Record<string, unknown>): Promise<void> {
+        const missingInterval = !Object.prototype.hasOwnProperty.call(persisted, "gcHistoryPinIntervalMinutes");
+        const missingCount = !Object.prototype.hasOwnProperty.call(persisted, "gcHistoryPinMaxCount");
+        if ((!missingInterval && !missingCount) || Object.keys(persisted).length === 0) {
+            return;
+        }
+
+        // The scoped config store takes its suffix from the loaded settings. Use the stored suffix before defaults merge.
+        const storedSuffix = persisted.additionalSuffixOfDatabaseName;
+        const suffix =
+            typeof storedSuffix === "string" ? storedSuffix : DEFAULT_SETTINGS.additionalSuffixOfDatabaseName;
+        const key = `${this.APIService.getSystemVaultName()}-${suffix}-gc-history-pin-settings`;
+        const legacy = await this.deviceValues.getObject(key).catch((): undefined => undefined);
+        if (typeof legacy !== "object" || legacy === null || !("intervalMinutes" in legacy) || !("maxPins" in legacy)) {
+            return;
+        }
+        const { intervalMinutes, maxPins } = legacy;
+        if (
+            (intervalMinutes !== 10 && intervalMinutes !== 60) ||
+            typeof maxPins !== "number" ||
+            !Number.isSafeInteger(maxPins) ||
+            maxPins < 0
+        ) {
+            return;
+        }
+        if (missingInterval) {
+            persisted.gcHistoryPinIntervalMinutes = intervalMinutes;
+        }
+        if (missingCount) {
+            persisted.gcHistoryPinMaxCount = maxPins;
+        }
     }
 }

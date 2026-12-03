@@ -16,7 +16,7 @@ import { visibleOnly, type PageFunctions } from "./SettingPane";
 import { setButtonDestructiveState } from "./settingComponentStyles.ts";
 import CoordinatedGcDialog from "./CoordinatedGcDialog.svelte";
 import type { CoordinatedGcDialogOptions } from "./coordinatedGcDialog.ts";
-import { showCoordinatedGcDeviceSettings } from "./coordinatedGcDeviceSettings.ts";
+import { showCoordinatedGcBackgroundSetting } from "./coordinatedGcDeviceSettings.ts";
 
 export function paneMaintenance(
     this: ObsidianLiveSyncSettingTab,
@@ -279,7 +279,18 @@ export function paneMaintenance(
     void addPanel(paneEl, $msg("Coordinated garbage collection"), (e) => e, this.onlyOnCouchDB).then((paneEl) => {
         const preparation = this.plugin.deviceSyncPreparation;
         const preferencesEl = this.createEl(paneEl, "div");
-        showCoordinatedGcDeviceSettings(preferencesEl, preparation, this.editingSettings.useAdvancedMode);
+        showCoordinatedGcBackgroundSetting(preferencesEl, preparation);
+        new Setting(preferencesEl).autoWireNumericDropDown("gcHistoryPinIntervalMinutes", {
+            options: {
+                10: $msg("Standard (10 minutes)"),
+                60: $msg("Longer interval (1 hour)"),
+            },
+        });
+        new Setting(preferencesEl).autoWireNumeric("gcHistoryPinMaxCount", {
+            clampMin: 0,
+            clampMax: Number.MAX_SAFE_INTEGER,
+            safeInteger: true,
+        });
         new Setting(paneEl)
             .setName($msg("Review remote Chunks"))
             .setDesc($msg("Check the collection status and review unused Chunks. The review may transfer Chunk data."))

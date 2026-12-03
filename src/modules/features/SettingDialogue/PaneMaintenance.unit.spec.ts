@@ -18,6 +18,8 @@ const maintenanceHarness = vi.hoisted(() => ({
     }>,
     logger: vi.fn(),
     notice: vi.fn(),
+    numericSetting: vi.fn(),
+    numericDropdown: vi.fn(),
 }));
 
 vi.mock("@/common/events.ts", () => ({
@@ -96,6 +98,16 @@ vi.mock("./LiveSyncSetting.ts", () => ({
             return this;
         }
 
+        autoWireNumeric(key: string, options: unknown) {
+            maintenanceHarness.numericSetting(key, options);
+            return this;
+        }
+
+        autoWireNumericDropDown(key: string, options: unknown) {
+            maintenanceHarness.numericDropdown(key, options);
+            return this;
+        }
+
         addButton(callback: (button: this) => void) {
             const component = {
                 text: "",
@@ -170,7 +182,7 @@ vi.mock("./LiveSyncSetting.ts", () => ({
     },
 }));
 vi.mock("./CoordinatedGcDialog.svelte", () => ({ default: vi.fn() }));
-vi.mock("./coordinatedGcDeviceSettings.ts", () => ({ showCoordinatedGcDeviceSettings: vi.fn(async () => {}) }));
+vi.mock("./coordinatedGcDeviceSettings.ts", () => ({ showCoordinatedGcBackgroundSetting: vi.fn() }));
 vi.mock("./SettingPane", () => ({
     visibleOnly: vi.fn(() => vi.fn()),
 }));
@@ -181,7 +193,7 @@ vi.mock("./settingComponentStyles.ts", () => ({
 import { LiveSyncJournalReplicator } from "@vrtmrz/livesync-commonlib/compat/replication/journal/LiveSyncJournalReplicator";
 import CoordinatedGcDialog from "./CoordinatedGcDialog.svelte";
 import type { CoordinatedGcDialogOptions } from "./coordinatedGcDialog.ts";
-import { showCoordinatedGcDeviceSettings } from "./coordinatedGcDeviceSettings.ts";
+import { showCoordinatedGcBackgroundSetting } from "./coordinatedGcDeviceSettings.ts";
 import { paneMaintenance } from "./PaneMaintenance.ts";
 
 afterEach(() => {
@@ -238,7 +250,7 @@ function createSyncingPane(replicator: unknown, askYesNoDialog: AskYesNoDialog =
 }
 
 describe("paneMaintenance", () => {
-    it("wires device preferences and defers remote inspection to the management dialogue", async () => {
+    it("wires Pin and background preferences and defers remote inspection to the management dialogue", async () => {
         const management = { readStatus: vi.fn(), review: vi.fn(), run: vi.fn(), enrol: vi.fn() };
         const preparation = { management, clearHistoryPins: vi.fn() };
         const open = vi
@@ -269,7 +281,15 @@ describe("paneMaintenance", () => {
             expect.any(Function),
             host.onlyOnCouchDB
         );
-        expect(showCoordinatedGcDeviceSettings).toHaveBeenCalledExactlyOnceWith(preferencesEl, preparation, true);
+        expect(showCoordinatedGcBackgroundSetting).toHaveBeenCalledExactlyOnceWith(preferencesEl, preparation);
+        expect(maintenanceHarness.numericDropdown).toHaveBeenCalledExactlyOnceWith("gcHistoryPinIntervalMinutes", {
+            options: { 10: "Standard (10 minutes)", 60: "Longer interval (1 hour)" },
+        });
+        expect(maintenanceHarness.numericSetting).toHaveBeenCalledExactlyOnceWith("gcHistoryPinMaxCount", {
+            clampMin: 0,
+            clampMax: Number.MAX_SAFE_INTEGER,
+            safeInteger: true,
+        });
         expect(open).not.toHaveBeenCalled();
         expect(management.readStatus).not.toHaveBeenCalled();
         expect(management.review).not.toHaveBeenCalled();

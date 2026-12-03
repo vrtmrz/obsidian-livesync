@@ -1,4 +1,5 @@
 import { computeFileContentHash } from "@vrtmrz/livesync-commonlib/hashing";
+import { DEFAULT_SETTINGS } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { DeviceSyncSummaryEvidence } from "@vrtmrz/livesync-commonlib/replication";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
 import type { PreparedDeviceObservations } from "./index";
@@ -40,8 +41,8 @@ export interface HistoryPinStore {
 }
 
 export const DEFAULT_HISTORY_PIN_SETTINGS: Readonly<HistoryPinSettings> = {
-    intervalMinutes: 10,
-    maxPins: 32,
+    intervalMinutes: DEFAULT_SETTINGS.gcHistoryPinIntervalMinutes,
+    maxPins: DEFAULT_SETTINGS.gcHistoryPinMaxCount,
 };
 export const HISTORY_PIN_MAX_AGE_MS = 32 * 24 * 60 * 60 * 1000;
 

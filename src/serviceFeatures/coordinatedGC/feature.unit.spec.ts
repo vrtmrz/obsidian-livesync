@@ -77,6 +77,7 @@ async function setup(adapter = "idb", config = new MemoryValueStore()) {
     const setting = {
         currentSettings: () => settings,
         onSettingChanged: handlers<ISettingService>().bailFirstFailure("onSettingChanged"),
+        onSettingSaved: handlers<ISettingService>().bailFirstFailure("onSettingSaved"),
     };
     const replication = {
         onCheckReplicationReady: handlers<IReplicationService>().bailFirstFailure("onCheckReplicationReady"),
@@ -647,12 +648,69 @@ describe("Coordinated GC observation preparation", () => {
             await vi.waitFor(async () => expect((await readHistoryPins(remote, binding, Date.now()))?.length).toBe(2), {
                 timeout: 4000,
             });
-            expect(await feature.getHistoryPinSettings()).toEqual({ intervalMinutes: 10, maxPins: 32 });
-            await feature.setHistoryPinSettings({ intervalMinutes: 60 });
-            expect(await feature.getHistoryPinSettings()).toEqual({ intervalMinutes: 60, maxPins: 32 });
         } finally {
             clock.mockRestore();
         }
+    });
+
+    it("uses current LiveSync Pin preferences at each exchange", async () => {
+        const { settings, db, services, feature } = await setup();
+        settings.couchDB_URI = "https://couchdb.invalid";
+        settings.couchDB_DBNAME = "pin-test";
+        settings.gcHistoryPinIntervalMinutes = 60;
+        const { remote, resource, dispose } = setupSummaryRemote();
+        remote.readAgreementAuthority = async () => ({ revision: null, deviceIds: remote.deviceIds });
+        services.replicator.createRemoteResource.mockResolvedValue(resource);
+        const file = { _id: "f:pin-settings.md", type: "plain" };
+        const path = "pin-settings.md" as FilePathWithPrefix;
+        const provenance = createFileReflectionProvenance(services.keyValueDB);
+        const first = await db.put({ ...file, children: ["h:first"] });
+        await provenance.set(path, { revision: first.rev });
+        await services.databaseEvents.onDatabaseHasReady();
+        const { databaseId } = await atPosition(feature, 1);
+        const binding = { deviceId: remote.deviceId, databaseId };
+        await services.replication.onCheckReplicationReady(false);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1));
+        expect(await readHistoryPins(remote, binding, Date.now())).toHaveLength(1);
+
+        const actualNow = Date.now.bind(Date);
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => actualNow() + 610_000);
+        onTestFinished(() => clock.mockRestore());
+        const edited = await db.put({ ...file, _rev: first.rev, children: ["h:edited"] });
+        await provenance.set(path, { revision: edited.rev });
+        await services.replication.onFiniteReplicationCompleted();
+        await atPosition(feature, 2);
+        await services.replication.onCheckReplicationReady(false);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(2));
+        expect(await readHistoryPins(remote, binding, Date.now())).toHaveLength(1);
+
+        settings.gcHistoryPinIntervalMinutes = 10;
+        await services.replication.onCheckReplicationReady(false);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(3));
+        expect(await readHistoryPins(remote, binding, Date.now())).toHaveLength(2);
+
+        settings.gcHistoryPinMaxCount = -1;
+        await services.replication.onCheckReplicationReady(false);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(4));
+        expect(await readHistoryPins(remote, binding, Date.now())).toHaveLength(2);
+
+        const local = openHistoryPins(
+            services.keyValueDB,
+            JSON.stringify([databaseId, remote.remoteId, remote.deviceId])
+        );
+        settings.gcHistoryPinMaxCount = 0;
+        await services.setting.onSettingSaved(settings);
+        await vi.waitFor(async () => expect(await local.list(Date.now())).toEqual([]));
+        await services.replication.onCheckReplicationReady(false);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(5));
+        expect(await readHistoryPins(remote, binding, Date.now())).toEqual([]);
+        expect(await readDeviceSyncSummaries(remote)).toContainEqual(
+            expect.objectContaining({
+                status: "verified",
+                deviceId: remote.deviceId,
+                evidence: expect.objectContaining({ databaseId, through: 2 }),
+            })
+        );
     });
 
     it("admits Periodic sync while exchanging only confirmed anchors without reading their references", async () => {

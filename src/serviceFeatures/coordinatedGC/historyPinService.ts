@@ -1,13 +1,11 @@
 import { Semaphore, withSemaphore } from "octagonal-wheels/concurrency/semaphore";
-import type { RemoteDBSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import type { IConfigService } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
+import type { ObsidianLiveSyncSettings, RemoteDBSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { DeviceAgreementMember, DeviceSyncSummarySession } from "@vrtmrz/livesync-commonlib/replication";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
 import type { PreparedDeviceObservations } from "./index";
 import { DEFAULT_HISTORY_PIN_SETTINGS, openHistoryPins, type HistoryPin, type HistoryPinSettings } from "./historyPins";
 import { publishHistoryPins, readHistoryPins } from "./historyPinTransport";
 
-const PREFERENCE = "gc-history-pin-settings";
 type Binding = { remoteId: string; deviceId: string };
 
 function isBinding(value: unknown): value is Binding {
@@ -23,21 +21,11 @@ function isBinding(value: unknown): value is Binding {
     );
 }
 
-function validSettings(value: unknown): value is HistoryPinSettings {
-    return (
-        !!value &&
-        typeof value === "object" &&
-        "intervalMinutes" in value &&
-        (value.intervalMinutes === 10 || value.intervalMinutes === 60) &&
-        "maxPins" in value &&
-        typeof value.maxPins === "number" &&
-        Number.isSafeInteger(value.maxPins) &&
-        value.maxPins >= 0
-    );
-}
-
 /** An offline lookup hint. Only a current CouchDB session can select the owner used for publication. */
-function bindingKey(databaseId: string, settings: RemoteDBSettings): string | undefined {
+function bindingKey(
+    databaseId: string,
+    settings: Pick<RemoteDBSettings, "couchDB_URI" | "couchDB_DBNAME">
+): string | undefined {
     try {
         const endpoint = new URL(settings.couchDB_URI);
         return JSON.stringify([databaseId, endpoint.origin, endpoint.pathname, settings.couchDB_DBNAME]);
@@ -48,21 +36,25 @@ function bindingKey(databaseId: string, settings: RemoteDBSettings): string | un
 
 export function createHistoryPinService(
     storage: FileReflectionProvenanceStoreFactory,
-    config: IConfigService,
-    settings: () => RemoteDBSettings
+    settings: () => Pick<
+        ObsidianLiveSyncSettings,
+        "couchDB_URI" | "couchDB_DBNAME" | "gcHistoryPinIntervalMinutes" | "gcHistoryPinMaxCount"
+    >
 ) {
     const access = Semaphore(1);
     const bindings = storage.openSimpleStore<Binding>("gc-history-pin-bindings-v1");
-    let preference: HistoryPinSettings | undefined;
     let current: { key: string | undefined; scope: string; store: ReturnType<typeof openHistoryPins> } | undefined;
     let checkedDirectory: string | undefined;
 
-    async function readSettings(): Promise<HistoryPinSettings> {
-        if (!preference) {
-            const value = await config.getObject(PREFERENCE, {});
-            preference = validSettings(value) ? value : DEFAULT_HISTORY_PIN_SETTINGS;
-        }
-        return { ...preference };
+    function readSettings(): HistoryPinSettings {
+        const { gcHistoryPinIntervalMinutes: intervalMinutes, gcHistoryPinMaxCount: maxPins } = settings();
+        return {
+            intervalMinutes:
+                intervalMinutes === 10 || intervalMinutes === 60
+                    ? intervalMinutes
+                    : DEFAULT_HISTORY_PIN_SETTINGS.intervalMinutes,
+            maxPins: Number.isSafeInteger(maxPins) && maxPins >= 0 ? maxPins : DEFAULT_HISTORY_PIN_SETTINGS.maxPins,
+        };
     }
 
     async function ownerStore(databaseId: string, check: () => void, remote?: Binding) {
@@ -83,20 +75,14 @@ export function createHistoryPinService(
     }
 
     return {
-        readSettings: () => withSemaphore(access, readSettings),
-        setSettings(update: Partial<HistoryPinSettings>) {
-            return withSemaphore(access, async () => {
-                const value = { ...(await readSettings()), ...update };
-                if (!validSettings(value)) throw new Error("Invalid history Pin settings.");
-                await config.setObject(PREFERENCE, { intervalMinutes: value.intervalMinutes, maxPins: value.maxPins });
-                preference = { ...value };
-            });
-        },
+        readSettings,
         capture(view: PreparedDeviceObservations, check: () => void) {
             return withSemaphore(access, async () => {
                 check();
                 const owner = await ownerStore(view.databaseId, check);
-                if (owner) await owner.store.capture(view, await readSettings(), Date.now(), check);
+                if (owner) {
+                    await owner.store.capture(view, readSettings(), Date.now(), check);
+                }
             });
         },
         async exchange(session: DeviceSyncSummarySession, view: PreparedDeviceObservations, check: () => void) {
@@ -105,7 +91,7 @@ export function createHistoryPinService(
                 check();
                 const owner = await ownerStore(view.databaseId, check, session);
                 if (!owner) return;
-                await owner.store.capture(view, await readSettings(), now, check);
+                await owner.store.capture(view, readSettings(), now, check);
                 const directory = await owner.store.directory(now);
                 check();
                 const signature = JSON.stringify([owner.scope, directory.pins]);
@@ -154,7 +140,6 @@ export function createHistoryPinService(
         retire() {
             current = undefined;
             checkedDirectory = undefined;
-            preference = undefined;
         },
     };
 }

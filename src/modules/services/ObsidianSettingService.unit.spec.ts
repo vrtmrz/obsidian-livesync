@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createServiceContext } from "@vrtmrz/livesync-commonlib/context";
+import { createMarkdownSettings, mergeMarkdownSettings } from "@vrtmrz/livesync-commonlib/settings";
 import { DEFAULT_SETTINGS, type ObsidianLiveSyncSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { EVENT_SETTING_SAVED } from "@vrtmrz/livesync-commonlib/compat/events/coreEvents";
 import { EVENT_SYNC_GUARD_PREFERENCES_CHANGED } from "@/common/events.ts";
@@ -60,6 +61,96 @@ describe("normaliseObsidianSettingsData", () => {
         await expect(firstValues.getValue("first-vault-shared-key")).resolves.toBe("first config");
         await expect(secondValues.getValue("second-vault-shared-key")).resolves.toBe("second config");
     });
+});
+
+describe("history Pin settings", () => {
+    const legacyData: Partial<ObsidianLiveSyncSettings> = {
+        ...DEFAULT_SETTINGS,
+        isConfigured: true,
+        additionalSuffixOfDatabaseName: "history",
+    };
+    delete legacyData.gcHistoryPinIntervalMinutes;
+    delete legacyData.gcHistoryPinMaxCount;
+
+    it("compatibility: loads missing Pin preferences from the Vault and database's legacy device values", async () => {
+        const deviceValues = new MemoryValueStore();
+        const saveData = vi.fn(async (_data: unknown) => undefined);
+        await deviceValues.setObject("vault-history-gc-history-pin-settings", { intervalMinutes: 60, maxPins: 24 });
+        await deviceValues.setObject("vault--gc-history-pin-settings", { intervalMinutes: 10, maxPins: 7 });
+        const setting = createSettingService("vault", deviceValues, legacyData, saveData);
+
+        await setting.loadSettings();
+        expect(setting.currentSettings()).toMatchObject({ gcHistoryPinIntervalMinutes: 60, gcHistoryPinMaxCount: 24 });
+
+        await setting.saveSettingData();
+        expect(saveData.mock.lastCall?.[0]).toMatchObject({
+            gcHistoryPinIntervalMinutes: 60,
+            gcHistoryPinMaxCount: 24,
+        });
+    });
+
+    it("compatibility: seeds missing keys independently and preserves explicit default and zero values", async () => {
+        const deviceValues = new MemoryValueStore();
+        await deviceValues.setObject("vault-history-gc-history-pin-settings", { intervalMinutes: 60, maxPins: 24 });
+        const setting = createSettingService("vault", deviceValues, { ...legacyData, gcHistoryPinIntervalMinutes: 10 });
+        await setting.loadSettings();
+        expect(setting.currentSettings()).toMatchObject({ gcHistoryPinIntervalMinutes: 10, gcHistoryPinMaxCount: 24 });
+
+        const reloaded = createSettingService("vault", deviceValues, { ...legacyData, gcHistoryPinMaxCount: 0 });
+        await reloaded.loadSettings();
+        expect(reloaded.currentSettings()).toMatchObject({ gcHistoryPinIntervalMinutes: 60, gcHistoryPinMaxCount: 0 });
+    });
+
+    it("applies an explicitly shared interval and zero limit through Markdown settings", async () => {
+        const deviceValues = new MemoryValueStore();
+        await deviceValues.setObject("vault-history-gc-history-pin-settings", { intervalMinutes: 60, maxPins: 24 });
+        const setting = createSettingService("vault", deviceValues, legacyData);
+        await setting.loadSettings();
+
+        const incoming = createMarkdownSettings({
+            ...DEFAULT_SETTINGS,
+            gcHistoryPinIntervalMinutes: 10,
+            gcHistoryPinMaxCount: 0,
+        });
+        expect(incoming).toMatchObject({ gcHistoryPinIntervalMinutes: 10, gcHistoryPinMaxCount: 0 });
+
+        await setting.applyExternalSettings(mergeMarkdownSettings(incoming, setting.currentSettings()), true);
+
+        expect(setting.currentSettings()).toMatchObject({ gcHistoryPinIntervalMinutes: 10, gcHistoryPinMaxCount: 0 });
+    });
+
+    it("compatibility: leaves future-schema data unwritten on startup", async () => {
+        const deviceValues = new MemoryValueStore();
+        const saveData = vi.fn(async (_data: unknown) => undefined);
+        await deviceValues.setObject("vault-history-gc-history-pin-settings", { intervalMinutes: 60, maxPins: 24 });
+        const setting = createSettingService(
+            "vault",
+            deviceValues,
+            { ...legacyData, settingVersion: DEFAULT_SETTINGS.settingVersion + 1 },
+            saveData
+        );
+
+        await setting.loadSettings();
+
+        expect(setting.getSettingsMigrationState()?.isFromFutureSchema).toBe(true);
+        expect(saveData).not.toHaveBeenCalled();
+    });
+
+    it.each(["{invalid json", JSON.stringify({ intervalMinutes: 60, maxPins: -1 })])(
+        "compatibility: loads defaults when the legacy data is invalid (%s)",
+        async (legacyValue) => {
+            const deviceValues = new MemoryValueStore();
+            await deviceValues.setValue("vault-history-gc-history-pin-settings", legacyValue);
+            const setting = createSettingService("vault", deviceValues, legacyData);
+
+            await setting.loadSettings();
+
+            expect(setting.currentSettings()).toMatchObject({
+                gcHistoryPinIntervalMinutes: 10,
+                gcHistoryPinMaxCount: 32,
+            });
+        }
+    );
 });
 
 describe("SyncGuard device-local settings", () => {
