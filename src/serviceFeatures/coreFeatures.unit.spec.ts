@@ -29,6 +29,9 @@ describe("core feature composition", () => {
         const preparation = {
             getBackgroundPreparationEnabled: async () => true,
             setBackgroundPreparationEnabled: async () => {},
+            getHistoryPinSettings: async () => ({ intervalMinutes: 10 as const, maxPins: 32 }),
+            setHistoryPinSettings: async () => {},
+            clearHistoryPins: async () => {},
             getPrepared: () => undefined,
             getObservedSummaries: () => undefined,
             inspectRemoteCandidates: vi.fn(),

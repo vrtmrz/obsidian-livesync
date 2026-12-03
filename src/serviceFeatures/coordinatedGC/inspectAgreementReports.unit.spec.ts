@@ -234,6 +234,26 @@ describe("read-only agreement report inspection", () => {
                 projectableCandidateIds: ["h:discarded", "h:orphan"],
             },
         });
+        const readHistoryPins = vi.fn(async () => [
+            { sequence: 1, capturedAt: 1, anchors: [{ id: fileId, rev: "2-draft", chunkIds: ["h:discarded"] }] },
+        ]);
+        const withPin = await remote.inspect({ plannedCollection: true, readHistoryPins });
+        expect(withPin).toMatchObject({
+            status: "partial",
+            protected: ["h:discarded", "h:peer-only", "h:x", "h:y"],
+            held: ["h:orphan"],
+            planned: { pendingComplete: false, projectableCandidateIds: ["h:orphan"] },
+        });
+        expect(readHistoryPins).toHaveBeenCalledOnce();
+        expect(remote.write).not.toHaveBeenCalled();
+        expect(
+            await remote.inspect({
+                plannedCollection: true,
+                readHistoryPins: async () => {
+                    throw new Error("Pin unavailable");
+                },
+            })
+        ).toEqual(result);
     });
 
     it("keeps earlier verified receipts as the lower bound for current Heads", async () => {

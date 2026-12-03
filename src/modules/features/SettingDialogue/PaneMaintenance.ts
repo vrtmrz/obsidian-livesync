@@ -18,6 +18,7 @@ import type { ObsidianLiveSyncSettingTab } from "./ObsidianLiveSyncSettingTab";
 import { visibleOnly, type PageFunctions } from "./SettingPane";
 import { setButtonDestructiveState } from "./settingComponentStyles.ts";
 import { runConfirmedGcCollection, summariseCoordinatedGcReview } from "./coordinatedGcMaintenance.ts";
+import { showHistoryPinSettings } from "./historyPinSettings.ts";
 
 function coordinatedGcBlockerDescription(blocker: CoordinatedGcBlocker): string {
     const participants = blocker.participantIds.join(", ");
@@ -407,6 +408,18 @@ export function paneMaintenance(
                         Logger($msg("Could not read the background garbage collection preference."), LOG_LEVEL_NOTICE);
                     });
             });
+
+        const pinSettingsEl = this.createEl(paneEl, "div");
+        void showHistoryPinSettings(
+            pinSettingsEl,
+            preparation,
+            this.editingSettings.useAdvancedMode,
+            async () =>
+                (await this.core.confirm.askYesNoDialog($msg("Clear the history Pins captured by this device?"), {
+                    title: $msg("Clear history Pins"),
+                    defaultOption: "No",
+                })) === "yes"
+        ).catch(() => Logger($msg("Could not read this device's history Pin settings."), LOG_LEVEL_NOTICE));
 
         const statusEl = this.createEl(paneEl, "div", { cls: "sls-gc-management-status" });
         statusEl.hidden = true;

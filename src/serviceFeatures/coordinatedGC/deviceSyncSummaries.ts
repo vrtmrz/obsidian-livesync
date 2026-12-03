@@ -26,7 +26,9 @@ import {
 } from "./agreementPoints";
 import { matchesAgreementMember, membersForAuthority } from "./agreementMembership";
 import type { PreparedDeviceObservations } from "./index";
-import type { AgreementReportInspectionOptions } from "./inspectAgreementReports";
+import type { AgreementReportInspectionOptions, AgreementReportInspectionScope } from "./inspectAgreementReports";
+import type { HistoryPinService } from "./historyPinService";
+import { pruneExpiredHistoryPins } from "./historyPinTransport";
 
 export type ObservedDeviceSummaries = {
     readonly remoteId: string;
@@ -213,7 +215,8 @@ export function createDeviceSummaryExchange(
     settings: () => RemoteDBSettings,
     replicator: Pick<IReplicatorService, "createRemoteResource">,
     storage: FileReflectionProvenanceStoreFactory,
-    reportFailure: (message: string) => void
+    reportFailure: (message: string) => void,
+    historyPins: HistoryPinService
 ) {
     const publishing = Semaphore(1);
     let retired = 0;
@@ -266,6 +269,18 @@ export function createDeviceSummaryExchange(
         ]);
         check();
         const members = authority && membersForAuthority(authority, remote, reports.participants);
+        if (
+            authority &&
+            (!authority.gc || authority.gc.state === "open") &&
+            remote.deviceIds.includes(remote.deviceId)
+        ) {
+            try {
+                await historyPins.exchange(remote, view, check);
+            } catch {
+                check();
+                reportFailure("History Pins could not be exchanged with this remote.");
+            }
+        }
         if (remote.readAgreementAuthority && !members) {
             recorded = undefined;
             publishedReport = undefined;
@@ -502,6 +517,27 @@ export function createDeviceSummaryExchange(
         getObserved,
         publishForReadmission,
         acknowledgeAppliedGeneration,
+        async pruneExpiredPins(scope: AgreementReportInspectionScope, runId: string, checkCurrent: () => void) {
+            const connection = captureConnection(checkCurrent);
+            await withSummarySession(connection, async (remote) => {
+                if (remote.remoteId !== scope.remoteId || remote.deviceId !== scope.observerDeviceId) return;
+                const authority = await remote.readAgreementAuthority?.();
+                const lock = authority?.gc;
+                if (
+                    !lock ||
+                    (lock.state !== "preparing" && lock.state !== "reconciling") ||
+                    lock.owner !== remote.deviceId ||
+                    lock.runId !== runId ||
+                    authority.revision !== scope.controlRevision
+                )
+                    return;
+                const now = Date.now();
+                for (const member of scope.members) {
+                    connection.check();
+                    await pruneExpiredHistoryPins(remote, member, now, connection.check);
+                }
+            });
+        },
         async inspectRemote(
             options: Omit<AgreementReportInspectionOptions, "readPreviousSummaries" | "withSession">,
             databaseId: string,
@@ -513,6 +549,7 @@ export function createDeviceSummaryExchange(
             return await inspectAgreementReports({
                 ...options,
                 readPreviousSummaries: (remote) => fingerprints.get(summaryIndexKey(databaseId, remote)),
+                readHistoryPins: (remote, members) => historyPins.forInspection(remote, members, connection.check),
                 withSession: async (use) => {
                     const value = await withSummarySession(connection, async (remote) => {
                         const result = await use(remote);

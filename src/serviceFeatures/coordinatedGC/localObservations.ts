@@ -71,7 +71,7 @@ function revisionGeneration(rev: unknown): number {
     return Number.isSafeInteger(generation) ? generation : 0;
 }
 
-function checkCancellation(signal?: AbortSignal): void {
+export function checkCancellation(signal?: AbortSignal): void {
     if (signal?.aborted) {
         throw signal.reason ?? new DOMException("Local observation cancelled", "AbortError");
     }
@@ -90,8 +90,12 @@ async function getExactDocument(
     } finally {
         checkCancellation(signal);
     }
-    if (!isRecord(document) || document._id !== id || document._rev !== options.rev) {
-        throw new Error("The local read did not return the requested document revision");
+    return requireExactDocument(document, id, options.rev);
+}
+
+function requireExactDocument(document: unknown, id: string, rev: string): ExactDocument {
+    if (!isRecord(document) || document._id !== id || document._rev !== rev) {
+        throw new Error("The read did not return the requested document revision");
     }
     if (document._deleted !== undefined && typeof document._deleted !== "boolean") {
         throw new Error("The local document has an invalid deletion marker");
@@ -202,6 +206,11 @@ export async function readLocalRevisionReferenceObservation(
     const document = await getExactDocument(source, id, { rev: revision }, signal);
     const observation = observeMetadataRevision(document);
     return observation ? { kind: "metadata", chunkIds: observation.chunkIds } : { kind: "non-content" };
+}
+
+/** Extract verified references from an exact Metadata body already decoded by the database adapter. */
+export function observedRevisionChunkIds(document: unknown, id: string, rev: string): readonly string[] | undefined {
+    return observeMetadataRevision(requireExactDocument(document, id, rev))?.chunkIds;
 }
 
 export async function readLocalRevisionReferences(

@@ -15,6 +15,8 @@ import { createFileReflectionProvenance } from "@/serviceModules/FileReflectionP
 import type { AgreementPointAncestryCheck } from "./agreementPoints";
 import { isLocalRevisionDescendant, readLocalRevisionReferences } from "./localObservations";
 import type { AgreementReportInspectionOptions } from "./inspectAgreementReports";
+import type { HistoryPinSettings } from "./historyPins";
+import { createHistoryPinService } from "./historyPinService";
 import {
     openDeviceObservationIndex,
     type DeviceObservationIndex,
@@ -83,6 +85,9 @@ export interface DeviceSyncPreparationView {
     readonly management: import("./managementView").CoordinatedGcManagementView;
     getBackgroundPreparationEnabled(): Promise<boolean>;
     setBackgroundPreparationEnabled(enabled: boolean): Promise<void>;
+    getHistoryPinSettings(): Promise<HistoryPinSettings>;
+    setHistoryPinSettings(settings: Partial<HistoryPinSettings>): Promise<void>;
+    clearHistoryPins(): Promise<void>;
     getPrepared(): PreparedDeviceObservations | undefined;
     /** Apply the admitted publication floor to that device's latest observation. */
     getObservedSummaries(admitted?: VerifiedReadmissionPublication): ObservedDeviceSummaries | undefined;
@@ -209,12 +214,16 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         };
     }
 
+    const historyPins = createHistoryPinService(services.keyValueDB, services.config, () =>
+        services.setting.currentSettings()
+    );
     const summaries = createDeviceSummaryExchange(
         getPrepared,
         () => services.setting.currentSettings(),
         services.replicator,
         services.keyValueDB,
-        (message) => log(message, LOG_LEVEL_VERBOSE)
+        (message) => log(message, LOG_LEVEL_VERBOSE),
+        historyPins
     );
     const statistics = services.replicator.replicationStatics;
 
@@ -405,6 +414,7 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
 
     function retire() {
         summaries.retire();
+        historyPins.retire();
         stopPreparing();
         session = undefined;
     }
@@ -490,6 +500,18 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         if (continuous() && through !== result.through) summaries.request(LIVE_SUMMARY_INTERVAL_MS);
         if (result.more) {
             pending = true;
+        } else {
+            const view = getPrepared(active);
+            if (view) {
+                try {
+                    await historyPins.capture(view, () => {
+                        if (!canPrepare(active, background)) throw new Error("History Pin capture has ended.");
+                    });
+                } catch {
+                    if (canPrepare(active, background))
+                        log("History Pin preparation will resume on the next change.", LOG_LEVEL_VERBOSE);
+                }
+            }
         }
     }
 
@@ -596,6 +618,7 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
     });
     services.setting.onSettingChanged.addHandler(() => {
         summaries.retire();
+        historyPins.retire();
         return requestAndContinue();
     });
     const close = (owner: LiveSyncLocalDB) => {
@@ -809,7 +832,7 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
                     (confirmed.scope?.remoteId !== plan.remoteId ||
                         confirmed.scope.controlRevision !== plan.controlRevision ||
                         confirmed.localDatabaseId !== plan.owner.databaseId ||
-                        ((confirmed.scope.control?.completedGeneration ?? 0) !== plan.precedingGeneration) ||
+                        (confirmed.scope.control?.completedGeneration ?? 0) !== plan.precedingGeneration ||
                         !sameMemberBindings(confirmed.scope.members, plan.members) ||
                         !sameIds(confirmed.scope.deviceIds, latest.scope.deviceIds) ||
                         !sameSummaryOwners(confirmed.scope.owners, latest.scope.owners) ||
@@ -837,6 +860,9 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
                 ) {
                     return new Set<string>();
                 }
+                // Only the verified collector retires other devices' expired Pin documents.
+                await summaries.pruneExpiredPins(latest.scope, plan.runId, () => assertActive(active)).catch(() => {});
+                assertActive(active);
                 return new Set(recheckedCandidates.map(({ id }) => id));
             } catch {
                 return new Set<string>();
@@ -846,6 +872,17 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
 
     return {
         management,
+        getHistoryPinSettings: historyPins.readSettings,
+        async setHistoryPinSettings(settings) {
+            await historyPins.setSettings(settings);
+            request();
+        },
+        async clearHistoryPins() {
+            const active = session;
+            if (!active) throw new Error("The local database is unavailable for clearing history Pins.");
+            await historyPins.clear(await localDatabaseId(active.owner), () => assertActive(active));
+            if (active.background) summaries.request();
+        },
         getBackgroundPreparationEnabled,
         async setBackgroundPreparationEnabled(enabled) {
             await withSemaphore(preferenceAccess, async () => {

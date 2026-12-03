@@ -169,6 +169,7 @@ vi.mock("./LiveSyncSetting.ts", () => ({
         }
     },
 }));
+vi.mock("./historyPinSettings.ts", () => ({ showHistoryPinSettings: vi.fn(async () => {}) }));
 vi.mock("./SettingPane", () => ({
     visibleOnly: vi.fn(() => vi.fn()),
 }));
@@ -243,6 +244,7 @@ describe("paneMaintenance", () => {
             createEl: vi.fn(),
         };
         const host = {
+            editingSettings: { useAdvancedMode: false },
             plugin: {
                 deviceSyncPreparation: {
                     getBackgroundPreparationEnabled,
@@ -354,6 +356,7 @@ describe("paneMaintenance", () => {
             },
         };
         const host = {
+            editingSettings: { useAdvancedMode: false },
             plugin: {
                 deviceSyncPreparation: {
                     getBackgroundPreparationEnabled: management.getBackgroundPreparationEnabled,
@@ -459,6 +462,7 @@ describe("paneMaintenance", () => {
             },
         };
         const host = {
+            editingSettings: { useAdvancedMode: false },
             plugin: {
                 deviceSyncPreparation: {
                     getBackgroundPreparationEnabled: management.getBackgroundPreparationEnabled,

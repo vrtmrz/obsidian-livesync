@@ -1,4 +1,6 @@
 import { matchesAgreementMember } from "./agreementMembership";
+import type { HistoryPin } from "./historyPins";
+import { protectHistoryPinChunks } from "./historyPinProtection";
 import {
     inspectChunkCandidates,
     type ChunkCandidateFileEvidence,
@@ -77,6 +79,10 @@ export interface AgreementReportInspectionOptions extends Pick<
     readPreviousSummaries?: (
         session: DeviceSyncSummarySession
     ) => Promise<Readonly<Record<string, DeviceSyncSummaryFingerprint>> | undefined>;
+    readHistoryPins?: (
+        session: DeviceSyncSummarySession,
+        members: readonly DeviceAgreementMember[]
+    ) => Promise<readonly HistoryPin[]>;
     /** Independently verify unsent and in-flight references for the supplied scope. */
     readPendingReferences?: (
         scope: AgreementReportInspectionScope
@@ -124,7 +130,7 @@ function readIfAvailable<T>(read: () => Promise<T>): Promise<T | undefined> {
         .catch((): undefined => undefined);
 }
 
-async function readObserverEvidence(options: AgreementReportInspectionOptions) {
+async function readObserverEvidence(options: AgreementReportInspectionOptions, includePins = false) {
     return await readIfAvailable(() =>
         options.withSession(async (session) => {
             const [authority, prior] = await Promise.all([
@@ -198,7 +204,11 @@ async function readObserverEvidence(options: AgreementReportInspectionOptions) {
                 members: [...members.values()],
                 owners,
             };
-            return { scope, members, membershipVerified, summaries, reports, deviceId: session.deviceId };
+            const pins =
+                includePins && options.readHistoryPins
+                    ? await readIfAvailable(() => options.readHistoryPins!(session, scope.members))
+                    : undefined;
+            return { scope, members, membershipVerified, summaries, reports, deviceId: session.deviceId, pins };
         })
     );
 }
@@ -403,16 +413,30 @@ export async function inspectAgreementReports(
     options: AgreementReportInspectionOptions
 ): Promise<AgreementReportInspectionResult> {
     const { source, range, signal, readMissingRevisionReferences, readPendingReferences } = options;
-    const before = signal?.aborted ? undefined : await readObserverEvidence(options);
+    const before = signal?.aborted ? undefined : await readObserverEvidence(options, true);
     const pending = before && (await readPending(readPendingReferences, before.scope));
     const participants = before && pending ? participantEvidence(before, pending) : undefined;
-    const result = await inspectChunkCandidates({
+    let result = await inspectChunkCandidates({
         source,
         range,
         signal,
         readMissingRevisionReferences,
         participants: participants?.length ? participants : undefined,
     });
+    if (before?.pins?.length && !signal?.aborted) {
+        try {
+            result = await protectHistoryPinChunks(
+                result,
+                before.pins,
+                source,
+                readMissingRevisionReferences,
+                signal,
+                participants
+            );
+        } catch (error) {
+            if (!signal?.aborted) throw error;
+        }
+    }
     if (!before || !pending) {
         if (!options.plannedCollection) return result;
         return {

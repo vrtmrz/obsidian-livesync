@@ -46,6 +46,8 @@ import { handlers } from "@vrtmrz/livesync-commonlib/compat/services/lib/Handler
 import { createBrowserKeyValueDatabaseFactory } from "@/apps/browser/BrowserKeyValueDatabase";
 import { createFileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
 import { exchangeDeviceSyncSummaries } from "./deviceSyncSummaries";
+import { openHistoryPins } from "./historyPins";
+import { readHistoryPins } from "./historyPinTransport";
 import { useCoordinatedGC, type DeviceSyncPreparationView } from ".";
 
 vi.mock("@vrtmrz/livesync-commonlib/diagnostics", async (importOriginal) => {
@@ -491,6 +493,91 @@ describe("Coordinated GC observation preparation", () => {
             blocked.release();
         }
         await atPosition(feature, 2);
+    });
+
+    it("does not prepare the same oversized Pin on every ordinary sync", async () => {
+        const { settings, db, services, feature } = await setup();
+        settings.couchDB_URI = "https://couchdb.invalid";
+        settings.couchDB_DBNAME = "pin-budget";
+        const { remote, resource, dispose } = setupSummaryRemote();
+        remote.readAgreementAuthority = async () => ({ revision: null, deviceIds: remote.deviceIds });
+        services.replicator.createRemoteResource.mockResolvedValue(resource);
+        const prepare = remote.store.prepare.bind(remote.store);
+        let pinPreparations = 0;
+        vi.spyOn(remote.store, "prepare").mockImplementation(async (id, value, rev) => {
+            const doc = await prepare(id, value, rev);
+            if (value && typeof value === "object" && "kind" in value && value.kind === "pin") {
+                pinPreparations++;
+                return { ...doc, bytes: 17_000_000 };
+            }
+            return doc;
+        });
+        const file = await db.put({ _id: "f:large.md", type: "plain", children: ["h:known"] });
+        const provenance = createFileReflectionProvenance(services.keyValueDB);
+        await provenance.set("large.md" as FilePathWithPrefix, { revision: file.rev });
+        await services.databaseEvents.onDatabaseHasReady();
+        await atPosition(feature, 1);
+        await services.replication.onCheckReplicationReady(false);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1));
+        expect(pinPreparations).toBeGreaterThan(0);
+        const first = pinPreparations;
+        await services.replication.onCheckReplicationReady(false);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(2));
+        expect(pinPreparations).toBe(first);
+    });
+
+    it("captures the intermediate Periodic edit locally before the next Pin exchange", async () => {
+        const { settings, db, services, feature } = await setup();
+        settings.couchDB_URI = "https://couchdb.invalid";
+        settings.couchDB_DBNAME = "pin-test";
+        const { remote, resource } = setupSummaryRemote();
+        remote.readAgreementAuthority = async () => ({ revision: null, deviceIds: remote.deviceIds });
+        services.replicator.createRemoteResource.mockResolvedValue(resource);
+        const file = { _id: "f:draft.md", type: "plain" };
+        const path = "draft.md" as FilePathWithPrefix;
+        const provenance = createFileReflectionProvenance(services.keyValueDB);
+        const first = await db.put({ ...file, children: ["h:first"] });
+        await provenance.set(path, { revision: first.rev });
+        await services.databaseEvents.onDatabaseHasReady();
+        const { databaseId } = await atPosition(feature, 1);
+        const binding = { deviceId: remote.deviceId, databaseId };
+        await services.replication.onCheckReplicationReady(false);
+        await vi.waitFor(async () => expect(await readHistoryPins(remote, binding, Date.now())).toHaveLength(1), {
+            timeout: 4000,
+        });
+
+        const actualNow = Date.now.bind(Date);
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => actualNow() + 610_000);
+        try {
+            const draft = await db.put({ ...file, _rev: first.rev, children: ["h:intermediate"] });
+            await provenance.set(path, { revision: draft.rev });
+            await services.replication.onFiniteReplicationCompleted();
+            const local = openHistoryPins(
+                services.keyValueDB,
+                JSON.stringify([databaseId, remote.remoteId, remote.deviceId])
+            );
+            await vi.waitFor(
+                async () => {
+                    const pins = await local.list(Date.now());
+                    expect(pins[pins.length - 1]?.anchors).toEqual([
+                        { id: file._id, rev: draft.rev, chunkIds: ["h:intermediate"] },
+                    ]);
+                },
+                { timeout: 4000 }
+            );
+            expect(await readHistoryPins(remote, binding, Date.now())).toHaveLength(1);
+            const latest = await db.put({ ...file, _rev: draft.rev, children: ["h:latest"] });
+            await provenance.set(path, { revision: latest.rev });
+            await services.replication.onCheckReplicationReady(false);
+            await vi.waitFor(async () => expect((await readHistoryPins(remote, binding, Date.now()))?.length).toBe(2), {
+                timeout: 4000,
+            });
+            expect(await feature.getHistoryPinSettings()).toEqual({ intervalMinutes: 10, maxPins: 32 });
+            await feature.setHistoryPinSettings({ intervalMinutes: 60 });
+            expect(await feature.getHistoryPinSettings()).toEqual({ intervalMinutes: 60, maxPins: 32 });
+        } finally {
+            clock.mockRestore();
+        }
     });
 
     it("admits Periodic sync while exchanging only confirmed anchors without reading their references", async () => {
