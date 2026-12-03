@@ -18,9 +18,13 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
     - After unlocking the device or switching back to Obsidian, an active Vault scan waits for the local database check. If the connection has closed and recovery succeeds, the scan continues with the reopened database.
     - If individual files still fail, the scan summary shows how many were affected. Their paths are available in the log.
 
+- Excluding files opened from outside the Vault in Obsidian ([#1390](https://github.com/vrtmrz/obsidian-livesync/issues/1390), [Commonlib PR #244](https://github.com/vrtmrz/livesync-commonlib/pull/244))
+    - The built-in filter excludes paths beginning with `file:` regardless of case, including Windows paths such as `file:C:/…`.
+    - Previously stored `file:` records remain in the database and may still be transferred by database replication.
+
 ### Improved
 
-- Use Git's `.gitignore` syntax for synchronisation exclusions ([settings guide](docs/settings.md#ignore-files)).
+- Use Git's `.gitignore` syntax for synchronisation exclusions ([settings guide](https://github.com/vrtmrz/obsidian-livesync/blob/main/docs/settings.md#ignore-files)).
     - When **Use ignore files** is enabled, the configured files follow Git's rules for both normal and hidden files. Keep Docker rules and LiveSync rules in separate files when both kinds are needed.
     - Review existing patterns before synchronising with the update. To keep Obsidian workspace files excluded, replace `.obsidian/{workspace,workspace-mobile}.json` with one line for `.obsidian/workspace.json` and another for `.obsidian/workspace-mobile.json`.
 

@@ -818,10 +818,16 @@ If enabled, the notification of hidden files change will be suppressed.
 
 ### 1. Normal Files
 
+#### Reserved `file:` path prefix
+
+Self-hosted LiveSync excludes paths that begin with `file:`, regardless of case, when collecting local changes and applying database changes to the Vault. This covers Windows paths such as `file:C:/notes.md` that Obsidian supplies for external files, as well as Vault-relative names such as `file:notes.md`. A colon elsewhere in a path remains subject to the usual filename rules for each device.
+
+Previously stored `file:` records remain in the database and may still be transferred by database replication.
+
 #### Synchronising files
 
 Setting key: syncOnlyRegEx
-(RegExp) Limit normal files to matching paths. Leave empty to allow all normal file paths. Hidden File Sync uses its own target patterns.
+(RegExp) Limit eligible normal files to matching paths. Leave empty to apply no inclusion pattern. Hidden File Sync uses its own target patterns.
 
 #### Non-Synchronising files
 
