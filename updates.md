@@ -21,6 +21,10 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
     - **Review devices** lets you remove a retired or long-absent device from the remote. It can rejoin with the same database while its GC generation is current. New devices and returning devices that need a fresh database join after Fetch and Vault reconciliation succeed.
     - Catch-up also checks Chunks used only by the common revision selected for automatic merge of a local conflict. A device can restore a collected Chunk before sending the conflicting file revisions.
 
+### Fixed
+
+- When you edit the remote storage warning threshold or the retention period for deleted Metadata, clearing the field now keeps the saved value until you enter a valid number. Enter `0` explicitly to switch either feature off.
+
 ## 1.0.53
 
 30th November, 2026

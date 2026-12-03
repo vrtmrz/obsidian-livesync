@@ -285,6 +285,7 @@ export function paneMaintenance(
             clampMin: 0,
             clampMax: Number.MAX_SAFE_INTEGER,
             safeInteger: true,
+            commitOnNativeChange: true,
         });
         new Setting(paneEl)
             .setName($msg("Review remote Chunks"))

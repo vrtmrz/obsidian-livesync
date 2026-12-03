@@ -52,6 +52,7 @@ vi.mock("@/common/translation", () => ({
 vi.mock("@/deps.ts", () => {
     class TextComponent {
         commit?: () => void;
+        inputHandler?: (value: string) => unknown;
         readonly inputEl = {
             valueAsNumber: NaN,
             value: "",
@@ -67,9 +68,15 @@ vi.mock("@/deps.ts", () => {
             this.inputEl.value = value;
         }
 
+        onChange(callback: (value: string) => unknown) {
+            this.inputHandler = callback;
+            return this;
+        }
+
         type(value: string) {
             this.inputEl.value = value;
             this.inputEl.valueAsNumber = value === "" ? NaN : Number(value);
+            this.inputHandler?.(value);
         }
 
         change(value: string) {
@@ -311,6 +318,13 @@ function createSyncingPane(replicator: unknown, askYesNoDialog: AskYesNoDialog =
     return { setting, click: setting.click, host, settings, askYesNoDialog: confirmation, onlyOnMinIO };
 }
 
+function lastNumericInput() {
+    const { textComponents } = maintenanceHarness;
+    const input = textComponents[textComponents.length - 1];
+    if (!input) throw new Error("The numeric input was not registered");
+    return input;
+}
+
 describe("paneMaintenance", () => {
     it("wires shared Pin preferences and invokes the Coordinated GC command on click", async () => {
         const management = { readStatus: vi.fn(), review: vi.fn(), run: vi.fn(), enrol: vi.fn() };
@@ -345,6 +359,7 @@ describe("paneMaintenance", () => {
             clampMin: 0,
             clampMax: Number.MAX_SAFE_INTEGER,
             safeInteger: true,
+            commitOnNativeChange: true,
         });
         expect(invoke).not.toHaveBeenCalled();
         expect(maintenanceHarness.buttons.map(({ text }) => text)).toEqual(["Open Coordinated GC"]);
@@ -383,14 +398,23 @@ describe("paneMaintenance", () => {
             clampMin: 0,
             clampMax: Number.MAX_SAFE_INTEGER,
             safeInteger: true,
+            commitOnNativeChange: true,
         });
-        const count = maintenanceHarness.textComponents[maintenanceHarness.textComponents.length - 1];
-        if (!count) throw new Error("History Pin count input was not registered");
+        const count = lastNumericInput();
 
         expect(setting.settingEl.toggleClass).toHaveBeenCalledWith("sls-setting-advanced", true);
         expect(count.inputEl.value).toBe("32");
         expect(count.inputEl.setAttribute).toHaveBeenCalledWith("min", "0");
         expect(count.inputEl.setAttribute).toHaveBeenCalledWith("step", "1");
+
+        count.type("6");
+        expect(saveSettings).not.toHaveBeenCalled();
+        expect(editingSettings.gcHistoryPinMaxCount).toBe(32);
+        editingSettings.gcHistoryPinMaxCount = 40;
+        setting.invalidateValue?.();
+        expect(count.inputEl.value).toBe("6");
+        editingSettings.gcHistoryPinMaxCount = 32;
+        setting.invalidateValue?.();
 
         for (const invalid of ["", "-1", "1.5", "9007199254740992"]) {
             count.change(invalid);
@@ -634,4 +658,81 @@ describe("paneMaintenance", () => {
         );
         expect(maintenanceHarness.notice).not.toHaveBeenCalled();
     });
+});
+
+it("keeps ordinary numeric drafts separate from committed settings", async () => {
+    const { LiveSyncSetting } = await vi.importActual<typeof import("./LiveSyncSetting.ts")>("./LiveSyncSetting.ts");
+    const editingSettings = { notifyThresholdOfRemoteStorageSize: 256 };
+    const saved: number[] = [];
+    const requestUpdate = vi.fn();
+    LiveSyncSetting.env = {
+        settingComponents: [],
+        editingSettings,
+        saveSettings: vi.fn(async () => {
+            saved.push(editingSettings.notifyThresholdOfRemoteStorageSize);
+        }),
+        requestUpdate,
+    } as unknown as typeof LiveSyncSetting.env;
+    const setting = new LiveSyncSetting({} as HTMLElement).autoWireNumeric("notifyThresholdOfRemoteStorageSize", {});
+
+    const field = lastNumericInput();
+    field.type("");
+    await Promise.resolve();
+    expect(saved).toEqual([]);
+    expect(editingSettings.notifyThresholdOfRemoteStorageSize).toBe(256);
+    expect(requestUpdate).not.toHaveBeenCalled();
+    setting.invalidateValue?.();
+    expect(field.inputEl.value).toBe("");
+    editingSettings.notifyThresholdOfRemoteStorageSize = 300;
+    setting.invalidateValue?.();
+    expect(field.inputEl.value).toBe("");
+
+    field.type("3");
+    await Promise.resolve();
+    expect(saved).toEqual([3]);
+    expect(editingSettings.notifyThresholdOfRemoteStorageSize).toBe(3);
+    expect(requestUpdate).toHaveBeenCalledTimes(1);
+
+    field.type("invalid");
+    await Promise.resolve();
+    expect(saved).toEqual([3]);
+    expect(editingSettings.notifyThresholdOfRemoteStorageSize).toBe(3);
+    expect(requestUpdate).toHaveBeenCalledTimes(1);
+    editingSettings.notifyThresholdOfRemoteStorageSize = 4;
+    setting.invalidateValue?.();
+    expect(field.inputEl.value).toBe("invalid");
+
+    field.type("0");
+    await Promise.resolve();
+    expect(saved).toEqual([3, 0]);
+    expect(editingSettings.notifyThresholdOfRemoteStorageSize).toBe(0);
+    expect(requestUpdate).toHaveBeenCalledTimes(2);
+});
+
+it("applies the native-change commit trigger without imposing integer validation", async () => {
+    const { LiveSyncSetting } = await vi.importActual<typeof import("./LiveSyncSetting.ts")>("./LiveSyncSetting.ts");
+    const editingSettings = { notifyThresholdOfRemoteStorageSize: 256 };
+    const saved: number[] = [];
+    LiveSyncSetting.env = {
+        settingComponents: [],
+        editingSettings,
+        saveSettings: vi.fn(async () => {
+            saved.push(editingSettings.notifyThresholdOfRemoteStorageSize);
+        }),
+        requestUpdate: vi.fn(),
+    } as unknown as typeof LiveSyncSetting.env;
+    new LiveSyncSetting({} as HTMLElement).autoWireNumeric("notifyThresholdOfRemoteStorageSize", {
+        commitOnNativeChange: true,
+    });
+
+    const field = lastNumericInput();
+    field.type("1.5");
+    await Promise.resolve();
+    expect(saved).toEqual([]);
+    expect(editingSettings.notifyThresholdOfRemoteStorageSize).toBe(256);
+
+    field.change("1.5");
+    await Promise.resolve();
+    expect(saved).toEqual([1.5]);
+    expect(editingSettings.notifyThresholdOfRemoteStorageSize).toBe(1.5);
 });
