@@ -12,6 +12,7 @@ import {
     type ChunkCandidateParticipant,
 } from "@vrtmrz/livesync-commonlib/diagnostics";
 import type {
+    DeviceAgreementAuthority,
     DeviceSyncSummaryEvidence,
     DeviceSyncSummaryReadmissionEvidence,
     DeviceSyncSummaryResource,
@@ -46,8 +47,10 @@ import { handlers } from "@vrtmrz/livesync-commonlib/compat/services/lib/Handler
 import { createBrowserKeyValueDatabaseFactory } from "@/apps/browser/BrowserKeyValueDatabase";
 import { createFileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
 import { exchangeDeviceSyncSummaries } from "./deviceSyncSummaries";
+import { inspectAgreementReports } from "./inspectAgreementReports";
 import { openHistoryPins } from "./historyPins";
 import { readHistoryPins } from "./historyPinTransport";
+import { createManagementReview } from "./managementReview";
 import { useCoordinatedGC, type DeviceSyncPreparationView } from ".";
 
 vi.mock("@vrtmrz/livesync-commonlib/diagnostics", async (importOriginal) => {
@@ -200,7 +203,7 @@ type GCObserver = {
     dispose: ReturnType<typeof vi.fn>;
 };
 
-async function setupFourObserverFixture() {
+async function setupFourObserverFixture(readAppliedGC?: (deviceId: string) => Promise<number | null>) {
     const roster = ["A", "B", "C", "D"];
     const file = { _id: "f:asymmetric.md", path: "asymmetric.md", type: "plain" };
     const path = file.path as FilePathWithPrefix;
@@ -233,7 +236,12 @@ async function setupFourObserverFixture() {
     }
 
     const { remote, read, write } = setupSummaryRemote("A", roster);
-    const readAgreementAuthority = vi.fn(async () => ({ revision: null, deviceIds: roster }));
+    const readAgreementAuthority = vi.fn(
+        async (): Promise<DeviceAgreementAuthority> => ({
+            revision: null,
+            deviceIds: roster,
+        })
+    );
     remote.readAgreementAuthority = readAgreementAuthority;
     const observers: GCObserver[] = [];
     async function addObserver(deviceId: string, host: TestHost) {
@@ -243,7 +251,8 @@ async function setupFourObserverFixture() {
         const prepared = await atPosition(host.feature, Number((await host.db.info()).update_seq));
         const dispose = vi.fn(async () => {});
         const resource: DeviceSyncSummaryResource = {
-            withSession: (use) => use({ ...remote, deviceId }),
+            withSession: (use) =>
+                use({ ...remote, deviceId, readAppliedGC: readAppliedGC && (() => readAppliedGC(deviceId)) }),
             dispose,
         };
         host.services.replicator.createRemoteResource.mockResolvedValue(resource);
@@ -428,6 +437,17 @@ describe("Coordinated GC management status", () => {
 });
 
 describe("Coordinated GC observation preparation", () => {
+    it("publishes the zero prefix during the first Periodic preflight even if preparation has not finished", async () => {
+        const { services } = await setup();
+        const { remote, resource, dispose } = setupSummaryRemote();
+        services.replicator.createRemoteResource.mockResolvedValue(resource);
+        await services.databaseEvents.onDatabaseHasReady();
+
+        expect(await services.replication.onCheckReplicationReady(false)).toBe(true);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+        expect(await readDeviceSyncSummaries(remote)).toMatchObject([{ status: "verified", evidence: { through: 0 } }]);
+    });
+
     it("defers ten Periodic saves until a scheduled local snapshot and skips draft and Chunk bodies", async () => {
         const { db, feature, services, settings } = await setup();
         settings.gcHistoryPinMaxCount = 0;
@@ -461,25 +481,35 @@ describe("Coordinated GC observation preparation", () => {
         expect(bodyReads()).toEqual([["f:draft.md", { rev: revision }]]);
     });
 
-    it("keeps a persisted opt-out across database, replication, and lifecycle events", async () => {
+    it("publishes at preflight across suspend and resume with the old opt-out and Pins disabled", async () => {
         const config = new MemoryValueStore();
         await config.setValue("prepare-garbage-collection-in-background", "false");
-        const { db, services } = await setup("idb", config);
-        const changes = vi.spyOn(db, "changes");
-        const { createRemoteResource, replicationStatics } = services.replicator;
+        const readPreference = vi.spyOn(config, "getValue");
+        const { db, services, settings, feature } = await setup("idb", config);
+        settings.gcHistoryPinMaxCount = 0;
+        const { remote, resource, dispose } = setupSummaryRemote();
+        remote.readAgreementAuthority = async () => ({ revision: null, deviceIds: remote.deviceIds });
+        services.replicator.createRemoteResource.mockResolvedValue(resource);
 
         await services.databaseEvents.onDatabaseHasReady();
-        await delay(350);
         expect(await services.replication.onCheckReplicationReady(false)).toBe(true);
-        await services.replication.onFiniteReplicationCompleted();
-        replicationStatics.value = { syncStatus: "CONNECTED", couchDB: { phase: "continuous" } };
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+        expect(await readDeviceSyncSummaries(remote)).toMatchObject([{ status: "verified", evidence: { through: 0 } }]);
+
         await db.put({ _id: "h:while-disabled", type: "leaf", data: "example" });
         await services.appLifecycle.onSuspending();
+        expect(await services.replication.onCheckReplicationReady(false)).toBe(true);
+        expect(dispose).toHaveBeenCalledOnce();
         await services.appLifecycle.onResumed();
-        await delay(350);
+        const { databaseId } = await atPosition(feature, 1);
+        expect(await services.replication.onCheckReplicationReady(false)).toBe(true);
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(2));
 
-        expect(changes.mock.calls.filter(([options]) => options?.style === "all_docs")).toEqual([]);
-        expect(createRemoteResource).not.toHaveBeenCalled();
+        expect(await readDeviceSyncSummaries(remote)).toMatchObject([{ status: "verified", evidence: { through: 1 } }]);
+        expect(await readHistoryPins(remote, { deviceId: remote.deviceId, databaseId }, Date.now())).toBeUndefined();
+        expect(readPreference.mock.calls.some(([key]) => key === "prepare-garbage-collection-in-background")).toBe(
+            false
+        );
     });
 
     it("cancels an indexing page and an ordinary summary exchange, then resumes the verified prefix", async () => {
@@ -498,7 +528,6 @@ describe("Coordinated GC observation preparation", () => {
             };
         });
 
-        expect(await feature.getBackgroundPreparationEnabled()).toBe(true);
         await db.put({ _id: "h:first", type: "leaf", data: "first" });
         await services.databaseEvents.onDatabaseHasReady();
         const first = await atPosition(feature, 1);
@@ -520,10 +549,10 @@ describe("Coordinated GC observation preparation", () => {
         try {
             await services.replication.onFiniteReplicationCompleted();
             await page.started;
-            await feature.setBackgroundPreparationEnabled(false);
+            await services.appLifecycle.onSuspending();
             expect(unsubscribe).toHaveBeenCalledOnce();
-            expect(await feature.getBackgroundPreparationEnabled()).toBe(false);
-            expect(await collect(first.branchAnchors())).toHaveLength(1);
+            expect(feature.getPrepared()).toBeUndefined();
+            await expect(collect(first.branchAnchors())).rejects.toThrow();
         } finally {
             page.release();
             releaseSummary.resolve();
@@ -536,15 +565,10 @@ describe("Coordinated GC observation preparation", () => {
         await db.put({ _id: "h:third", type: "leaf", data: "third" });
         await services.replication.onFiniteReplicationCompleted();
         await delay(350);
-        expect(feature.getPrepared()?.through).toBe(1);
+        expect(feature.getPrepared()).toBeUndefined();
         expect(changes.mock.calls.filter(([options]) => options?.style === "all_docs")).toEqual([]);
-        await services.appLifecycle.onSuspending();
         await services.appLifecycle.onResumed();
-        const restored = await atPosition(feature, 1);
-        expect(restored.databaseId).toBe(first.databaseId);
-        expect(changes.mock.calls.filter(([options]) => options?.style === "all_docs")).toEqual([]);
 
-        await feature.setBackgroundPreparationEnabled(true);
         const resumed = await atPosition(feature, 3);
         expect(resumed.databaseId).toBe(first.databaseId);
         expect(changes.mock.calls.filter(([options]) => options?.style === "all_docs")).toEqual([
@@ -981,6 +1005,263 @@ describe("Coordinated GC observation preparation", () => {
 });
 
 describe("Coordinated GC summary publication", () => {
+    it("finishes all four matching reports on applied generations without edits or another sync", async () => {
+        const applied = new Map<string, number>();
+        const { roster, byId, remote, observe, publishAll, revisions, hostA, readAgreementAuthority } =
+            await setupFourObserverFixture(async (id) => applied.get(id) ?? null);
+        const members = roster.map((deviceId) => ({ deviceId, databaseId: byId.get(deviceId)!.prepared.databaseId }));
+        const setGeneration = (completedGeneration: number) =>
+            readAgreementAuthority.mockResolvedValue({
+                revision: `1-g${completedGeneration}`,
+                deviceIds: roster,
+                members,
+                gc: { state: "open", completedGeneration },
+            });
+        const acknowledge = async (deviceId: string, lastAppliedGC: number) => {
+            const { host, prepared } = byId.get(deviceId)!;
+            applied.set(deviceId, lastAppliedGC);
+            await host.services.replication.onCouchDBGcApplied({
+                remoteId: remote.remoteId,
+                deviceId,
+                databaseId: prepared.databaseId,
+                lastAppliedGC,
+            });
+        };
+        const inspect = () =>
+            inspectAgreementReports({
+                source: createLocalDiagnosticSource(hostA.db),
+                withSession: (use) => use(remote),
+                readPreviousSummaries: async () => ({}),
+                readPendingReferences: async () =>
+                    roster.map((deviceId) => ({
+                        deviceId,
+                        chunkIds: [],
+                        coverage: "complete",
+                        localObservation: "complete",
+                    })),
+                plannedCollection: true,
+            });
+        const review = (inspection: Awaited<ReturnType<typeof inspect>>) =>
+            createManagementReview(inspection, members[0].databaseId, [], []);
+
+        await publishAll(revisions.latest);
+        setGeneration(9);
+        for (const id of roster) {
+            byId.get(id)!.host.settings.gcHistoryPinMaxCount = 0;
+            applied.set(id, 9);
+            await observe(id);
+        }
+        expect((await inspect()).planned?.historyComplete).toBe(true);
+
+        setGeneration(10);
+        await Promise.all(roster.slice(0, 3).map((id) => acknowledge(id, 10)));
+        await vi.waitFor(async () => {
+            const inspection = await inspect();
+            expect(inspection.planned?.participants).toMatchObject(
+                members.map(({ deviceId }) => ({
+                    deviceId,
+                    lastAppliedGC: deviceId === "D" ? 9 : 10,
+                    historyCoverage: "complete",
+                }))
+            );
+            expect(review(inspection).blockers).toMatchObject([{ code: "pending-generation", participantIds: ["D"] }]);
+        });
+
+        const reportStarted = promiseWithResolvers<void>();
+        const releaseReport = promiseWithResolvers<void>();
+        const prepare = remote.store.prepare.bind(remote.store);
+        const blocked = vi.spyOn(remote.store, "prepare").mockImplementation(async (id, payload, rev) => {
+            if ((payload as { kind?: string }).kind === "agreement-report") {
+                reportStarted.resolve();
+                await releaseReport.promise;
+            }
+            return prepare(id, payload, rev);
+        });
+        try {
+            await acknowledge("D", 10);
+            await reportStarted.promise;
+            const waiting = await inspect();
+            expect(waiting.planned?.historyComplete).toBe(false);
+            expect(waiting.planned?.participants.find(({ deviceId }) => deviceId === "D")).toMatchObject({
+                lastAppliedGC: 10,
+                historyCoverage: "partial",
+            });
+            expect(review(waiting).blockers).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({ code: "participants-unverified", participantIds: ["D"] }),
+                ])
+            );
+        } finally {
+            releaseReport.resolve();
+            blocked.mockRestore();
+        }
+        await vi.waitFor(async () => {
+            const complete = await inspect();
+            expect(complete.planned?.historyComplete).toBe(true);
+            expect(complete.planned?.participants).toMatchObject(
+                members.map(({ deviceId }) => ({
+                    deviceId,
+                    lastAppliedGC: 10,
+                    historyCoverage: "complete",
+                }))
+            );
+            expect(review(complete).kind).toBe("ready");
+        });
+    });
+
+    it("serialises an applied acknowledgement behind a pending ordinary Head update", async () => {
+        const { feature, services } = await setup();
+        const { remote, resource, write, dispose } = setupSummaryRemote();
+        const readAppliedGC = vi.fn(async (): Promise<number | null> => null);
+        remote.readAppliedGC = readAppliedGC;
+        services.replicator.createRemoteResource.mockResolvedValue(resource);
+        await services.databaseEvents.onDatabaseHasReady();
+        const { databaseId } = await atPosition(feature, 0);
+        const { remoteId, deviceId } = remote;
+        remote.readAgreementAuthority = async () => ({
+            revision: "1-open",
+            deviceIds: [deviceId],
+            members: [{ deviceId, databaseId }],
+        });
+
+        const entered = promiseWithResolvers<void>();
+        const release = promiseWithResolvers<void>();
+        const prepare = remote.store.prepare.bind(remote.store);
+        vi.spyOn(remote.store, "prepare").mockImplementationOnce(async (...args) => {
+            entered.resolve();
+            await release.promise;
+            return prepare(...args);
+        });
+        await services.replication.onCheckReplicationReady(false);
+        await entered.promise;
+        readAppliedGC.mockResolvedValue(10);
+        const acknowledgement = services.replication.onCouchDBGcApplied({
+            databaseId,
+            remoteId,
+            deviceId,
+            lastAppliedGC: 10,
+        });
+        try {
+            expect(services.replicator.createRemoteResource).toHaveBeenCalledOnce();
+            expect(write).not.toHaveBeenCalled();
+        } finally {
+            release.resolve();
+        }
+        await acknowledgement;
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(3));
+        const heads = write.mock.calls
+            .map(([, payload]) => payload)
+            .filter((payload) => (payload as { kind?: string }).kind === "head");
+        expect(heads).toMatchObject([
+            { lastAppliedGC: null, publication: 1 },
+            { lastAppliedGC: 10, publication: 2 },
+        ]);
+        const [report] = await readDeviceAgreementReports(remote);
+        expect(report.report?.owner.publication).toBe(2);
+    });
+
+    it.each(["unconfirmed Head", "interrupted report"] as const)(
+        "repairs an %s at the next ordinary exchange",
+        async (failure) => {
+            const { feature, services } = await setup();
+            const { remote, resource, write, dispose } = setupSummaryRemote();
+            const { deviceId, remoteId } = remote;
+            let lastAppliedGC = 9;
+            remote.readAppliedGC = async () => lastAppliedGC;
+            services.replicator.createRemoteResource.mockResolvedValue(resource);
+            await services.databaseEvents.onDatabaseHasReady();
+            const { databaseId } = await atPosition(feature, 0);
+            remote.readAgreementAuthority = async () => ({
+                revision: `1-g${lastAppliedGC}`,
+                gc: { state: "open", completedGeneration: lastAppliedGC },
+                deviceIds: [deviceId],
+                members: [{ deviceId, databaseId }],
+            });
+            await services.replication.onCheckReplicationReady(false);
+            await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+            expect((await readDeviceAgreementReports(remote))[0].report?.owner.publication).toBe(1);
+
+            const persist = write.getMockImplementation()!;
+            const failAt = failure === "unconfirmed Head" ? "head" : "agreement-report";
+            const intercepted = vi.fn();
+            write.mockImplementation(async (id, payload) => {
+                if ((payload as { kind?: string }).kind === failAt) {
+                    intercepted();
+                    if (failAt === "agreement-report") {
+                        throw new Error("Interrupted report PUT");
+                    }
+                    return;
+                }
+                return persist(id, payload);
+            });
+            lastAppliedGC = 10;
+            await services.replication.onCouchDBGcApplied({ databaseId, remoteId, deviceId, lastAppliedGC });
+            const connections = failAt === "head" ? 2 : 3;
+            await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(connections));
+            expect(intercepted).toHaveBeenCalledOnce();
+            expect((await readDeviceAgreementReports(remote))[0].report?.owner.publication).toBe(1);
+            write.mockImplementation(persist);
+
+            await services.replication.onCheckReplicationReady(false);
+            await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(connections + 1));
+            const [head] = await readDeviceSyncSummaries(remote);
+            expect(head).toMatchObject({ status: "verified", publication: 2, evidence: { lastAppliedGC } });
+            const [report] = await readDeviceAgreementReports(remote);
+            expect(report.report?.owner).toMatchObject({ databaseId, publication: 2 });
+            expect(report.report?.coverage).toBe("complete");
+        }
+    );
+
+    it("rejects applied notifications for a different, closed, or replaced binding", async () => {
+        const host = await setup();
+        const { services, feature, settings } = host;
+        const { remote, resource, write } = setupSummaryRemote();
+        const { deviceId, remoteId } = remote;
+        const connect = services.replicator.createRemoteResource.mockResolvedValue(resource);
+        const readAppliedGC = vi.fn(async () => 10);
+        remote.readAppliedGC = readAppliedGC;
+        await services.databaseEvents.onDatabaseHasReady();
+        const { databaseId } = await atPosition(feature, 0);
+        const scope = { databaseId, deviceId, remoteId, lastAppliedGC: 10 };
+        const notify = services.replication.onCouchDBGcApplied;
+        await notify({ ...scope, deviceId: "other-device" });
+        await notify({ ...scope, remoteId: "other-remote" });
+        expect(readAppliedGC).not.toHaveBeenCalled();
+        expect(write).not.toHaveBeenCalled();
+
+        const entered = promiseWithResolvers<void>();
+        const release = promiseWithResolvers<number>();
+        readAppliedGC.mockImplementationOnce(() => {
+            entered.resolve();
+            return release.promise;
+        });
+        const closed = notify(scope);
+        await entered.promise;
+        try {
+            await services.appLifecycle.onSuspending();
+            connect.mockClear();
+            await notify(scope);
+            expect(connect).not.toHaveBeenCalled();
+        } finally {
+            release.resolve(10);
+        }
+        await closed;
+        expect(write).not.toHaveBeenCalled();
+
+        await services.appLifecycle.onResumed();
+        settings.remoteType = REMOTE_P2P;
+        await notify(scope);
+        expect(connect).not.toHaveBeenCalled();
+
+        settings.remoteType = REMOTE_COUCHDB;
+        await host.replace();
+        await services.databaseEvents.onDatabaseHasReady();
+        expect((await atPosition(feature, 0)).databaseId).not.toBe(databaseId);
+        await notify(scope);
+        expect(connect).not.toHaveBeenCalled();
+        expect(write).not.toHaveBeenCalled();
+    });
+
     it("keeps the verified summary available and retries an interrupted agreement write", async () => {
         const { db, feature, services } = await setup();
         const file = await db.put({ _id: "f:note.md", type: "plain", children: [] });
@@ -1454,11 +1735,10 @@ describe("Coordinated GC summary publication", () => {
 });
 
 describe("Coordinated GC readmission publication", () => {
-    it("acknowledges a durable generation while preparation is off without replacing the owner's evidence", async () => {
-        const config = new MemoryValueStore();
-        await config.setValue("prepare-garbage-collection-in-background", "false");
-        const { db, services } = await setup("idb", config);
-        const { remote, resource, write } = setupSummaryRemote("laptop", ["laptop", "phone"]);
+    it("acknowledges a durable generation with Pins off using the owner's existing evidence", async () => {
+        const { db, services, settings } = await setup();
+        settings.gcHistoryPinMaxCount = 0;
+        const { remote, resource, write, dispose } = setupSummaryRemote("laptop", ["laptop", "phone"]);
         const databaseId = await (db as PouchDB.Database & { id(): Promise<string> }).id();
         const scope = { databaseId, remoteId: remote.remoteId, deviceId: remote.deviceId, lastAppliedGC: 1 };
         const evidence = {
@@ -1475,15 +1755,15 @@ describe("Coordinated GC readmission publication", () => {
         await services.replication.onCouchDBGcApplied(scope);
         expect(write).not.toHaveBeenCalled();
         await services.replication.onCouchDBGcApplied(scope);
-        const [owner] = await readDeviceSyncSummaries(remote);
-        expect(owner).toMatchObject({ status: "verified", evidence: { ...evidence, lastAppliedGC: 1 } });
+        expect(write.mock.calls[0]?.[1]).toMatchObject({ ...evidence, lastAppliedGC: 1 });
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(3));
         const connections = services.replicator.createRemoteResource.mock.calls.length;
         await services.replication.onCouchDBGcApplied(scope);
         expect(services.replicator.createRemoteResource).toHaveBeenCalledTimes(connections);
-        expect(write).toHaveBeenCalledTimes(1);
+        expect(write).toHaveBeenCalledTimes(2);
     });
 
-    it("publishes a conservative summary for explicit readmission while background preparation is off", async () => {
+    it("publishes exact selected references for explicit readmission with the old opt-out", async () => {
         const config = new MemoryValueStore();
         await config.setValue("prepare-garbage-collection-in-background", "false");
         const { db, feature, services } = await setup("idb", config);
@@ -1500,17 +1780,15 @@ describe("Coordinated GC readmission publication", () => {
 
         const scope = { databaseId, remoteId, deviceId, lastAppliedGC: 9 };
         expect(await feature.publishForReadmission({ ...scope, databaseId: "another-database" })).toBeUndefined();
+        await atPosition(feature, 1);
         expect(await feature.publishForReadmission(scope)).toMatchObject({ ...scope, publication: 1 });
         expect(write).toHaveBeenCalledOnce();
         expect(write.mock.lastCall?.[1]).toMatchObject({
             ...scope,
-            through: 0,
-            anchors: [{ id, rev }],
+            through: 1,
+            anchors: [{ id, rev, chunkIds: ["h:needed"] }],
         });
-        expect(write.mock.lastCall?.[1]).not.toMatchObject({ anchors: [{ chunkIds: expect.anything() }] });
-        await delay(350);
-        expect(feature.getPrepared()).toBeUndefined();
-        expect(changes.mock.calls.filter(([options]) => options?.style === "all_docs")).toEqual([]);
+        expect(changes.mock.calls.filter(([options]) => options?.style === "all_docs")).toHaveLength(1);
         expect(services.replicator.createRemoteResource).toHaveBeenCalledOnce();
     });
 

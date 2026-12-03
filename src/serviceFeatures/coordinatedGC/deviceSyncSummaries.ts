@@ -15,7 +15,6 @@ import {
 import type { RemoteDBSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { IReplicatorService } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
 import { Semaphore, withSemaphore } from "octagonal-wheels/concurrency/semaphore";
-import { cancelableDelay } from "octagonal-wheels/promises";
 import { getCouchDBReplicatorConfigurationIdentity } from "@/common/core/replication/configurationIdentity";
 import { withOwnedRemoteResource } from "@/common/core/replication/ownedRemoteResource";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
@@ -133,8 +132,8 @@ export async function exchangeDeviceSyncSummaries(
         { ...evidence, lastAppliedGC: lastAppliedGC ?? null },
         next.get(session.deviceId)
     );
-    if (own) next.set(session.deviceId, own);
-    const reports = await readDeviceSyncSummaries(session, Object.fromEntries(next));
+    const minimums = own ? { ...previous, [session.deviceId]: own } : previous;
+    const reports = await readDeviceSyncSummaries(session, minimums);
     check();
     const participants = reports.map(
         (report): DeviceSyncSummaryParticipant =>
@@ -217,7 +216,6 @@ async function publishObservedHistory(
 }
 
 export function createDeviceSummaryExchange(
-    getPrepared: () => PreparedDeviceObservations | undefined,
     settings: () => RemoteDBSettings,
     replicator: Pick<IReplicatorService, "createRemoteResource">,
     storage: FileReflectionProvenanceStoreFactory,
@@ -226,10 +224,6 @@ export function createDeviceSummaryExchange(
 ) {
     const publishing = Semaphore(1);
     let retired = 0;
-    let backgroundEpoch = 0;
-    let running = false;
-    let pending = false;
-    let timer: ReturnType<typeof cancelableDelay> | undefined;
     let observed: ObservedDeviceSummaries | undefined;
     let recorded: AgreementComparison | undefined;
     let publishedReport: string | undefined;
@@ -351,46 +345,29 @@ export function createDeviceSummaryExchange(
         return snapshot;
     }
 
-    async function run() {
-        if (running || !pending || timer !== undefined) {
-            return;
-        }
-        pending = false;
-        const epoch = backgroundEpoch;
-        const connection = captureConnection(() => {
-            if (epoch !== backgroundEpoch) {
-                throw new Error("Background Device Sync Summary exchange retired");
+    async function exchange(
+        checkCurrent: () => void,
+        openVerifiedPrefix: () => Promise<PreparedDeviceObservations | undefined>
+    ) {
+        const connection = captureConnection(checkCurrent);
+        await withSemaphore(publishing, async () => {
+            connection.check();
+            const view = await openVerifiedPrefix();
+            connection.check();
+            if (!view) {
+                return;
             }
+            observed = undefined;
+            const result = await withSummarySession(connection, (remote) => refresh(remote, view, connection.check));
+            connection.check();
+            observed = result;
         });
-        running = true;
-        try {
-            await withSemaphore(publishing, async () => {
-                connection.check();
-                const view = getPrepared();
-                if (!view) {
-                    return;
-                }
-                observed = undefined;
-                const result = await withSummarySession(connection, (remote) =>
-                    refresh(remote, view, connection.check)
-                );
-                connection.check();
-                observed = result;
-            });
-        } catch {
-            if (backgroundEpoch === epoch) {
-                reportFailure("Device Sync Summaries could not be refreshed.");
-            }
-        } finally {
-            running = false;
-            void run();
-        }
     }
 
     async function publishForReadmission(
         request: DeviceSyncReadmissionScope,
         checkCurrent: () => void,
-        getReadmissionView: () => Promise<PreparedDeviceObservations | undefined>
+        getReadmissionView: () => PreparedDeviceObservations | undefined
     ): Promise<VerifiedReadmissionPublication | undefined> {
         const scope = { ...request };
         if (!Number.isSafeInteger(scope.lastAppliedGC) || scope.lastAppliedGC < 0) {
@@ -400,7 +377,7 @@ export function createDeviceSummaryExchange(
             const connection = captureConnection(checkCurrent);
             const receipt = await withSemaphore(publishing, async () => {
                 connection.check();
-                const view = await getReadmissionView();
+                const view = getReadmissionView();
                 connection.check();
                 if (!view || view.databaseId !== scope.databaseId) {
                     return;
@@ -423,21 +400,23 @@ export function createDeviceSummaryExchange(
     ) {
         const connection = captureConnection(checkCurrent);
         const key = summaryIndexKey(scope.databaseId, scope);
-        await withSemaphore(publishing, async () => {
+        return await withSemaphore(publishing, async () => {
             connection.check();
             if (acknowledged?.key === key && acknowledged.generation === scope.lastAppliedGC) return;
-            await withSummarySession(connection, async (remote) => {
+            return await withSummarySession(connection, async (remote) => {
                 if (
                     remote.remoteId !== scope.remoteId ||
                     remote.deviceId !== scope.deviceId ||
+                    !remote.deviceIds.includes(scope.deviceId) ||
                     (await remote.readAppliedGC?.()) !== scope.lastAppliedGC
                 )
                     return;
                 connection.check();
                 const indexes = openSummaryIndex(storage);
                 const previous = (await indexes.get(key)) ?? {};
+                const store = bindStore(remote.store, connection.check);
                 const own = await publishAppliedDeviceSyncSummary(
-                    { ...remote, store: bindStore(remote.store, connection.check) },
+                    { ...remote, store },
                     scope,
                     async () => {
                         const view = await getView();
@@ -452,21 +431,25 @@ export function createDeviceSummaryExchange(
                 );
                 connection.check();
                 if (!own) return;
-                await indexes.set(key, { ...previous, [scope.deviceId]: own });
+                const [verified] = await readDeviceSyncSummaries(
+                    { ...remote, store, deviceIds: [scope.deviceId] },
+                    { [scope.deviceId]: own }
+                );
+                connection.check();
+                if (verified?.status !== "verified" || verified.evidence.lastAppliedGC !== scope.lastAppliedGC) {
+                    return;
+                }
+                try {
+                    await indexes.set(key, { ...previous, [scope.deviceId]: own });
+                } catch {
+                    connection.check();
+                    reportFailure("The verified GC acknowledgement could not be recorded locally.");
+                }
                 connection.check();
                 acknowledged = { key, generation: scope.lastAppliedGC };
+                return true;
             });
         });
-    }
-
-    function retireBackground() {
-        backgroundEpoch++;
-        timer?.cancel();
-        timer = undefined;
-        pending = false;
-        observed = undefined;
-        recorded = undefined;
-        publishedReport = undefined;
     }
 
     function getObserved(admitted?: VerifiedReadmissionPublication): ObservedDeviceSummaries | undefined {
@@ -515,29 +498,14 @@ export function createDeviceSummaryExchange(
             connection.check();
             return status;
         },
-        request(delay = 0) {
-            pending = true;
-            if (delay) {
-                if (timer) return;
-                const scheduled = cancelableDelay(delay);
-                timer = scheduled;
-                void scheduled.promise.then(() => {
-                    if (timer !== scheduled) return;
-                    timer = undefined;
-                    void run();
-                });
-                return;
-            }
-            timer?.cancel();
-            timer = undefined;
-            void run();
-        },
+        exchange,
         retire() {
             retired++;
             acknowledged = undefined;
-            retireBackground();
+            observed = undefined;
+            recorded = undefined;
+            publishedReport = undefined;
         },
-        retireBackground,
         getObserved,
         publishForReadmission,
         acknowledgeAppliedGeneration,
@@ -599,3 +567,5 @@ export function createDeviceSummaryExchange(
         },
     };
 }
+
+export type DeviceSummaryExchange = ReturnType<typeof createDeviceSummaryExchange>;

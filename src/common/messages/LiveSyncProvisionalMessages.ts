@@ -173,13 +173,6 @@ export const liveSyncProvisionalEnglishMessages = {
     "Could not finish collection recovery.": "Could not finish collection recovery.",
     "Could not finish collection recovery. Synchronise the enrolled devices and try again.":
         "Could not finish collection recovery. Synchronise the enrolled devices and try again.",
-    "Prepare for garbage collection in the background": "Prepare for garbage collection in the background",
-    "Prepare local observations and exchange Device Sync Summaries for this Vault on this device.":
-        "Prepare local observations and exchange Device Sync Summaries for this Vault on this device.",
-    "Could not save the background garbage collection preference.":
-        "Could not save the background garbage collection preference.",
-    "Could not read the background garbage collection preference.":
-        "Could not read the background garbage collection preference.",
     "Object Storage only. Confirm to skip the currently stopped Journal and resume replication. The confirmation names the exact Journal key and failure stage. Skipping may leave content or history missing; the next Journal failure still stops replication.":
         "Object Storage only. Confirm to skip the currently stopped Journal and resume replication. The confirmation names the exact Journal key and failure stage. Skipping may leave content or history missing; the next Journal failure still stops replication.",
     "Skip and resume": "Skip and resume",

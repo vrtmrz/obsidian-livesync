@@ -9,10 +9,11 @@ import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/ser
 import { GC_MAX_COLLECTION_CANDIDATES, type CouchDBGcManagement } from "@vrtmrz/livesync-commonlib/replication";
 import type { LiveSyncCouchDBReplicator } from "@vrtmrz/livesync-commonlib/compat/replication/couchdb/LiveSyncReplicator";
 import type { AgreementReportInspectionOptions } from "./inspectAgreementReports";
+import { registerAppliedGcAcknowledgement } from "./appliedGcAcknowledgement";
+import { createDeviceSummaryPublication } from "./deviceSummaryPublication";
 import { createHistoryPinService } from "./historyPinService";
 import {
     createLocalDeviceRecording,
-    LIVE_SUMMARY_INTERVAL_MS,
     localDatabaseId,
     type LocalRecordingSession,
     type PreparedDeviceObservations,
@@ -61,7 +62,6 @@ type PreparationHost = NecessaryServices<
     | "replicator"
     | "replication"
     | "setting"
-    | "config"
     | "appLifecycle"
     | "keyValueDB"
     | "path"
@@ -73,8 +73,6 @@ export type { PreparedDeviceObservations } from "./localDeviceRecording";
 
 export interface DeviceSyncPreparationView {
     readonly management: import("./managementView").CoordinatedGcManagementView;
-    getBackgroundPreparationEnabled(): Promise<boolean>;
-    setBackgroundPreparationEnabled(enabled: boolean): Promise<void>;
     clearHistoryPins(): Promise<void>;
     getPrepared(): PreparedDeviceObservations | undefined;
     /** Apply the admitted publication floor to that device's latest observation. */
@@ -110,25 +108,27 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
     const logVerbose = (message: string) => log(message, LOG_LEVEL_VERBOSE);
     const historyPins = createHistoryPinService(services.keyValueDB, () => services.setting.currentSettings());
     const recording = createLocalDeviceRecording(services, historyPins, {
+        started: (active) => publication.start(active),
         retired() {
+            publication.retire();
             summaries.retire();
             historyPins.retire();
         },
-        backgroundRetired: () => summaries.retireBackground(),
-        beforeReplication: () => summaries.request(),
-        liveConnected: () => summaries.request(),
-        liveChanged: () => summaries.request(LIVE_SUMMARY_INTERVAL_MS),
+        changed: () => publication.onLocalChange(),
+        pinSettingsChanged: () => publication.onPinSettingsChanged(),
         log: logVerbose,
     });
     const summaries = createDeviceSummaryExchange(
-        recording.getPrepared,
         () => services.setting.currentSettings(),
         services.replicator,
         services.keyValueDB,
         logVerbose,
         historyPins
     );
+    const publication = createDeviceSummaryPublication(services, recording, summaries, logVerbose);
     recording.installHooks();
+    publication.installHooks();
+    registerAppliedGcAcknowledgement(services.replication, recording, summaries, publication.request, logVerbose);
     const { assertActive } = recording;
 
     async function withDiagnosticSource<T>(
@@ -245,26 +245,6 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
         }
         return admitted.value;
     }
-
-    services.replication.onCouchDBGcApplied?.addHandler(async (scope) => {
-        const active = recording.currentSession();
-        if (!active) {
-            return true;
-        }
-        try {
-            if ((await localDatabaseId(active.owner)) !== scope.databaseId) {
-                return true;
-            }
-            await summaries.acknowledgeAppliedGeneration(
-                scope,
-                () => assertActive(active),
-                () => recording.openVerifiedPrefix(active)
-            );
-        } catch {
-            logVerbose("The applied GC generation could not be published to the remote.");
-        }
-        return true;
-    });
 
     const management = createCoordinatedGcManagementView({
         async readStatus(): Promise<CoordinatedGcStatus> {
@@ -516,10 +496,8 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
             const active = recording.currentSession();
             if (!active) throw new Error("The local database is unavailable for clearing history Pins.");
             await historyPins.clear(await localDatabaseId(active.owner), () => assertActive(active));
-            if (active.background) summaries.request();
+            publication.request(active);
         },
-        getBackgroundPreparationEnabled: recording.getBackgroundPreparationEnabled,
-        setBackgroundPreparationEnabled: (enabled) => recording.setBackgroundPreparationEnabled(enabled),
         getPrepared: recording.getPrepared,
         getObservedSummaries: summaries.getObserved,
         async inspectRemoteCandidates(options = {}) {
@@ -563,7 +541,7 @@ export const useCoordinatedGC = createServiceFeature(({ services }: PreparationH
             return await summaries.publishForReadmission(
                 scope,
                 () => assertActive(active),
-                () => recording.readmissionView(active)
+                () => recording.getPrepared(active)
             );
         },
     };

@@ -22,6 +22,18 @@ const maintenanceHarness = vi.hoisted(() => ({
     notice: vi.fn(),
     numericSetting: vi.fn(),
     numericDropdown: vi.fn(),
+    textComponents: [] as Array<{
+        inputEl: {
+            valueAsNumber: number;
+            value: string;
+            setAttribute: ReturnType<typeof vi.fn>;
+            setAttr: ReturnType<typeof vi.fn>;
+            toggleClass: ReturnType<typeof vi.fn>;
+            addEventListener: (event: string, handler: () => void) => void;
+        };
+        type: (value: string) => void;
+        change: (value: string) => void;
+    }>,
 }));
 
 vi.mock("@/common/events.ts", () => ({
@@ -35,14 +47,68 @@ vi.mock("@/common/translation", () => ({
         }
         return message;
     },
+    translateLiveSyncMessage: (message: string) => message,
 }));
-vi.mock("@/deps.ts", () => ({
-    Notice: class {
-        constructor(message: string) {
-            maintenanceHarness.notice(message);
+vi.mock("@/deps.ts", () => {
+    class TextComponent {
+        commit?: () => void;
+        readonly inputEl = {
+            valueAsNumber: NaN,
+            value: "",
+            setAttribute: vi.fn(),
+            setAttr: vi.fn(),
+            toggleClass: vi.fn(),
+            addEventListener: (_event: string, handler: () => void) => {
+                this.commit = handler;
+            },
+        };
+
+        setValue(value: string) {
+            this.inputEl.value = value;
         }
-    },
-}));
+
+        type(value: string) {
+            this.inputEl.value = value;
+            this.inputEl.valueAsNumber = value === "" ? NaN : Number(value);
+        }
+
+        change(value: string) {
+            this.type(value);
+            this.commit?.();
+        }
+    }
+
+    class Setting {
+        readonly settingEl = { toggleClass: vi.fn() };
+
+        setName(_name: string) {
+            return this;
+        }
+
+        setDesc(_desc: string) {
+            return this;
+        }
+
+        setTooltip = vi.fn();
+
+        addText(callback: (component: TextComponent) => void) {
+            const component = new TextComponent();
+            maintenanceHarness.textComponents.push(component);
+            callback(component);
+            return this;
+        }
+    }
+
+    return {
+        Notice: class {
+            constructor(message: string) {
+                maintenanceHarness.notice(message);
+            }
+        },
+        Setting,
+        TextComponent,
+    };
+});
 vi.mock("@/serviceFeatures/setupObsidian/settingsReset.ts", () => ({
     createCoreSettingsAfterFullReset: vi.fn(),
     createEditingSettingsAfterFullReset: vi.fn(),
@@ -51,7 +117,8 @@ vi.mock("@vrtmrz/livesync-commonlib/compat/common/logger", () => ({
     LOG_LEVEL_NOTICE: "notice",
     Logger: maintenanceHarness.logger,
 }));
-vi.mock("@vrtmrz/livesync-commonlib/compat/common/types", () => ({
+vi.mock("@vrtmrz/livesync-commonlib/compat/common/types", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@vrtmrz/livesync-commonlib/compat/common/types")>()),
     FlagFilesHumanReadable: {
         FETCH_ALL: "fetch-all",
         REBUILD_ALL: "rebuild-all",
@@ -180,7 +247,6 @@ vi.mock("./LiveSyncSetting.ts", () => ({
         }
     },
 }));
-vi.mock("./coordinatedGcDeviceSettings.ts", () => ({ showCoordinatedGcBackgroundSetting: vi.fn() }));
 vi.mock("./SettingPane", () => ({
     visibleOnly: vi.fn(() => vi.fn()),
 }));
@@ -189,7 +255,6 @@ vi.mock("./settingComponentStyles.ts", () => ({
 }));
 
 import { LiveSyncJournalReplicator } from "@vrtmrz/livesync-commonlib/compat/replication/journal/LiveSyncJournalReplicator";
-import { showCoordinatedGcBackgroundSetting } from "./coordinatedGcDeviceSettings.ts";
 import { paneMaintenance } from "./PaneMaintenance.ts";
 
 afterEach(() => {
@@ -197,6 +262,7 @@ afterEach(() => {
     maintenanceHarness.buttons.length = 0;
     maintenanceHarness.logger.mockClear();
     maintenanceHarness.notice.mockClear();
+    maintenanceHarness.textComponents.length = 0;
     vi.clearAllMocks();
 });
 
@@ -246,18 +312,15 @@ function createSyncingPane(replicator: unknown, askYesNoDialog: AskYesNoDialog =
 }
 
 describe("paneMaintenance", () => {
-    it("wires Pin and background preferences and invokes the Coordinated GC command on click", async () => {
+    it("wires shared Pin preferences and invokes the Coordinated GC command on click", async () => {
         const management = { readStatus: vi.fn(), review: vi.fn(), run: vi.fn(), enrol: vi.fn() };
-        const preparation = { management, clearHistoryPins: vi.fn() };
         const result = promiseWithResolvers<{ status: "handled"; value: "closed" }>();
         const invoke = vi.fn(() => result.promise);
         const open = vi.fn().mockResolvedValue("close");
-        const preferencesEl = {} as HTMLElement;
         const host = {
             editingSettings: { useAdvancedMode: true },
-            plugin: { deviceSyncPreparation: preparation },
             services: { UI: { commands: { invoke }, dialogManager: { open } } },
-            createEl: vi.fn(() => preferencesEl),
+            createEl: vi.fn(),
             onlyOnCouchDB: vi.fn(),
         };
         const addPanel = vi.fn((_parent: HTMLElement, heading: string) => ({
@@ -275,7 +338,6 @@ describe("paneMaintenance", () => {
             expect.any(Function),
             host.onlyOnCouchDB
         );
-        expect(showCoordinatedGcBackgroundSetting).toHaveBeenCalledExactlyOnceWith(preferencesEl, preparation);
         expect(maintenanceHarness.numericDropdown).toHaveBeenCalledExactlyOnceWith("gcHistoryPinIntervalMinutes", {
             options: { 10: "Standard (10 minutes)", 60: "Longer interval (1 hour)" },
         });
@@ -297,7 +359,6 @@ describe("paneMaintenance", () => {
             management.review,
             management.run,
             management.enrol,
-            preparation.clearHistoryPins,
         ]) {
             expect(action).not.toHaveBeenCalled();
         }
@@ -305,6 +366,45 @@ describe("paneMaintenance", () => {
         result.resolve({ status: "handled", value: "closed" });
         await click;
         expect(button.disabled).toBe(false);
+    });
+
+    it("allows zero to disable optional history Pins while validating the Pin count", async () => {
+        const { LiveSyncSetting } = await vi.importActual<typeof import("./LiveSyncSetting.ts")>("./LiveSyncSetting.ts");
+        const editingSettings = { gcHistoryPinMaxCount: 32 };
+        const saveSettings = vi.fn(async () => {});
+        LiveSyncSetting.env = {
+            settingComponents: [],
+            editingSettings,
+            saveSettings,
+            requestUpdate: vi.fn(),
+        } as unknown as typeof LiveSyncSetting.env;
+
+        const setting = new LiveSyncSetting({} as HTMLElement).autoWireNumeric("gcHistoryPinMaxCount", {
+            clampMin: 0,
+            clampMax: Number.MAX_SAFE_INTEGER,
+            safeInteger: true,
+        });
+        const count = maintenanceHarness.textComponents[maintenanceHarness.textComponents.length - 1];
+        if (!count) throw new Error("History Pin count input was not registered");
+
+        expect(setting.settingEl.toggleClass).toHaveBeenCalledWith("sls-setting-advanced", true);
+        expect(count.inputEl.value).toBe("32");
+        expect(count.inputEl.setAttribute).toHaveBeenCalledWith("min", "0");
+        expect(count.inputEl.setAttribute).toHaveBeenCalledWith("step", "1");
+
+        for (const invalid of ["", "-1", "1.5", "9007199254740992"]) {
+            count.change(invalid);
+        }
+        expect(saveSettings).not.toHaveBeenCalled();
+        expect(editingSettings.gcHistoryPinMaxCount).toBe(32);
+
+        count.type("0");
+        expect(saveSettings).not.toHaveBeenCalled();
+        count.change("0");
+        await Promise.resolve();
+
+        expect(saveSettings).toHaveBeenCalledExactlyOnceWith(["gcHistoryPinMaxCount"]);
+        expect(editingSettings.gcHistoryPinMaxCount).toBe(0);
     });
 
     it("does not announce success when the remote wipe reports failure", async () => {

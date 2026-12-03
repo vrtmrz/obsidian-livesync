@@ -1386,25 +1386,19 @@ Open this dialogue to check the active remote. If another device has a collectio
 
 When the remote is available, the review shows how many live Chunks would be deleted and how many would remain. Reviewing can transfer Chunk data. A stable connection and a device with the local file history you want to keep are recommended. Collection requires confirmation because older revisions that use the deleted Chunks can become unreadable. If another device holds the lock when you confirm, your attempt stops before deleting any Chunks.
 
-#### Prepare for garbage collection in the background
-
-| Scope | Default |
-|---|---|
-| This Vault on this device | On |
-
-LiveSync prepares local observations and exchanges Device Sync Summaries with CouchDB to report which revisions and Chunks may still be needed. Turn this off to stop those background tasks on this device. Turning it back on resumes preparation from the last verified position.
+Each joined device prepares its observations on a schedule and publishes a Device Sync Summary during ordinary CouchDB replication. After a collection, the device reports the generation it has applied. The next collection waits until every joined device has caught up.
 
 #### History Pin interval
 
-Background preparation can keep points in this device's file history. A Pin records the file IDs and exact revisions observed at that time. If a device has already identified the Chunks of a revision, it can include their IDs so another device can protect those Chunks during collection. Opening the historical file still requires readable Metadata for that revision.
+History Pins record the files and exact revisions observed on a device when it takes a snapshot. An edit recorded after the snapshot is eligible at the next capture. If a device has already identified the Chunks of a revision, a Pin can include their IDs so another device can protect those Chunks during collection. Opening the historical file still requires readable Metadata for that revision.
 
 **Standard (10 minutes)** and **Longer interval (1 hour)** set the shortest time between changed Pins. Each device publishes its own Pins on its normal CouchDB connection. Encrypted Vaults encrypt the Pin contents. Older points are kept further apart for up to 32 days.
 
-In advanced mode, **Maximum history Pins on this device** sets the number of points to keep. The default is 32. Set it to 0 to disable optional Pins on this device. Its next Pin exchange withdraws its published Pins. The remote also limits the total size of the published Pin contents to 16 MB per device.
+In advanced mode, **Maximum history Pins on this device** sets the number of points to keep. The default is 32. Set it to 0 to turn off optional Pins on this device. Its next Pin exchange withdraws its published Pins. The device still publishes the summary needed for Coordinated GC. The remote limits the total size of the published Pin contents to 16 MB per device.
 
-The interval and limit are included when you share LiveSync settings. Each device keeps its own **Prepare for garbage collection in the background** preference.
+The interval and limit are included when you share LiveSync settings.
 
-In the **Coordinated GC** dialogue, **Clear this device's history Pins** clears the local points after confirmation, including while offline. The next Pin exchange withdraws their remote copies. While background preparation is enabled, subsequent changes can be pinned again. Chunk deletion requires a separate confirmed collection.
+In the **Coordinated GC** dialogue, **Clear this device's history Pins** clears the local points after confirmation, including while offline. The next Pin exchange withdraws their remote copies. When the limit is above zero, subsequent changes can be pinned again. Deleting Chunks requires a separate confirmed collection.
 
 ### 7. Reset
 

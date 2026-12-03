@@ -14,7 +14,10 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ### Added
 
-- Each device can choose whether to prepare for coordinated garbage collection on CouchDB. Under **Maintenance**, turning off **Prepare for garbage collection in the background** pauses the local index and Device Sync Summary exchanges for this Vault. The setting defaults to on, and preparation resumes from the last verified position when enabled again.
+- Review and collect unused CouchDB Chunks while keeping selected drafts
+    - In **Maintenance**, choose **Open Coordinated GC** to review how many live Chunks would be deleted or kept. Collection requires confirmation. Older file revisions that depend on deleted Chunks can become unreadable.
+    - History Pins can protect selected drafts between Periodic synchronisations. **History Pin interval** and **Maximum history Pins on this device** control how often and how many to keep. A limit of zero turns off these optional Pins.
+    - A device that misses a collection catches up during ordinary synchronisation. The next collection waits for every joined device to report the current generation, including devices with Pins turned off.
 
 ## 1.0.53
 
