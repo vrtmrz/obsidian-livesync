@@ -3,6 +3,7 @@ import type { Rebuilder } from "@vrtmrz/livesync-commonlib/compat/interfaces/Dat
 import type { IFileHandler } from "@vrtmrz/livesync-commonlib/compat/interfaces/FileHandler";
 import type { StorageAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/StorageAccess";
 import type { IServiceHub } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
+import type { FileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
 
 export interface ServiceModules {
     storageAccess: StorageAccess;
@@ -19,6 +20,8 @@ export interface ServiceModules {
      * Rebuilder for handling database rebuilding operations.
      */
     rebuilder: Rebuilder;
+    /** The host-owned reader used by both file reflection and local GC observations. */
+    fileReflectionProvenance: FileReflectionProvenance;
 }
 
 export interface LiveSyncHost {

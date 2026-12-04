@@ -1,21 +1,14 @@
 import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
-import type { AgreementPointAncestryCheck } from "./agreementPoints";
-import type { LocalBranchAnchor, LocalObservationSequence, openDeviceObservationIndex } from "./deviceObservationIndex";
+import type { LocalObservationSequence, openDeviceObservationIndex } from "./deviceObservationIndex";
+import type { FileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
 
 export type LocalRecordingServices = NecessaryServices<
     "database" | "databaseEvents" | "replicator" | "replication" | "setting" | "appLifecycle" | "keyValueDB" | "path",
     never
 >["services"];
 
-/** A verified local changes prefix with separately recorded exact branch anchors. */
-export interface PreparedDeviceObservations {
-    readonly databaseId: string;
-    readonly through: LocalObservationSequence;
-    branchAnchors(): AsyncIterable<LocalBranchAnchor>;
-    readonly readRevisionReferences: (id: string, revision: string) => Promise<readonly string[] | undefined>;
-    readonly isDescendant: AgreementPointAncestryCheck;
-}
+export type LocalRecordingProvenance = FileReflectionProvenance;
 
 export type BackgroundPreparation = {
     controller: AbortController;
@@ -39,10 +32,10 @@ export type LocalRecordingSession = {
     opening?: Promise<ObservationData>;
 };
 
-export type RecordingCallbacks = {
-    started(active: LocalRecordingSession): void;
+export type LocalRecordingObserver = {
+    continuousStarted(active: LocalRecordingSession): void;
+    continuousStopped(): void;
     retired(): void;
     changed(): void;
     pinSettingsChanged(): void;
-    log(message: string): void;
 };

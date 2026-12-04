@@ -243,6 +243,9 @@ describe("app service module composition", () => {
             storageAccess: modules.storageAccess,
             fileReflectionProvenance: expect.any(Object),
         });
+        expect(modules.fileReflectionProvenance.listPaths).toBeTypeOf("function");
+        expect(fileHandlerDependencies.fileReflectionProvenance).not.toBe(modules.fileReflectionProvenance);
+        expect((fileHandlerDependencies.fileReflectionProvenance as { listPaths?: unknown }).listPaths).toBeUndefined();
         expect(rebuilderDependencies).toEqual({
             path: services.path,
             events: services.events,
@@ -344,6 +347,11 @@ describe("app service module composition", () => {
         });
         expect(modules.vaultAccess).toBe(composition.instances.FileAccessFSAPI);
         expect(modules.storageEventManager).toBe(composition.instances.StorageEventManagerFSAPI);
+        expect(modules.fileReflectionProvenance.listPaths).toBeTypeOf("function");
+        const fileHandlerProvenance = (composition.dependencies.ServiceFileHandler as Record<string, unknown>)
+            .fileReflectionProvenance as { listPaths?: unknown };
+        expect(fileHandlerProvenance).not.toBe(modules.fileReflectionProvenance);
+        expect(fileHandlerProvenance.listPaths).toBeUndefined();
         expect(composition.dependencies.ServiceFileHandler).toEqual({
             events: services.events,
             API: services.API,

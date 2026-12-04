@@ -12,16 +12,13 @@ import type {
     DeviceSyncSummarySession,
 } from "@vrtmrz/livesync-commonlib/replication";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
+import type { PreparedDeviceObservations } from "./deviceObservations.types";
 
 export type AgreementPoints = NonNullable<ChunkCandidateFileEvidence["agreements"]>;
 
 type VerifiedParticipant = Extract<DeviceSyncSummaryParticipant, { status: "verified" }>;
 
-export type AgreementPointAncestryCheck = (
-    fileId: string,
-    ancestorRevision: string,
-    descendantRevision: string
-) => Promise<boolean | undefined>;
+type AgreementPointAncestryCheck = PreparedDeviceObservations["isDescendant"];
 
 export type AgreementComparison = {
     readonly scopeDigest: string;

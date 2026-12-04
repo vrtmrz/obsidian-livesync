@@ -1,5 +1,4 @@
 import { cancelableDelay } from "octagonal-wheels/promises";
-import type { DeviceSummaryExchange } from "./deviceSyncSummaries";
 import {
     isContinuousCouchDB,
     LIVE_SUMMARY_INTERVAL_MS,
@@ -10,15 +9,14 @@ import {
 
 export function createDeviceSummaryPublication(
     { replication, replicator }: Pick<LocalRecordingServices, "replication" | "replicator">,
-    recording: Pick<LocalDeviceRecording, "currentSession" | "isActive" | "assertActive" | "openVerifiedPrefix">,
-    summaries: Pick<DeviceSummaryExchange, "exchange">,
+    recording: Pick<LocalDeviceRecording, "currentSession" | "isActive">,
+    exchange: (active: LocalRecordingSession) => Promise<void>,
     log: (message: string) => void
 ) {
     const statistics = replicator.replicationStatics;
     let pending: LocalRecordingSession | undefined;
     let running = false;
     let liveTimer: ReturnType<typeof cancelableDelay> | undefined;
-    let unobserve: (() => void) | undefined;
 
     async function run() {
         if (running || !pending) {
@@ -28,10 +26,7 @@ export function createDeviceSummaryPublication(
         pending = undefined;
         running = true;
         try {
-            await summaries.exchange(
-                () => recording.assertActive(active),
-                () => recording.openVerifiedPrefix(active)
-            );
+            await exchange(active);
         } catch {
             if (recording.isActive(active)) {
                 log("Device Sync Summaries could not be refreshed.");
@@ -64,22 +59,7 @@ export function createDeviceSummaryPublication(
                 return Promise.resolve(true);
             });
         },
-        start(active: LocalRecordingSession) {
-            let wasContinuous = false;
-            const onStatus = () => {
-                const continuous = isContinuousCouchDB(statistics.value);
-                if (continuous && !wasContinuous) {
-                    request(active);
-                } else if (!continuous && wasContinuous) {
-                    cancelLiveTimer();
-                }
-                wasContinuous = continuous;
-            };
-            statistics.onChanged(onStatus);
-            unobserve = () => statistics.offChanged(onStatus);
-            onStatus();
-        },
-        onLocalChange() {
+        onLocalChange(this: void) {
             const active = recording.currentSession();
             if (!active || liveTimer || !isContinuousCouchDB(statistics.value)) {
                 return;
@@ -93,17 +73,16 @@ export function createDeviceSummaryPublication(
                 }
             });
         },
-        onPinSettingsChanged() {
+        onPinSettingsChanged(this: void) {
             if (isContinuousCouchDB(statistics.value)) {
                 request();
             }
         },
+        cancelLiveTimer,
         request,
         retire() {
             pending = undefined;
             cancelLiveTimer();
-            unobserve?.();
-            unobserve = undefined;
         },
     };
 }

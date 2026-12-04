@@ -6,9 +6,8 @@ import {
     SYNCINFO_ID,
     VERSIONING_DOCID,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { CHeader } from "@vrtmrz/livesync-commonlib/compat/common/models/fileaccess.const";
-import { isChunk } from "@vrtmrz/livesync-commonlib/compat/common/typeUtils";
-import { isNotFoundError } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
+import { isChunk, isMetadataChunkId } from "@vrtmrz/livesync-commonlib/compat/common/typeUtils";
+import { isNotFoundError, readLegacyInlineData } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
 import { isDeviceAgreementControlDocument } from "@vrtmrz/livesync-commonlib/replication";
 import { isPathProbablyObfuscated } from "octagonal-wheels/encryption/obfuscatePath";
 
@@ -32,7 +31,7 @@ export type LocalRevisionReferenceObservation =
     | { kind: "non-content" };
 
 const NON_CONTENT_IDS = new Set<string>([VERSIONING_DOCID, SYNCINFO_ID, DOCID_JOURNAL_SYNC_PARAMETERS]);
-const NON_CONTENT_TYPES = new Set<unknown>([
+const NON_CONTENT_TYPES = new Set<string>([
     EntryTypes.CHUNK_PACK,
     EntryTypes.VERSION_INFO,
     EntryTypes.SYNC_INFO,
@@ -40,8 +39,7 @@ const NON_CONTENT_TYPES = new Set<unknown>([
     EntryTypes.MILESTONE_INFO,
     EntryTypes.NODE_INFO,
 ]);
-const METADATA_TYPES_WITH_CHILDREN = new Set<unknown>([
-    undefined,
+const METADATA_TYPES_WITH_CHILDREN = new Set<string>([
     EntryTypes.NOTE_LEGACY,
     EntryTypes.NOTE_BINARY,
     EntryTypes.NOTE_PLAIN,
@@ -52,12 +50,8 @@ const TOMBSTONE_FIELDS = new Set(["_id", "_rev", "_deleted", "_revisions", "_rev
 const ENCRYPTED_METADATA_PREFIX = "/\\:";
 const ENCRYPTED_EDEN_FIELDS = ["h:++encrypted", "h:++encrypted-hkdf"];
 
-function isChunkId(value: unknown): value is string {
-    return typeof value === "string" && value.length > CHeader.length && isChunk(value);
-}
-
 export function isObservedChunkList(value: unknown): value is readonly string[] {
-    return Array.isArray(value) && value.every(isChunkId);
+    return Array.isArray(value) && value.every(isMetadataChunkId);
 }
 
 export function revisionGeneration(rev: unknown): number {
@@ -170,21 +164,22 @@ export function canHaveMetadataReferences(id: string): boolean {
 
 function observeMetadataRevision(document: ExactDocument): readonly string[] | undefined {
     const { type, children, data } = document;
-    if (NON_CONTENT_TYPES.has(type) || isDeviceAgreementControlDocument(document)) {
+    if ((typeof type === "string" && NON_CONTENT_TYPES.has(type)) || isDeviceAgreementControlDocument(document)) {
         return undefined;
     }
     if (hasUnreadableMetadataBody(document)) {
         throw new UnreadableMetadataError("The local Metadata revision has no readable body");
     }
-    if (METADATA_TYPES_WITH_CHILDREN.has(type) && "children" in document) {
-        if (!Array.isArray(children) || !children.every(isChunkId)) {
+    if (
+        (type === undefined || (typeof type === "string" && METADATA_TYPES_WITH_CHILDREN.has(type))) &&
+        "children" in document
+    ) {
+        if (!isObservedChunkList(children)) {
             throw new UnreadableMetadataError("The local Metadata has invalid Chunk references");
         }
         return [...new Set(children)];
     }
-    const inlineBody =
-        typeof data === "string" || (Array.isArray(data) && data.every((part) => typeof part === "string"));
-    const isLegacy = (type === undefined || type === EntryTypes.NOTE_LEGACY) && children === undefined && inlineBody;
+    const isLegacy = children === undefined && readLegacyInlineData({ type, data }) !== undefined;
     if (isLegacy || isBareTombstone(document)) {
         return [];
     }

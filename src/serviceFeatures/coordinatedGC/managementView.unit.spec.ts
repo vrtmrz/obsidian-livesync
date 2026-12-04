@@ -54,11 +54,10 @@ function makeView(overrides: Record<string, unknown> = {}, boundContext = contex
         inspect: vi.fn(async () => ({ review: review(), context: boundContext })),
         currentContext: vi.fn(async () => boundContext),
         enrol: vi.fn(async () => ({ kind: "enrolled" as const, revision: "1-control" })),
-        collect: vi.fn(async (_request: CouchDBGcCollectionRequest) => outcome),
+        collect: vi.fn(async (_request: Omit<CouchDBGcCollectionRequest, "recheckCandidates">) => outcome),
         resume: vi.fn(async () => outcome),
         cancel: vi.fn(async () => ({ kind: "cancelled" as const, runId: "run-one" })),
         release: vi.fn(async () => false),
-        recheckCandidates: vi.fn(async () => new Set([candidate.id])),
         createRunId: () => "run-one",
         now: () => 123,
         ...overrides,
@@ -113,7 +112,6 @@ describe("coordinated GC management view", () => {
         await expect(view.run(preview)).resolves.toEqual(outcome);
         const request = dependencies.collect.mock.calls[0]?.[0];
         expect(request).toMatchObject({ runId: "run-one", started: 123, candidates: [candidate] });
-        await expect(request?.recheckCandidates({} as never)).resolves.toEqual(new Set([candidate.id]));
     });
 
     it("rejects an older review and a changed local or remote session", async () => {

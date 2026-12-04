@@ -1,20 +1,15 @@
 import type { ObsidianLiveSyncSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type {
-    CouchDBGcManagement,
+    CouchDBGCDeviceManagement,
     CouchDBGcRejoinDeviceRequest,
     CouchDBGcRemoveDeviceRequest,
 } from "@vrtmrz/livesync-commonlib/replication";
-
-type MembershipReplicator = Pick<
-    CouchDBGcManagement,
-    "getCouchDBGcMembership" | "removeCouchDBGcDevice" | "rejoinCouchDBGcDevice"
->;
 
 /** Management operations available to Device Review, including while ordinary transfer is closed. */
 export function createDeviceMembershipManagement(
     withReplicator: <T>(
         settings: ObsidianLiveSyncSettings,
-        use: (replicator: MembershipReplicator) => Promise<T>
+        use: (replicator: CouchDBGCDeviceManagement) => Promise<T>
     ) => Promise<T>,
     publishForReadmission: CouchDBGcRejoinDeviceRequest["publishForReadmission"]
 ) {

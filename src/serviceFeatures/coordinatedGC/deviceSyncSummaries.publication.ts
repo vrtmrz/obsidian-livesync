@@ -1,5 +1,4 @@
 import {
-    publishDeviceAgreementReport,
     publishDeviceSyncSummary,
     publishDeviceSyncSummaryForReadmission,
     readDeviceSyncSummaries,
@@ -10,17 +9,16 @@ import {
     type DeviceSyncSummaryStore,
 } from "@vrtmrz/livesync-commonlib/replication";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
-import type { AgreementPointHistory } from "./agreementPoints";
 import { deviceScopeKey } from "./deviceScope";
 import type {
     DeviceSyncReadmissionScope,
-    ObservedDeviceSummaries,
+    DeviceSummaryEditions,
     VerifiedReadmissionPublication,
 } from "./deviceSyncSummaries.observed";
-import type { PreparedDeviceObservations } from "./localDeviceRecording.types";
+import type { DeviceObservationPrefix } from "./deviceObservations.types";
 
 export async function prepareSummary(
-    view: PreparedDeviceObservations,
+    view: DeviceObservationPrefix,
     { includeExactReferences }: { includeExactReferences: boolean }
 ): Promise<Omit<DeviceSyncSummaryEvidence, "lastAppliedGC">> {
     const anchors: DeviceSyncSummaryEvidence["anchors"][number][] = [];
@@ -75,10 +73,10 @@ export function openSummaryIndex(storage: FileReflectionProvenanceStoreFactory) 
 
 export async function exchangeDeviceSyncSummaries(
     remote: DeviceSyncSummarySession,
-    view: PreparedDeviceObservations,
+    view: DeviceObservationPrefix,
     storage: FileReflectionProvenanceStoreFactory,
     check: () => void
-): Promise<ObservedDeviceSummaries> {
+): Promise<DeviceSummaryEditions> {
     check();
     const session = { ...remote, store: bindStore(remote.store, check) };
     const indexes = openSummaryIndex(storage);
@@ -132,7 +130,7 @@ export async function exchangeDeviceSyncSummaries(
 
 export async function publishReadmissionSummary(
     remote: DeviceSyncSummarySession,
-    view: PreparedDeviceObservations,
+    view: DeviceObservationPrefix,
     scope: DeviceSyncReadmissionScope,
     storage: FileReflectionProvenanceStoreFactory,
     check: () => void
@@ -158,24 +156,4 @@ export async function publishReadmissionSummary(
     await indexes.set(key, { ...previous, [scope.deviceId]: own });
     check();
     return { ...scope, ...own };
-}
-
-export async function publishObservedHistory(
-    remote: DeviceSyncSummarySession,
-    view: PreparedDeviceObservations,
-    history: AgreementPointHistory,
-    checkAuthority: () => Promise<boolean>,
-    check: () => void
-): Promise<"complete" | "partial" | "stale"> {
-    const report = await history.exportReport(check, async (id, revision, qualified) => {
-        if (qualified) {
-            return;
-        }
-        return await view.readRevisionReferences(id, revision);
-    });
-    if (!(await checkAuthority())) return "stale";
-    check();
-    const stored = await publishDeviceAgreementReport({ ...remote, store: bindStore(remote.store, check) }, report);
-    check();
-    return stored ? report.coverage : "partial";
 }

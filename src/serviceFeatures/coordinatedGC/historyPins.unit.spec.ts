@@ -2,7 +2,7 @@ import type { SimpleStore } from "@vrtmrz/livesync-commonlib/compat/common/utils
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
 import type { LocalObservationSequence } from "./deviceObservationIndex";
-import type { PreparedDeviceObservations } from "./index";
+import type { PreparedDeviceObservations } from "./deviceObservations.types";
 import {
     DEFAULT_HISTORY_PIN_SETTINGS,
     HISTORY_PIN_MAX_AGE_MS,

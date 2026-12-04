@@ -6,7 +6,6 @@ import { MemoryValueStore } from "@vrtmrz/value-store";
 import type { DeviceSyncSummaryEvidence } from "@vrtmrz/livesync-commonlib/replication";
 import { publishDeviceSyncSummary } from "@vrtmrz/livesync-commonlib/replication";
 import { type FilePathWithPrefix } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { createFileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
 
 describe("Coordinated GC readmission publication", () => {
     it("acknowledges a durable generation with Pins off using the owner's existing evidence", async () => {
@@ -40,12 +39,12 @@ describe("Coordinated GC readmission publication", () => {
     it("publishes exact selected references for explicit readmission with the old opt-out", async () => {
         const config = new MemoryValueStore();
         await config.setValue("prepare-garbage-collection-in-background", "false");
-        const { db, feature, services } = await setup("idb", config);
+        const { db, feature, services, provenance } = await setup("idb", config);
         const { remote, resource, write } = setupSummaryRemote();
         const { deviceId, remoteId } = remote;
         const databaseId = await (db as PouchDB.Database & { id(): Promise<string> }).id();
         const { id, rev } = await db.put({ _id: "f:note.md", type: "plain", children: ["h:needed"] });
-        await createFileReflectionProvenance(services.keyValueDB).set("note.md" as FilePathWithPrefix, {
+        await provenance.set("note.md" as FilePathWithPrefix, {
             revision: rev,
         });
         const changes = vi.spyOn(db, "changes");
@@ -67,9 +66,9 @@ describe("Coordinated GC readmission publication", () => {
     });
 
     it("advances identical readmission evidence while ordinary exchange avoids redundant or unverified writes", async () => {
-        const { db, feature, services } = await setup();
+        const { db, feature, services, provenance } = await setup();
         const file = await db.put({ _id: "f:readmission.md", type: "plain", children: ["h:prepared"] });
-        await createFileReflectionProvenance(services.keyValueDB).set("readmission.md" as FilePathWithPrefix, {
+        await provenance.set("readmission.md" as FilePathWithPrefix, {
             revision: file.rev,
         });
         const deviceIds = ["laptop", "phone"];
@@ -217,8 +216,8 @@ describe("Coordinated GC readmission publication", () => {
         const old = await observer.db.put({ ...file, children: ["h:old"] });
         const fresh = await observer.db.put({ ...file, _rev: old.rev, children: ["h:fresh"] });
         await observer.db.replicate.to(returning.db);
-        const returningProvenance = createFileReflectionProvenance(returning.services.keyValueDB);
-        const observerProvenance = createFileReflectionProvenance(observer.services.keyValueDB);
+        const returningProvenance = returning.provenance;
+        const observerProvenance = observer.provenance;
         await returningProvenance.set(path, { revision: old.rev });
         await observerProvenance.set(path, { revision: old.rev });
         await returning.services.databaseEvents.onDatabaseHasReady();

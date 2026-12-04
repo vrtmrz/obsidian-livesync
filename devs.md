@@ -212,7 +212,7 @@ Within the legacy Module layer, `main/` contains application lifecycle wiring, `
 
 The Coordinated GC ServiceFeature prepares the device's observations in the background. At replication preflight it publishes the verified local position and reads the Heads of the Joined devices. In LiveSync mode it also coalesces changes during continuous replication. Ordinary replication can proceed while the exchange is pending.
 
-A branch anchor carries the exact Metadata revision recorded in file reflection provenance. Its Chunk list is present only when the device has observed that revision's references. An empty list records a verified revision with no Chunk references. An omitted list leaves the references unknown. The device remembers the publication number and fingerprint it verified for each participant in that enrolment. The `deviceSyncPreparation` view exposes the latest observations to local consumers.
+A branch anchor carries the exact Metadata revision recorded in file reflection provenance. Its Chunk list is present only when the device has observed that revision's references. An empty list records a verified revision with no Chunk references. An omitted list leaves the references unknown. The device remembers the publication number and fingerprint it verified for each participant in that enrolment. Host composition passes the review operations to the GC dialogue and the membership operations to Device Review. Maintenance opens the dialogue through the `OPEN_COORDINATED_GC` command.
 
 ### UI commands and dialogue ownership
 

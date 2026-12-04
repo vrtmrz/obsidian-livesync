@@ -103,7 +103,8 @@ export async function setup(adapter = "idb", config = new MemoryValueStore()) {
     };
     const owner = new LiveSyncLocalDB(name, { services } as unknown as LiveSyncLocalDBEnv);
     await owner.initializeDatabase();
-    const feature = useCoordinatedGC({ services, serviceModules: {} } as unknown as Parameters<
+    const provenance = createFileReflectionProvenance(keyValueDB, true);
+    const feature = useCoordinatedGC({ services, serviceModules: { fileReflectionProvenance: provenance } } as unknown as Parameters<
         typeof useCoordinatedGC
     >[0]);
     cleanups.push(async () => {
@@ -118,6 +119,7 @@ export async function setup(adapter = "idb", config = new MemoryValueStore()) {
         feature,
         settings,
         services,
+        provenance,
         get db() {
             return owner.localDatabase as PouchDB.Database;
         },
@@ -221,7 +223,7 @@ export async function setupFourObserverFixture(readAppliedGC?: (deviceId: string
     remote.readAgreementAuthority = readAgreementAuthority;
     const observers: GCObserver[] = [];
     async function addObserver(deviceId: string, host: TestHost) {
-        const provenance = createFileReflectionProvenance(host.services.keyValueDB);
+        const { provenance } = host;
         await provenance.set(path, { revision: revisions.latest });
         await host.services.databaseEvents.onDatabaseHasReady();
         const prepared = await atPosition(host.feature, Number((await host.db.info()).update_seq));

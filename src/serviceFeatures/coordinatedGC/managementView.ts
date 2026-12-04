@@ -7,7 +7,6 @@ import type {
     DeviceAgreementMember,
     GcCancellationOutcome,
     GcCollectionOutcome,
-    GcCollectionPlan,
     GcGenerationControl,
 } from "@vrtmrz/livesync-commonlib/replication";
 import type { AgreementReportInspectionScope, DevicePendingReferences } from "./inspectAgreementReports";
@@ -43,7 +42,7 @@ export interface CoordinatedGcReview {
     readonly diagnostics: ChunkCandidateResult;
     readonly pendingCoverage: readonly DevicePendingReferences[];
     readonly candidates: readonly GcDeletion[];
-    /** The confirmed collection batch size; always equal to candidates.length. */
+    /** Number of candidates confirmed for the run, across all requests. */
     readonly candidateCount: number;
     readonly candidateLimit: number;
     readonly counts: {
@@ -85,14 +84,13 @@ export interface CoordinatedGcManagementDependencies {
     currentContext(expected: CoordinatedGcManagementContext): Promise<CoordinatedGcManagementContext | undefined>;
     enrol(): Promise<CouchDBGcEnrolmentResult>;
     collect(
-        request: CouchDBGcCollectionRequest,
+        request: Omit<CouchDBGcCollectionRequest, "recheckCandidates">,
         context: CoordinatedGcManagementContext,
         selection: ConfirmedGcSelection
     ): Promise<GcCollectionOutcome>;
-    resume(request: CouchDBGcResumeRequest): Promise<GcCollectionOutcome>;
+    resume(request: Omit<CouchDBGcResumeRequest, "recheckCandidates">): Promise<GcCollectionOutcome>;
     cancel(request: CouchDBGcCancelRequest): Promise<GcCancellationOutcome>;
     release(): Promise<boolean>;
-    recheckCandidates(plan: GcCollectionPlan, confirmed?: ConfirmedGcSelection): Promise<ReadonlySet<string>>;
     createRunId?(): string;
     now?(): number;
 }
@@ -197,20 +195,16 @@ export function createCoordinatedGcManagementView(
                 throw new Error("The remote or local database changed after the Garbage Collection review.");
             }
             invalidateReview();
-            const request: CouchDBGcCollectionRequest = {
+            const request = {
                 runId: runId(),
                 started: now(),
                 candidates: confirmed.selection.candidates,
-                recheckCandidates: (plan) => dependencies.recheckCandidates(plan, confirmed.selection),
             };
             return await dependencies.collect(request, confirmed.context, confirmed.selection);
         },
         async resume(runId) {
             invalidateReview();
-            return await dependencies.resume({
-                runId,
-                recheckCandidates: (plan) => dependencies.recheckCandidates(plan),
-            });
+            return await dependencies.resume({ runId });
         },
         async cancel(runId) {
             invalidateReview();

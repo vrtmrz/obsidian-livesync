@@ -1,11 +1,16 @@
 import { deviceScopeKey } from "./deviceScope";
 import { Semaphore, withSemaphore } from "octagonal-wheels/concurrency/semaphore";
 import type { ObsidianLiveSyncSettings, RemoteDBSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import type { DeviceAgreementMember, DeviceSyncSummarySession } from "@vrtmrz/livesync-commonlib/replication";
+import type {
+    DeviceAgreementAuthority,
+    DeviceAgreementMember,
+    DeviceSyncSummarySession,
+} from "@vrtmrz/livesync-commonlib/replication";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
-import type { PreparedDeviceObservations } from "./index";
+import type { DeviceObservationPrefix } from "./deviceObservations.types";
 import { DEFAULT_HISTORY_PIN_SETTINGS, openHistoryPins, type HistoryPin, type HistoryPinSettings } from "./historyPins";
-import { publishHistoryPins, readHistoryPins } from "./historyPinTransport";
+import { pruneExpiredHistoryPins, publishHistoryPins, readHistoryPins } from "./historyPinTransport";
+import type { AgreementReportInspectionScope } from "./inspectAgreementReports";
 
 type Binding = { remoteId: string; deviceId: string };
 
@@ -46,6 +51,7 @@ export function createHistoryPinService(
     const bindings = storage.openSimpleStore<Binding>("gc-history-pin-bindings-v1");
     let current: { key: string | undefined; scope: string; store: ReturnType<typeof openHistoryPins> } | undefined;
     let checkedDirectory: string | undefined;
+    let savedSettings: HistoryPinSettings | undefined;
 
     function readSettings(): HistoryPinSettings {
         const { gcHistoryPinIntervalMinutes: intervalMinutes, gcHistoryPinMaxCount: maxPins } = settings();
@@ -76,15 +82,33 @@ export function createHistoryPinService(
     }
 
     return {
-        readSettings,
-        capture(view: PreparedDeviceObservations, check: () => void): Promise<number | undefined> {
+        isCaptureEnabled: () => readSettings().maxPins > 0,
+        refreshSettings() {
+            const previous = savedSettings;
+            const current = readSettings();
+            savedSettings = current;
+            return previous?.intervalMinutes !== current.intervalMinutes || previous?.maxPins !== current.maxPins;
+        },
+        capture(view: DeviceObservationPrefix, check: () => void): Promise<number | undefined> {
             return withSemaphore(access, async () => {
                 check();
                 const owner = await ownerStore(view.databaseId, check);
                 return await owner?.store.capture(view, readSettings(), Date.now(), check);
             });
         },
-        async exchange(session: DeviceSyncSummarySession, view: PreparedDeviceObservations, check: () => void) {
+        async publishForExchange(
+            session: DeviceSyncSummarySession,
+            authority: DeviceAgreementAuthority | undefined,
+            view: DeviceObservationPrefix,
+            check: () => void
+        ) {
+            if (
+                !authority ||
+                (authority.gc && authority.gc.state !== "open") ||
+                !session.deviceIds.includes(session.deviceId)
+            ) {
+                return;
+            }
             const now = Date.now();
             const snapshot = await withSemaphore(access, async () => {
                 check();
@@ -98,7 +122,7 @@ export function createHistoryPinService(
                 return { signature, directory };
             });
             if (!snapshot) return;
-            // Summary exchange serialises remote writers. Local preparation can continue during upload.
+            // The caller serialises exchanges. Local capture can continue during upload.
             const result = await publishHistoryPins(session, view.databaseId, snapshot.directory, now, check);
             check();
             if (result === "published" || result === "unchanged" || result === "pin-too-large") {
@@ -106,6 +130,7 @@ export function createHistoryPinService(
             }
         },
         async forInspection(
+            this: void,
             session: DeviceSyncSummarySession,
             members: readonly DeviceAgreementMember[],
             check: () => void
@@ -126,6 +151,32 @@ export function createHistoryPinService(
             }
             check();
             return pins;
+        },
+        async pruneExpiredPins(
+            this: void,
+            remote: DeviceSyncSummarySession,
+            scope: Pick<AgreementReportInspectionScope, "remoteId" | "observerDeviceId" | "controlRevision" | "members">,
+            runId: string,
+            check: () => void
+        ) {
+            check();
+            if (remote.remoteId !== scope.remoteId || remote.deviceId !== scope.observerDeviceId) return;
+            const authority = await remote.readAgreementAuthority?.();
+            const lock = authority?.gc;
+            if (
+                !lock ||
+                (lock.state !== "preparing" && lock.state !== "reconciling") ||
+                lock.owner !== remote.deviceId ||
+                lock.runId !== runId ||
+                authority.revision !== scope.controlRevision
+            ) {
+                return;
+            }
+            const now = Date.now();
+            for (const member of scope.members) {
+                check();
+                await pruneExpiredHistoryPins(remote, member, now, check);
+            }
         },
         clear(databaseId: string, check: () => void) {
             return withSemaphore(access, async () => {

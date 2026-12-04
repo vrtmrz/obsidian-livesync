@@ -1,5 +1,4 @@
-import { EntryTypes } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { isChunk } from "@vrtmrz/livesync-commonlib/compat/common/typeUtils";
+import { isChunk, isReadableChunkForId } from "@vrtmrz/livesync-commonlib/compat/common/typeUtils";
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 import type { DiagnosticDatabaseSource, DiagnosticDocumentLeaves } from "@vrtmrz/livesync-commonlib/diagnostics";
 import type { AgreementReportInspectionScope, DevicePendingReferences } from "./inspectAgreementReports";
@@ -110,25 +109,13 @@ export async function readLocalLiveLeafReferences(
 }
 
 function candidateRevision(id: string, document: unknown): string | undefined {
-    if (typeof document !== "object" || document === null) {
+    if (!isReadableChunkForId(document, id) || !isNonEmptyString(document._rev)) {
         return;
     }
-    const fields = document as Record<string, unknown>;
-    if (
-        fields._id !== id ||
-        !isNonEmptyString(fields._rev) ||
-        fields.type !== EntryTypes.CHUNK ||
-        typeof fields.data !== "string"
-    ) {
+    if ("_conflicts" in document && (!Array.isArray(document._conflicts) || document._conflicts.length > 0)) {
         return;
     }
-    if (fields._deleted === true || fields.isCorrupted === true) {
-        return;
-    }
-    if ("_conflicts" in fields && (!Array.isArray(fields._conflicts) || fields._conflicts.length > 0)) {
-        return;
-    }
-    return fields._rev;
+    return document._rev;
 }
 
 export async function readCandidateRevisions(

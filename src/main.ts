@@ -62,16 +62,10 @@ import { useJoinedDevicesFeature } from "./serviceFeatures/useJoinedDevices";
 import { useCoordinatedGcUI } from "./serviceFeatures/useCoordinatedGcUI";
 import { useDatabaseDiagnosticsFeature } from "./serviceFeatures/useDatabaseDiagnostics";
 import { useDatabaseConnectionRecovery } from "./serviceFeatures/databaseConnectionRecovery";
-import type { DeviceSyncPreparationView } from "./serviceFeatures/coordinatedGC";
 export type LiveSyncCore = LiveSyncBaseCore<ObsidianServiceContext, LiveSyncCommands>;
 export default class ObsidianLiveSyncPlugin extends Plugin {
     core: LiveSyncCore;
     #readPendingContinuousStart?: ReplicationSchedulingViews["readPendingContinuousStart"];
-    #deviceSyncPreparation!: DeviceSyncPreparationView;
-
-    get deviceSyncPreparation() {
-        return this.#deviceSyncPreparation;
-    }
 
     /** Network failure awaiting a CouchDB LiveSync start in this Vault, if any. */
     get pendingContinuousStart() {
@@ -128,6 +122,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             vault: services.vault,
         });
 
+        const fileReflectionProvenance = createFileReflectionProvenance(services.keyValueDB, true);
         const fileHandler = new ServiceFileHandler({
             events: services.context.events,
             API: services.API,
@@ -139,7 +134,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             path: services.path,
             replication: services.replication,
             storageAccess: storageAccess,
-            fileReflectionProvenance: createFileReflectionProvenance(services.keyValueDB, true),
+            fileReflectionProvenance,
         });
         const rebuilder = new ObsidianRebuilder({
             path: services.path,
@@ -164,6 +159,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             fileHandler,
             databaseFileAccess,
             storageAccess,
+            fileReflectionProvenance,
         };
     }
 
@@ -205,7 +201,6 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             },
             (core, coreFeatureViews) => {
                 this.#readPendingContinuousStart = coreFeatureViews.readPendingContinuousStart;
-                this.#deviceSyncPreparation = coreFeatureViews.deviceSyncPreparation;
                 useCoordinatedGcUI(core, coreFeatureViews.deviceSyncPreparation);
                 useReflectionRecoveryReview(core, coreFeatureViews.reflectionRecovery, serviceHub.context.noticeGroups);
                 //TODO Fix: useXXXX

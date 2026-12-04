@@ -1,27 +1,22 @@
-import { REMOTE_COUCHDB } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type { PreparedDeviceObservations } from "./deviceObservations.types";
+import { hasConfiguredCouchDB } from "./providerSession.predicates";
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 import type { ReplicationStatics } from "@vrtmrz/livesync-commonlib/replication";
 import { cancelableDelay } from "octagonal-wheels/promises";
-import { createFileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
 import { openDeviceObservationIndex, type LocalObservationPageSource } from "./deviceObservationIndex";
 import type { HistoryPinService } from "./historyPinService";
-import type { HistoryPinSettings } from "./historyPins";
 import { checkCancellation, isLocalRevisionDescendant } from "./localObservations";
 
 import type {
     BackgroundPreparation,
     LocalRecordingServices,
     LocalRecordingSession,
+    LocalRecordingProvenance,
     ObservationData,
-    PreparedDeviceObservations,
-    RecordingCallbacks,
+    LocalRecordingObserver,
 } from "./localDeviceRecording.types";
 import { advanceObservationPage, sampleBranchAnchors, takeDuePreparation } from "./localDeviceRecording.preparation";
-export type {
-    LocalRecordingServices,
-    LocalRecordingSession,
-    PreparedDeviceObservations,
-} from "./localDeviceRecording.types";
+export type { LocalRecordingServices, LocalRecordingSession } from "./localDeviceRecording.types";
 
 const COALESCE_MS = 250;
 export const LIVE_SUMMARY_INTERVAL_MS = 60_000;
@@ -70,22 +65,22 @@ export async function localDatabaseId(owner: LiveSyncLocalDB): Promise<string> {
 
 export function createLocalDeviceRecording(
     services: LocalRecordingServices,
-    historyPins: Pick<HistoryPinService, "capture" | "readSettings">,
-    callbacks: RecordingCallbacks
+    provenance: LocalRecordingProvenance,
+    historyPins: Pick<HistoryPinService, "capture" | "isCaptureEnabled" | "refreshSettings">,
+    log: (message: string) => void
 ) {
-    const provenance = createFileReflectionProvenance(services.keyValueDB, true);
     const statistics = services.replicator.replicationStatics;
+    let observer: LocalRecordingObserver | undefined;
     let session: LocalRecordingSession | undefined;
     let scheduled: { at: number; delay: ReturnType<typeof cancelableDelay> } | undefined;
     let running = false;
     let suspended = false;
     let unloaded = false;
-    let savedPinSettings: HistoryPinSettings | undefined;
 
     function eligibleOwner() {
         if (!unloaded && !suspended && services.database.isDatabaseReady()) {
             const settings = services.setting.currentSettings();
-            if (settings.isConfigured && settings.remoteType === REMOTE_COUCHDB) {
+            if (hasConfiguredCouchDB(settings)) {
                 return services.database.localDatabaseDirect;
             }
         }
@@ -181,7 +176,7 @@ export function createLocalDeviceRecording(
     function retire() {
         stopPreparing();
         session = undefined;
-        callbacks.retired();
+        observer?.retired();
     }
 
     function canPrepare(active: LocalRecordingSession, background: BackgroundPreparation) {
@@ -197,6 +192,9 @@ export function createLocalDeviceRecording(
             const connected = isContinuousCouchDB(statistics.value);
             if (connected && !wasContinuous) {
                 requestSnapshot(background);
+                observer?.continuousStarted(active);
+            } else if (!connected && wasContinuous) {
+                observer?.continuousStopped();
             }
             wasContinuous = connected;
         };
@@ -213,16 +211,15 @@ export function createLocalDeviceRecording(
             }
             if (isContinuousCouchDB(statistics.value)) {
                 requestSnapshot(background, LIVE_SUMMARY_INTERVAL_MS);
-            } else if (historyPins.readSettings().maxPins > 0 && background.pin === undefined) {
+            } else if (historyPins.isCaptureEnabled() && background.pin === undefined) {
                 background.pin = { at: Date.now() + COALESCE_MS, due: false };
                 schedule();
             }
-            callbacks.changed();
+            observer?.changed();
         });
         active.background = background;
         statistics.onChanged(onStatus);
         onStatus();
-        return background;
     }
 
     function requestSnapshot(background: BackgroundPreparation, delay = COALESCE_MS) {
@@ -253,14 +250,14 @@ export function createLocalDeviceRecording(
                     () => assertActive(active)
                 );
                 if (result.advanced) {
-                    callbacks.changed();
+                    observer?.changed();
                 }
                 if (result.more) {
                     background.continueAt = Date.now() + COALESCE_MS;
                 }
             } catch {
                 if (canPrepare(active, background)) {
-                    callbacks.log("Device observations will resume from the last verified position.");
+                    log("Device observations will resume from the last verified position.");
                 }
             }
         }
@@ -279,7 +276,7 @@ export function createLocalDeviceRecording(
             }
         } catch {
             if (canPrepare(active, background)) {
-                callbacks.log("History Pin preparation will resume on the next change.");
+                log("History Pin preparation will resume on the next change.");
             }
         }
     }
@@ -311,7 +308,7 @@ export function createLocalDeviceRecording(
                 await run(active, background);
             } catch {
                 if (canPrepare(active, background)) {
-                    callbacks.log("The verified position for Garbage Collection could not be read.");
+                    log("The verified position for Garbage Collection could not be read.");
                 }
             } finally {
                 running = false;
@@ -334,14 +331,14 @@ export function createLocalDeviceRecording(
         }
         if (!active.background) {
             startPreparing(active);
-            callbacks.started(active);
         }
         if (active.background) {
             requestSnapshot(active.background);
         }
     }
 
-    function installHooks() {
+    function installHooks(listener: LocalRecordingObserver) {
+        observer = listener;
         const requestAndContinue = () => {
             request();
             return Promise.resolve(true);
@@ -354,20 +351,17 @@ export function createLocalDeviceRecording(
         services.replication.onCheckReplicationReady.addHandler(requestAndContinue);
         services.replication.onFiniteReplicationCompleted.addHandler(requestAndContinue);
         services.setting.onSettingChanged.addHandler(() => {
-            savedPinSettings = historyPins.readSettings();
+            historyPins.refreshSettings();
             retire();
             return requestAndContinue();
         });
         services.setting.onSettingSaved.addHandler(() => {
-            const previous = savedPinSettings;
-            const current = historyPins.readSettings();
-            savedPinSettings = current;
-            if (previous?.intervalMinutes !== current.intervalMinutes || previous?.maxPins !== current.maxPins) {
+            if (historyPins.refreshSettings()) {
                 if (session?.background) {
                     session.background.pin = undefined;
                 }
                 request();
-                callbacks.pinSettingsChanged();
+                observer?.pinSettingsChanged();
             }
             return Promise.resolve(true);
         });
@@ -392,6 +386,7 @@ export function createLocalDeviceRecording(
         services.appLifecycle.onBeforeUnload.addHandler(() => {
             unloaded = true;
             retire();
+            observer = undefined;
             return Promise.resolve(true);
         });
     }

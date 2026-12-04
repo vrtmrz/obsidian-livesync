@@ -24,7 +24,6 @@ import {
     readDeviceSyncSummaries,
 } from "@vrtmrz/livesync-commonlib/replication";
 import { REMOTE_COUCHDB, REMOTE_P2P, type FilePathWithPrefix } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { createFileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
 import { inspectAgreementReports } from "./inspectAgreementReports";
 import { createManagementReview } from "./managementReview";
 
@@ -292,9 +291,9 @@ describe("Coordinated GC summary publication", () => {
     });
 
     it("keeps the verified summary available and retries an interrupted agreement write", async () => {
-        const { db, feature, services } = await setup();
+        const { db, feature, services, provenance } = await setup();
         const file = await db.put({ _id: "f:note.md", type: "plain", children: [] });
-        await createFileReflectionProvenance(services.keyValueDB).set("note.md" as FilePathWithPrefix, {
+        await provenance.set("note.md" as FilePathWithPrefix, {
             revision: file.rev,
         });
         const { resource, dispose, write } = setupSummaryRemote();
@@ -321,7 +320,7 @@ describe("Coordinated GC summary publication", () => {
     });
 
     it("retains two agreements from four publications across a pause, a dissenting phone, and an unchanged exchange", async () => {
-        const { db, feature, services } = await setup();
+        const { db, feature, services, provenance } = await setup();
         const roster = ["laptop", "desktop", "tablet", "phone"];
         const { remote, resource, write, dispose } = setupSummaryRemote("laptop", roster);
         services.replicator.createRemoteResource.mockResolvedValue(resource);
@@ -330,7 +329,6 @@ describe("Coordinated GC summary publication", () => {
         const base = await db.put({ ...file, children: ["h:base"] });
         const shared = await db.put({ ...file, children: ["h:shared"], _rev: base.rev });
         const tip = await db.put({ ...file, children: ["h:tip"], _rev: shared.rev });
-        const provenance = createFileReflectionProvenance(services.keyValueDB);
         await services.databaseEvents.onDatabaseHasReady();
         await atPosition(feature, 3);
 
@@ -610,7 +608,7 @@ describe("Coordinated GC summary publication", () => {
     it.each([true, false])(
         "uses only positive observations for a compacted required agreement after reopening (observed=%s)",
         async (observed) => {
-            const { db, feature, services, settings } = await setup();
+            const { db, feature, services, settings, provenance } = await setup();
             settings.gcHistoryPinMaxCount = 0;
             const { remote, resource, dispose } = setupSummaryRemote();
             remote.readAgreementAuthority = async () => ({ revision: null, deviceIds: remote.deviceIds });
@@ -623,7 +621,6 @@ describe("Coordinated GC summary publication", () => {
             if (!observed) {
                 await db.compact();
             }
-            const provenance = createFileReflectionProvenance(services.keyValueDB);
             const path = "retained.md" as FilePathWithPrefix;
             await provenance.set(path, { revision: first.rev });
             await services.databaseEvents.onDatabaseHasReady();
@@ -674,13 +671,13 @@ describe("Coordinated GC summary publication", () => {
     );
 
     it("publishes current summaries and holds candidates after protected revisions are compacted", async () => {
-        const { db, feature, services } = await setup();
+        const { db, feature, services, provenance } = await setup();
         const file = { _id: "f:note.md", path: "note.md", type: "plain" };
         const base = await db.put({ ...file, children: ["h:base"] });
         const shared = await db.put({ ...file, _rev: base.rev, children: ["h:shared"] });
         const tip = await db.put({ ...file, _rev: shared.rev, children: ["h:tip"] });
         await db.bulkDocs(["h:base", "h:shared", "h:tip", "h:orphan"].map((_id) => ({ _id, type: "leaf", data: _id })));
-        await createFileReflectionProvenance(services.keyValueDB).set("note.md" as FilePathWithPrefix, {
+        await provenance.set("note.md" as FilePathWithPrefix, {
             revision: shared.rev,
         });
 

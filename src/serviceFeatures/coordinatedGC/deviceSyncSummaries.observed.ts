@@ -5,9 +5,12 @@ import type {
 import { matchesAgreementMember } from "./agreementMembership";
 import type { AgreementPointReader } from "./agreementPoints";
 
-export type ObservedDeviceSummaries = {
+export type DeviceSummaryEditions = {
     readonly remoteId: string;
     readonly participants: readonly DeviceSyncSummaryParticipant[];
+};
+
+export type ObservedDeviceSummaries = DeviceSummaryEditions & {
     /** Historical points witnessed by this observer for the complete enrolment shown in this exchange. */
     readonly readAgreementPoints?: AgreementPointReader;
 };

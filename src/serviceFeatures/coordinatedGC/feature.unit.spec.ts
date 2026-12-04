@@ -1,8 +1,52 @@
 import { setup, setupSummaryRemote } from "./test/feature.fixture";
 import { describe, expect, it, vi } from "vitest";
 import { promiseWithResolvers } from "octagonal-wheels/promises";
+import { REMOTE_COUCHDB } from "@vrtmrz/livesync-commonlib/compat/common/types";
 
 describe("Coordinated GC management status", () => {
+    it("uses a declared provider capability and rejects structural method lookalikes", async () => {
+        const { settings, services, feature } = await setup();
+        settings.couchDB_URI = "https://couchdb.invalid";
+        settings.couchDB_DBNAME = "gc-capability";
+        await services.databaseEvents.onDatabaseHasReady();
+
+        const enrol = vi.fn(async () => undefined as never);
+        let activeReplicator: object = {
+            couchDBGC: { management: { enrolCouchDBGc: enrol } },
+        };
+        const activeContext = {
+            configurationIdentity: "configured",
+            provider: {
+                kind: REMOTE_COUCHDB,
+                isConfigured: () => true,
+                configurationIdentity: () => "configured",
+            },
+            get replicator() {
+                return activeReplicator;
+            },
+        };
+        Object.assign(services.replicator, {
+            runWithActiveReplicatorContext: async (use: (context: typeof activeContext) => unknown) =>
+                await use(activeContext),
+            runBoundedRemoteActivity: async (operation: () => unknown) => await operation(),
+        });
+
+        await expect(feature.management.enrol()).resolves.toBeUndefined();
+        expect(enrol).toHaveBeenCalledOnce();
+
+        activeReplicator = {
+            enrolCouchDBGc: enrol,
+            withDeviceSyncSummaryStore: vi.fn(),
+            collectCouchDBGcBatch: vi.fn(),
+            resumeCouchDBGcBatch: vi.fn(),
+            cancelCouchDBGcBatch: vi.fn(),
+            releaseCouchDBGcRecovery: vi.fn(),
+        };
+        await expect(feature.management.enrol()).rejects.toThrow(
+            "This CouchDB Replicator does not support coordinated Garbage Collection."
+        );
+    });
+
     it("reads the observer ID and GC control without reading or writing summary documents", async () => {
         const { settings, services, feature } = await setup();
         settings.couchDB_URI = "https://couchdb.invalid";

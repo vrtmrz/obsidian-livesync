@@ -2,13 +2,11 @@ import { compareCodeUnits, isLocalObservationSequence, isRecord } from "./valida
 import { deviceScopeKey } from "./deviceScope";
 import { computeFileContentHash } from "@vrtmrz/livesync-commonlib/hashing";
 import { DEFAULT_SETTINGS } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import type { DeviceSyncSummaryEvidence } from "@vrtmrz/livesync-commonlib/replication";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
-import type { PreparedDeviceObservations } from "./localDeviceRecording";
-import type { LocalObservationSequence } from "./deviceObservationIndex";
+import type { DeviceObservationPrefix } from "./deviceObservations.types";
+import type { LocalBranchAnchor, LocalObservationSequence } from "./deviceObservationIndex";
 
-export type HistoryPinAnchor = DeviceSyncSummaryEvidence["anchors"][number];
-type HistoryPinHead = Pick<HistoryPinAnchor, "id" | "rev">;
+export type HistoryPinAnchor = LocalBranchAnchor & { chunkIds?: readonly string[] };
 
 export interface HistoryPin {
     readonly sequence: number;
@@ -34,7 +32,7 @@ export interface HistoryPinDirectory {
 export interface HistoryPinStore {
     /** Returns the next eligible Unix time in milliseconds if capture is deferred by its interval. */
     capture(
-        view: PreparedDeviceObservations,
+        view: DeviceObservationPrefix,
         settings: HistoryPinSettings,
         now: number,
         check: () => void
@@ -200,7 +198,7 @@ function sameCatalogue(left: readonly HistoryPinDirectoryEntry[], right: readonl
     );
 }
 
-async function fingerprintHeads(heads: readonly HistoryPinHead[]): Promise<string> {
+async function fingerprintHeads(heads: readonly LocalBranchAnchor[]): Promise<string> {
     const rows = heads
         .map(({ id, rev }) => [id, rev] as const)
         .sort(
@@ -209,7 +207,7 @@ async function fingerprintHeads(heads: readonly HistoryPinHead[]): Promise<strin
     return await computeFileContentHash(new Blob([JSON.stringify(rows)]));
 }
 
-function sameHeads(left: readonly HistoryPinHead[], right: readonly HistoryPinHead[]): boolean {
+function sameHeads(left: readonly LocalBranchAnchor[], right: readonly LocalBranchAnchor[]): boolean {
     if (left.length !== right.length) {
         return false;
     }
@@ -217,9 +215,9 @@ function sameHeads(left: readonly HistoryPinHead[], right: readonly HistoryPinHe
     return right.every((anchor) => byId.get(anchor.id) === anchor.rev);
 }
 
-async function readHeads(view: PreparedDeviceObservations, check: () => void): Promise<HistoryPinHead[]> {
+async function readHeads(view: DeviceObservationPrefix, check: () => void): Promise<LocalBranchAnchor[]> {
     const seen = new Set<string>();
-    const heads: HistoryPinHead[] = [];
+    const heads: LocalBranchAnchor[] = [];
     for await (const observed of view.branchAnchors()) {
         check();
         if (!observed.id || !observed.rev || seen.has(observed.id)) {
@@ -232,8 +230,8 @@ async function readHeads(view: PreparedDeviceObservations, check: () => void): P
 }
 
 async function collectAnchors(
-    view: PreparedDeviceObservations,
-    heads: readonly HistoryPinHead[],
+    view: DeviceObservationPrefix,
+    heads: readonly LocalBranchAnchor[],
     previous: HistoryPin | undefined,
     check: () => void
 ): Promise<HistoryPinAnchor[]> {

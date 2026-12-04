@@ -7,7 +7,7 @@ import { FileAccessFSAPI } from "./FileAccessFSAPI";
 import { ServiceFileAccessFSAPI } from "./ServiceFileAccessImpl";
 import { ServiceDatabaseFileAccessFSAPI } from "./DatabaseFileAccess";
 import { StorageEventManagerFSAPI } from "@/apps/webapp/managers/StorageEventManagerFSAPI";
-import type { ServiceModules } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
+import type { ServiceModules } from "@/types";
 import { composeSharedServiceModules } from "@/apps/serviceModules/composeSharedServiceModules";
 
 export interface FSAPIServiceModules extends ServiceModules {
@@ -71,7 +71,11 @@ export function initialiseServiceModulesFSAPI(
         vault: services.vault,
     });
 
-    const { fileHandler, rebuilder } = composeSharedServiceModules(services, databaseFileAccess, storageAccess);
+    const { fileHandler, rebuilder, fileReflectionProvenance } = composeSharedServiceModules(
+        services,
+        databaseFileAccess,
+        storageAccess
+    );
 
     return {
         rebuilder,
@@ -80,5 +84,6 @@ export function initialiseServiceModulesFSAPI(
         storageAccess,
         vaultAccess,
         storageEventManager,
+        fileReflectionProvenance,
     };
 }

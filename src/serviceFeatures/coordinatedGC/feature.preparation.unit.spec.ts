@@ -5,8 +5,7 @@ import { MemoryValueStore } from "@vrtmrz/value-store";
 import type { DeviceSyncSummarySession } from "@vrtmrz/livesync-commonlib/replication";
 import { readDeviceSyncSummaries } from "@vrtmrz/livesync-commonlib/replication";
 import { REMOTE_COUCHDB, REMOTE_P2P, type FilePathWithPrefix } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { createFileReflectionProvenance } from "@/serviceModules/FileReflectionProvenance";
-import { exchangeDeviceSyncSummaries } from "./deviceSyncSummaries";
+import { exchangeDeviceSyncSummaries } from "./deviceSyncSummaries.publication";
 import { openHistoryPins } from "./historyPins";
 import { readHistoryPins } from "./historyPinTransport";
 
@@ -23,7 +22,7 @@ describe("Coordinated GC observation preparation", () => {
     });
 
     it("defers ten Periodic saves until a scheduled local snapshot and skips draft and Chunk bodies", async () => {
-        const { db, feature, services, settings } = await setup();
+        const { db, feature, services, settings, provenance } = await setup();
         settings.gcHistoryPinMaxCount = 0;
         await services.databaseEvents.onDatabaseHasReady();
         await atPosition(feature, 0);
@@ -33,7 +32,6 @@ describe("Coordinated GC observation preparation", () => {
             get.mock.calls.filter(
                 ([id, options]) => (id === "f:draft.md" || id.startsWith("h:")) && options && "rev" in options
             );
-        const provenance = createFileReflectionProvenance(services.keyValueDB);
         let revision: string | undefined;
         for (let index = 0; index < 10; index++) {
             const chunkId = `h:draft-${index}`;
@@ -87,7 +85,7 @@ describe("Coordinated GC observation preparation", () => {
     });
 
     it("cancels an indexing page and an ordinary summary exchange, then resumes the verified prefix", async () => {
-        const { db, feature, services } = await setup();
+        const { db, feature, services, provenance } = await setup();
         const { remote, resource, write, dispose } = setupSummaryRemote();
         services.replicator.createRemoteResource.mockResolvedValue(resource);
         const changes = vi.spyOn(db, "changes");
@@ -116,7 +114,7 @@ describe("Coordinated GC observation preparation", () => {
         await services.replication.onCheckReplicationReady(false);
         await summaryStarted.promise;
         const file = await db.put({ _id: "f:second.md", type: "plain", children: ["h:second"] });
-        await createFileReflectionProvenance(services.keyValueDB).set("second.md" as FilePathWithPrefix, {
+        await provenance.set("second.md" as FilePathWithPrefix, {
             revision: file.rev,
         });
         const page = blockNextWrite(services.keyValueDB.kvDB);
@@ -154,14 +152,15 @@ describe("Coordinated GC observation preparation", () => {
     });
 
     it.each(["idb", "indexeddb"])("reads exact selected references and fresh branch anchors on %s", async (adapter) => {
-        const { db, feature, services } = await setup(adapter);
+        const { db, feature, services, provenance } = await setup(adapter);
         await services.databaseEvents.onDatabaseHasReady();
         await atPosition(feature, 0);
         const feed = vi.spyOn(db, "changes");
         const first = await db.put({ _id: "f:note.md", type: "plain", children: ["h:available"] });
         const second = await db.put({ _id: first.id, _rev: first.rev, type: "plain", children: ["h:needed"] });
         await db.put({ _id: "h:available", type: "leaf", data: "private" });
-        const provenance = createFileReflectionProvenance(services.keyValueDB);
+        const listPaths = vi.spyOn(provenance, "listPaths");
+        const getProvenance = vi.spyOn(provenance, "get");
         const path = "note.md" as FilePathWithPrefix;
         await provenance.set(path, { revision: first.rev });
 
@@ -175,6 +174,8 @@ describe("Coordinated GC observation preparation", () => {
         expect(await prepared.readRevisionReferences(first.id, first.rev)).toEqual(["h:available"]);
         expect(await prepared.readRevisionReferences(second.id, second.rev)).toEqual(["h:needed"]);
         expect(await collect(prepared.branchAnchors())).toEqual([{ id: first.id, rev: first.rev }]);
+        expect(listPaths).toHaveBeenCalled();
+        expect(getProvenance).toHaveBeenCalledWith(path);
         await provenance.set(path, { revision: second.rev });
         expect(await collect(prepared.branchAnchors())).toEqual([{ id: first.id, rev: second.rev }]);
     });
@@ -203,7 +204,7 @@ describe("Coordinated GC observation preparation", () => {
     });
 
     it("does not prepare the same oversized Pin on every ordinary sync", async () => {
-        const { settings, db, services, feature } = await setup();
+        const { settings, db, services, feature, provenance } = await setup();
         settings.couchDB_URI = "https://couchdb.invalid";
         settings.couchDB_DBNAME = "pin-budget";
         const { remote, resource, dispose } = setupSummaryRemote();
@@ -220,7 +221,6 @@ describe("Coordinated GC observation preparation", () => {
             return doc;
         });
         const file = await db.put({ _id: "f:large.md", type: "plain", children: ["h:known"] });
-        const provenance = createFileReflectionProvenance(services.keyValueDB);
         await provenance.set("large.md" as FilePathWithPrefix, { revision: file.rev });
         await services.databaseEvents.onDatabaseHasReady();
         await atPosition(feature, 1);
@@ -234,7 +234,7 @@ describe("Coordinated GC observation preparation", () => {
     });
 
     it("captures the intermediate Periodic edit locally before the next Pin exchange", async () => {
-        const { settings, db, services, feature } = await setup();
+        const { settings, db, services, feature, provenance } = await setup();
         settings.couchDB_URI = "https://couchdb.invalid";
         settings.couchDB_DBNAME = "pin-test";
         const { remote, resource } = setupSummaryRemote();
@@ -242,7 +242,6 @@ describe("Coordinated GC observation preparation", () => {
         services.replicator.createRemoteResource.mockResolvedValue(resource);
         const file = { _id: "f:draft.md", type: "plain" };
         const path = "draft.md" as FilePathWithPrefix;
-        const provenance = createFileReflectionProvenance(services.keyValueDB);
         const first = await db.put({ ...file, children: ["h:first"] });
         await provenance.set(path, { revision: first.rev });
         await services.databaseEvents.onDatabaseHasReady();
@@ -285,7 +284,7 @@ describe("Coordinated GC observation preparation", () => {
     });
 
     it("samples a changed offline anchor at the next Pin cadence without another edit or network request", async () => {
-        const { settings, db, services, feature } = await setup();
+        const { settings, db, services, feature, provenance } = await setup();
         settings.couchDB_URI = "https://couchdb.invalid";
         settings.couchDB_DBNAME = "offline-pin";
         const { remote, resource, dispose } = setupSummaryRemote();
@@ -293,7 +292,6 @@ describe("Coordinated GC observation preparation", () => {
         services.replicator.createRemoteResource.mockResolvedValue(resource);
         const file = { _id: "f:offline.md", type: "plain" };
         const path = "offline.md" as FilePathWithPrefix;
-        const provenance = createFileReflectionProvenance(services.keyValueDB);
         const original = await db.put({ ...file, children: ["h:initial"] });
         await provenance.set(path, { revision: original.rev });
         await services.databaseEvents.onDatabaseHasReady();
@@ -333,7 +331,7 @@ describe("Coordinated GC observation preparation", () => {
     });
 
     it("uses current LiveSync Pin preferences at each exchange", async () => {
-        const { settings, db, services, feature } = await setup();
+        const { settings, db, services, feature, provenance } = await setup();
         settings.couchDB_URI = "https://couchdb.invalid";
         settings.couchDB_DBNAME = "pin-test";
         settings.gcHistoryPinIntervalMinutes = 60;
@@ -342,7 +340,6 @@ describe("Coordinated GC observation preparation", () => {
         services.replicator.createRemoteResource.mockResolvedValue(resource);
         const file = { _id: "f:pin-settings.md", type: "plain" };
         const path = "pin-settings.md" as FilePathWithPrefix;
-        const provenance = createFileReflectionProvenance(services.keyValueDB);
         const first = await db.put({ ...file, children: ["h:first"] });
         await provenance.set(path, { revision: first.rev });
         await services.databaseEvents.onDatabaseHasReady();
@@ -393,9 +390,8 @@ describe("Coordinated GC observation preparation", () => {
     });
 
     it("admits Periodic sync while exchanging only confirmed anchors without reading their references", async () => {
-        const { db, services, feature } = await setup();
+        const { db, services, feature, provenance } = await setup();
         const file = await db.put({ _id: "f:known.md", type: "plain", children: ["h:on-demand"] });
-        const provenance = createFileReflectionProvenance(services.keyValueDB);
         await provenance.set("known.md" as FilePathWithPrefix, { revision: file.rev });
         await provenance.set("unread.md" as FilePathWithPrefix, { revision: "2-0123456789abcdef0123456789abcdef" });
         await services.databaseEvents.onDatabaseHasReady();
@@ -547,7 +543,7 @@ describe("Coordinated GC observation preparation", () => {
     });
 
     it("refreshes on entering continuous replication and coalesces saves until the next exchange", async () => {
-        const { services, db, feature } = await setup();
+        const { services, db, feature, provenance } = await setup();
         await services.databaseEvents.onDatabaseHasReady();
         await atPosition(feature, 0);
         const { replicationStatics, createRemoteResource } = services.replicator;
@@ -558,7 +554,6 @@ describe("Coordinated GC observation preparation", () => {
         const changes = vi.spyOn(db, "changes");
         const path2id = vi.spyOn(services.path, "path2id");
         const first = await db.put({ _id: "f:live.md", type: "plain", children: ["h:one"] });
-        const provenance = createFileReflectionProvenance(services.keyValueDB);
         await provenance.set("live.md" as FilePathWithPrefix, { revision: first.rev });
         await delay(350);
         const second = await db.put({ _id: first.id, _rev: first.rev, type: "plain", children: ["h:two"] });
