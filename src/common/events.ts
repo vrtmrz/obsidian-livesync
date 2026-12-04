@@ -5,6 +5,12 @@ import type { DatabaseUse } from "@vrtmrz/livesync-commonlib/compat/services/bas
 export const EVENT_PLUGIN_LOADED = "plugin-loaded";
 export const EVENT_PLUGIN_UNLOADED = "plugin-unloaded";
 export const EVENT_FILE_SAVED = "file-saved";
+/**
+ * A saved change is carried by continuous replication instead of an event-triggered
+ * one-shot. Features which collect changes only before a replication, such as the
+ * hidden-file and customisation scans, run that collection now.
+ */
+export const EVENT_COLLECT_CHANGES_FOR_CONTINUOUS = "collect-changes-for-continuous";
 /** A received note could not be reflected from the local database into the Vault. */
 export const EVENT_VAULT_REFLECTION_FAILED = "vault-reflection-failed";
 /** Device-local SyncGuard preferences changed without changing replication settings. */
@@ -35,6 +41,7 @@ declare global {
     interface LSEvents {
         [EVENT_PLUGIN_LOADED]: undefined;
         [EVENT_PLUGIN_UNLOADED]: undefined;
+        [EVENT_COLLECT_CHANGES_FOR_CONTINUOUS]: undefined;
         [EVENT_VAULT_REFLECTION_FAILED]: undefined;
         [EVENT_SYNC_GUARD_PREFERENCES_CHANGED]: undefined;
         [EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED]: DatabaseUse;

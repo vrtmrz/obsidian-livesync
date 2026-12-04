@@ -72,7 +72,7 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
                         saveCommandDefinition.callback = this.initialCallback;
                         this.initialCallback = undefined;
                     } else {
-                        if (this.settings.syncOnEditorSave) {
+                        if (this.settings.syncOnEditorSave && !this.core.isEventReplicationCoveredByContinuous()) {
                             this._log("Sync on Editor Save.", LOG_LEVEL_VERBOSE);
                             fireAndForget(() =>
                                 this.services.replication.replicateUnattendedByEvent({
@@ -158,7 +158,11 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
         if (file == null) {
             return;
         }
-        if (this.settings.syncOnFileOpen && !this.services.appLifecycle.isSuspended()) {
+        if (
+            this.settings.syncOnFileOpen &&
+            !this.services.appLifecycle.isSuspended() &&
+            !this.core.isEventReplicationCoveredByContinuous()
+        ) {
             await this.services.replication.replicateUnattendedByEvent({
                 trigger: "file-open",
                 interaction: NO_INTERACTION,

@@ -18,6 +18,10 @@ type ReflectionFilterSettings = Pick<
 interface AutomaticReplicationTriggerContext {
     readonly currentSettings: () => ObsidianLiveSyncSettings;
     readonly isSuspended: () => boolean;
+    /** Whether continuous replication already carries local changes. */
+    readonly isEventReplicationCoveredByContinuous: () => boolean;
+    /** Run the collection which an event-triggered one-shot would have run before replicating. */
+    readonly collectChangesForContinuous: () => void;
     readonly replicateDatabaseEvent: () => Promise<unknown>;
     readonly reprocessStoredDocuments: () => Promise<number>;
     readonly resumeResultApplication: () => void;
@@ -44,12 +48,34 @@ function normalFileReflectionFilterSignature(settings: ReflectionFilterSettings)
  */
 export function createAutomaticReplicationTriggers(context: AutomaticReplicationTriggerContext) {
     let reflectionFilterSignature: string | undefined;
+    let lastCollectionForContinuous = 0;
+
+    /**
+     * Keep the pre-replication collection which the refused one-shot used to
+     * provide, under the same minimum interval as event-triggered replication.
+     */
+    function collectChangesForContinuous(): void {
+        const least = context.currentSettings().syncMinimumInterval;
+        const now = Date.now();
+        if (least > 0 && now - lastCollectionForContinuous < least) {
+            return;
+        }
+        lastCollectionForContinuous = now;
+        context.collectChangesForContinuous();
+    }
 
     return function initialiseAutomaticReplicationTriggers(): Promise<boolean> {
         reflectionFilterSignature = normalFileReflectionFilterSignature(context.currentSettings());
         eventHub.onEvent(EVENT_FILE_SAVED, () => {
             if (context.currentSettings().syncOnSave && !context.isSuspended()) {
-                scheduleTask("perform-replicate-after-save", 250, () => context.replicateDatabaseEvent());
+                scheduleTask("perform-replicate-after-save", 250, () => {
+                    // Decide when the task runs: ownership may change during the delay.
+                    if (context.isEventReplicationCoveredByContinuous()) {
+                        collectChangesForContinuous();
+                        return;
+                    }
+                    return context.replicateDatabaseEvent();
+                });
             }
         });
         eventHub.onEvent(EVENT_SETTING_SAVED, (settings) => {

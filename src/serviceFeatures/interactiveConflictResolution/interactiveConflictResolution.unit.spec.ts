@@ -130,6 +130,7 @@ function createOperations(
         replication: {
             replicateUnattendedByEvent,
         },
+        isEventReplicationCoveredByContinuous: () => false,
         currentSettings,
         createDialogue: vi.fn(() => {
             constructed.value++;
@@ -244,6 +245,7 @@ function createDialogueConcurrencyHarness() {
         replication: {
             replicateUnattendedByEvent: vi.fn(async () => ({ status: "completed" as const })),
         },
+        isEventReplicationCoveredByContinuous: () => false,
         currentSettings: () => ({ syncAfterMerge: false }),
         createDialogue: createDialogue as ConflictResolveDialogueFactory,
         log: vi.fn(),
@@ -1397,6 +1399,19 @@ describe("interactive conflict resolution operations", () => {
         expect(fixture.queueCheckFor).toHaveBeenCalledWith(path);
     });
 
+    it("requeues without a one-shot while continuous replication carries the merge", async () => {
+        const fixture = createOperations(["2-right"], { isEventReplicationCoveredByContinuous: () => true });
+        fixture.dialogueResult.value = "2-right";
+        fixture.getDBEntry.mockResolvedValue({ _rev: "2-left", _conflicts: ["2-right"] });
+        fixture.currentSettings.mockReturnValue({ syncAfterMerge: true });
+
+        await fixture.operations.resolveByUserInteraction(path, conflict);
+
+        expect(fixture.resolveByDeletingRevision).toHaveBeenCalledWith(path, "2-right", "UI Selected");
+        expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
+        expect(fixture.queueCheckFor).toHaveBeenCalledWith(path);
+    });
+
     it("requeues without replication while the app is suspended", async () => {
         const fixture = createOperations();
         fixture.dialogueResult.value = "2-right";
@@ -1600,7 +1615,10 @@ function createFeatureHarness(
             waitForResult: vi.fn(async (): Promise<typeof POSTPONED> => POSTPONED),
         }));
 
-    useInteractiveConflictResolutionFeature({ services, serviceModules } as never, createDialogue);
+    useInteractiveConflictResolutionFeature(
+        { services, serviceModules, isEventReplicationCoveredByContinuous: () => false } as never,
+        createDialogue
+    );
     return {
         context,
         createDialogue,

@@ -56,6 +56,8 @@ export interface InteractiveConflictResolutionOperationsDependencies {
     readonly appLifecycle: Pick<IAppLifecycleService, "isSuspended">;
     readonly conflict: Pick<IConflictService, "queueCheckFor" | "ensureAllProcessed" | "resolveByDeletingRevision">;
     readonly replication: Pick<IReplicationService, "replicateUnattendedByEvent">;
+    /** Whether continuous replication already carries the merged revision. */
+    readonly isEventReplicationCoveredByContinuous: () => boolean;
     readonly currentSettings: () => Pick<ObsidianLiveSyncSettings, "syncAfterMerge"> & Partial<PathIdentitySettings>;
     readonly createDialogue: ConflictResolveDialogueFactory;
     readonly log: LogFunction;
@@ -261,7 +263,11 @@ export function createInteractiveConflictResolutionOperations(
                     return false;
                 }
                 // Synchronise if enabled, then check whether another conflict remains.
-                if (dependencies.currentSettings().syncAfterMerge && !dependencies.appLifecycle.isSuspended()) {
+                if (
+                    dependencies.currentSettings().syncAfterMerge &&
+                    !dependencies.appLifecycle.isSuspended() &&
+                    !dependencies.isEventReplicationCoveredByContinuous()
+                ) {
                     await dependencies.replication.replicateUnattendedByEvent({
                         trigger: "merge",
                         interaction: NO_INTERACTION,

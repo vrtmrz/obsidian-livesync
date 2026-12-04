@@ -10,7 +10,10 @@ import type { ConflictResolveDialogueFactory } from "./types";
 export type InteractiveConflictResolutionHost = NecessaryServices<
     "API" | "UI" | "appLifecycle" | "conflict" | "replication" | "vault" | "database" | "setting" | "path",
     "databaseFileAccess"
->;
+> & {
+    /** Whether continuous replication already carries local changes. */
+    isEventReplicationCoveredByContinuous(): boolean;
+};
 
 export function useInteractiveConflictResolutionFeature(
     host: InteractiveConflictResolutionHost,
@@ -29,6 +32,7 @@ export function useInteractiveConflictResolutionFeature(
         appLifecycle: services.appLifecycle,
         conflict: services.conflict,
         replication: services.replication,
+        isEventReplicationCoveredByContinuous: () => host.isEventReplicationCoveredByContinuous(),
         currentSettings: () => services.setting.currentSettings(),
         createDialogue,
         log: createInstanceLogFunction("SF:InteractiveConflictResolution", services.API),

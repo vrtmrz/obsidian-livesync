@@ -27,6 +27,7 @@ import {
     runPeriodicReplication,
 } from "@/serviceFeatures/replicationScheduling";
 import { createAutomaticReplicationTriggers } from "./automaticTriggers";
+import { isEventReplicationCoveredByContinuous } from "./eventReplicationPolicy";
 
 function createApi() {
     return {
@@ -49,7 +50,7 @@ function p2pSettings(overrides: Partial<typeof DEFAULT_SETTINGS> = {}) {
     };
 }
 
-function createObsidianEventHarness(settings: Partial<typeof DEFAULT_SETTINGS>) {
+function createObsidianEventHarness(settings: Partial<typeof DEFAULT_SETTINGS>, coveredByContinuous = false) {
     const save = vi.fn();
     const saveCommand = { callback: save };
     const replicateUnattendedByEvent = vi.fn(async () => ({ status: "completed" as const }));
@@ -69,6 +70,7 @@ function createObsidianEventHarness(settings: Partial<typeof DEFAULT_SETTINGS>) 
         _services: services,
         services,
         settings: p2pSettings(settings),
+        isEventReplicationCoveredByContinuous: vi.fn(() => coveredByContinuous),
     } as any;
     const plugin = {
         app: {
@@ -133,6 +135,8 @@ describe("automatic replication triggers while P2P is active", () => {
         const initialise = createAutomaticReplicationTriggers({
             currentSettings: () => settings,
             isSuspended: vi.fn(() => false),
+            isEventReplicationCoveredByContinuous: () => false,
+            collectChangesForContinuous: vi.fn(),
             replicateDatabaseEvent: () =>
                 replicateUnattendedByEvent({
                     trigger: "database-event",
@@ -165,6 +169,8 @@ describe("automatic replication triggers while P2P is active", () => {
         const initialise = createAutomaticReplicationTriggers({
             currentSettings: () => settings,
             isSuspended: vi.fn(() => false),
+            isEventReplicationCoveredByContinuous: () => false,
+            collectChangesForContinuous: vi.fn(),
             replicateDatabaseEvent: vi.fn(async () => undefined),
             reprocessStoredDocuments,
             resumeResultApplication,
@@ -247,6 +253,7 @@ describe("automatic replication triggers while P2P is active", () => {
                 resolveByUserInteraction: vi.fn(async () => false),
             },
             replication: { replicateUnattendedByEvent },
+            isEventReplicationCoveredByContinuous: () => false,
             appLifecycle: { isSuspended: vi.fn(() => false) },
             vault: { getActiveFilePath: vi.fn(() => undefined) },
             storageAccess: { getFileNames: vi.fn(async () => []) },
@@ -261,6 +268,153 @@ describe("automatic replication triggers while P2P is active", () => {
             trigger: "merge",
             interaction: NO_INTERACTION,
         });
+        expect(queueCheckFor).toHaveBeenCalledWith(path);
+    });
+});
+
+describe("event triggers while continuous replication carries local changes", () => {
+    afterEach(() => {
+        eventHub.offAll();
+        taskMocks.scheduleTask.mockClear();
+        vi.useRealTimers();
+    });
+
+    function createSaveTriggerHarness(coveredByContinuous: boolean, overrides: Partial<typeof DEFAULT_SETTINGS> = {}) {
+        const replicateDatabaseEvent = vi.fn(async () => ({ status: "completed" as const }));
+        const collectChangesForContinuous = vi.fn();
+        const settings = {
+            ...DEFAULT_SETTINGS,
+            isConfigured: true,
+            liveSync: true,
+            syncOnSave: true,
+            syncMinimumInterval: 0,
+            ...overrides,
+        } as ObsidianLiveSyncSettings;
+        const initialise = createAutomaticReplicationTriggers({
+            currentSettings: () => settings,
+            isSuspended: vi.fn(() => false),
+            isEventReplicationCoveredByContinuous: () => coveredByContinuous,
+            collectChangesForContinuous,
+            replicateDatabaseEvent,
+            reprocessStoredDocuments: vi.fn(async () => 0),
+            resumeResultApplication: vi.fn(),
+            suspendResultApplication: vi.fn(),
+        });
+        return { collectChangesForContinuous, initialise, replicateDatabaseEvent };
+    }
+
+    it.each([
+        { liveSync: true, owns: true, covered: true, case: "LiveSync mode with running continuous replication" },
+        {
+            liveSync: true,
+            owns: false,
+            covered: false,
+            case: "LiveSync mode without a continuous role (P2P, CLI poller)",
+        },
+        { liveSync: false, owns: true, covered: false, case: "a mode change before ownership is reconciled" },
+        { liveSync: false, owns: false, covered: false, case: "On events or Periodic Sync" },
+    ])("treats $case as covered: $covered", ({ liveSync, owns, covered }) => {
+        expect(isEventReplicationCoveredByContinuous({ liveSync }, owns)).toBe(covered);
+    });
+
+    it("does not request a one-shot on save, and collects pre-replication changes instead", async () => {
+        const harness = createSaveTriggerHarness(true);
+
+        await harness.initialise();
+        eventHub.emitEvent(EVENT_FILE_SAVED);
+
+        await vi.waitFor(() => expect(harness.collectChangesForContinuous).toHaveBeenCalledOnce());
+        expect(harness.replicateDatabaseEvent).not.toHaveBeenCalled();
+    });
+
+    it("keeps the one-shot on save when continuous replication does not carry the change", async () => {
+        const harness = createSaveTriggerHarness(false);
+
+        await harness.initialise();
+        eventHub.emitEvent(EVENT_FILE_SAVED);
+
+        await vi.waitFor(() => expect(harness.replicateDatabaseEvent).toHaveBeenCalledOnce());
+        expect(harness.collectChangesForContinuous).not.toHaveBeenCalled();
+    });
+
+    it("collects at most once per minimum interval, as event-triggered replication did", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
+        const harness = createSaveTriggerHarness(true, { syncMinimumInterval: 2000 });
+
+        await harness.initialise();
+        eventHub.emitEvent(EVENT_FILE_SAVED);
+        vi.setSystemTime(new Date("2026-12-01T00:00:01Z"));
+        eventHub.emitEvent(EVENT_FILE_SAVED);
+        expect(harness.collectChangesForContinuous).toHaveBeenCalledOnce();
+
+        vi.setSystemTime(new Date("2026-12-01T00:00:02Z"));
+        eventHub.emitEvent(EVENT_FILE_SAVED);
+        expect(harness.collectChangesForContinuous).toHaveBeenCalledTimes(2);
+        expect(harness.replicateDatabaseEvent).not.toHaveBeenCalled();
+    });
+
+    it("does not request a one-shot on editor save", async () => {
+        const { module, replicateUnattendedByEvent, save, saveCommand } = createObsidianEventHarness(
+            { liveSync: true, syncOnEditorSave: true },
+            true
+        );
+
+        module.swapSaveCommand();
+        saveCommand.callback();
+
+        expect(save).toHaveBeenCalledOnce();
+        await Promise.resolve();
+        expect(replicateUnattendedByEvent).not.toHaveBeenCalled();
+    });
+
+    it("does not request a one-shot on file open, and still checks the opened file for conflicts", async () => {
+        const { module, queueCheckForIfOpen, replicateUnattendedByEvent } = createObsidianEventHarness(
+            { liveSync: true, syncOnFileOpen: true },
+            true
+        );
+
+        await module.watchWorkspaceOpenAsync({ path: "opened.md" } as never);
+
+        expect(replicateUnattendedByEvent).not.toHaveBeenCalled();
+        expect(queueCheckForIfOpen).toHaveBeenCalledWith("opened.md");
+    });
+
+    it("does not request a one-shot after an automatic merge, and still rechecks the file", async () => {
+        const replicateUnattendedByEvent = vi.fn(async () => ({ status: "completed" as const }));
+        const queueCheckFor = vi.fn(async () => undefined);
+        const path = "merged.md" as FilePathWithPrefix;
+        const operations = createConflictResolutionOperations({
+            events: { emitEvent: vi.fn() },
+            databaseFileAccess: {
+                fetchEntryMeta: vi.fn(),
+                getConflictedRevs: vi.fn(async () => []),
+                storeWithBaseRevision: vi.fn(async () => "3-merged"),
+            },
+            fileHandler: {
+                deleteRevisionFromDB: vi.fn(async () => true),
+                dbToStorage: vi.fn(async () => true),
+            },
+            localDatabase: () => ({
+                tryAutoMerge: vi.fn(async () => ({ ok: AUTO_MERGED })),
+            }),
+            conflict: {
+                queueCheckFor,
+                resolveByDeletingRevision: vi.fn(async () => AUTO_MERGED),
+                resolveByUserInteraction: vi.fn(async () => false),
+            },
+            replication: { replicateUnattendedByEvent },
+            isEventReplicationCoveredByContinuous: () => true,
+            appLifecycle: { isSuspended: vi.fn(() => false) },
+            vault: { getActiveFilePath: vi.fn(() => undefined) },
+            storageAccess: { getFileNames: vi.fn(async () => []) },
+            currentSettings: () => ({ ...DEFAULT_SETTINGS, liveSync: true, syncAfterMerge: true }),
+            log: vi.fn(),
+        } as unknown as ConflictResolutionOperationsDependencies);
+
+        await operations.resolve(path);
+
+        expect(replicateUnattendedByEvent).not.toHaveBeenCalled();
         expect(queueCheckFor).toHaveBeenCalledWith(path);
     });
 });

@@ -653,6 +653,7 @@ The trigger mechanism for synchronisation.
 
 - **LiveSync** (`LIVESYNC`): Real-time, continuous, bidirectional synchronisation.
   Note: This requires a CouchDB or WebRTC P2P remote server. It is not supported for S3-compatible Object Storage.
+  Once continuous replication has started, the event triggers below do not start a separate synchronisation, because continuous replication already carries each change. With **Sync on Save** enabled, saving a file still runs **Scan for hidden files before replication** and **Scan customization automatically** when they are enabled.
 - **Periodic Sync** (`PERIODIC`): Synchronisation is performed at regular intervals specified by the **Periodic Sync interval** setting.
 - **On Events** (`ONEVENTS`): Synchronisation is triggered by specific events (such as save, file open, or startup) configured via the toggles below.
 

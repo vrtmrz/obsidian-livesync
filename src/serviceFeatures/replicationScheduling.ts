@@ -36,6 +36,8 @@ export interface ReplicationSchedulingControl {
 export interface ReplicationSchedulingViews {
     readonly replicationScheduling: ReplicationSchedulingControl;
     readonly readPendingContinuousStart: () => ContinuousReplicationNetworkFailure | undefined;
+    /** Whether continuous replication currently owns recurring synchronisation. */
+    readonly readContinuousOwnership: () => boolean;
 }
 
 interface ReplicationSchedulingDependencies {
@@ -461,6 +463,7 @@ export function useReplicationScheduling(
 
     return Object.freeze({
         readPendingContinuousStart: () => context.state.continuousStart?.failure,
+        readContinuousOwnership: () => context.state.continuousOwnsRecurring && !context.state.externalPolling,
         replicationScheduling: Object.freeze({
             setExternalPollingMode: (enabled: boolean) => setExternalPollingMode(context, enabled),
             markInitialOneShotSatisfied: () => markInitialOneShotSatisfied(context),

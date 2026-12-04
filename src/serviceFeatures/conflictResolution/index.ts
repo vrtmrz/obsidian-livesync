@@ -14,11 +14,13 @@ export type ConflictResolutionHost = NecessaryServices<
     InjectableServiceHub
 > & {
     readonly log: LogFunction;
+    /** Whether continuous replication already carries local changes. */
+    readonly isEventReplicationCoveredByContinuous: () => boolean;
 };
 
 /** Compose the host-neutral conflict handlers with the host's borrowed logger. */
 export const useConflictResolutionFeature = createServiceFeature((host: ConflictResolutionHost): void => {
-    const { services, serviceModules, log } = host;
+    const { services, serviceModules, log, isEventReplicationCoveredByContinuous } = host;
     const lifetime = new AbortController();
     const operations = createConflictResolutionOperations({
         events: services.context.events,
@@ -28,6 +30,7 @@ export const useConflictResolutionFeature = createServiceFeature((host: Conflict
         localDatabase: () => services.database.localDatabase,
         conflict: services.conflict,
         replication: services.replication,
+        isEventReplicationCoveredByContinuous,
         appLifecycle: services.appLifecycle,
         vault: services.vault,
         storageAccess: serviceModules.storageAccess,

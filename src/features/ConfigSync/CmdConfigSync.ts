@@ -55,7 +55,11 @@ import { base64ToArrayBuffer, base64ToString } from "octagonal-wheels/binary/bas
 import { ConflictResolveModal } from "@/modules/features/InteractiveConflictResolving/ConflictResolveModal.ts";
 import { forEachInScope } from "octagonal-wheels/concurrency/scoped.iteration";
 import { withScope } from "octagonal-wheels/resource/scope";
-import { EVENT_REQUEST_OPEN_PLUGIN_SYNC_DIALOG, eventHub } from "@/common/events.ts";
+import {
+    EVENT_COLLECT_CHANGES_FOR_CONTINUOUS,
+    EVENT_REQUEST_OPEN_PLUGIN_SYNC_DIALOG,
+    eventHub,
+} from "@/common/events.ts";
 import { PluginDialogModal } from "./PluginDialogModal.ts";
 import { $msg } from "@/common/translation";
 import type { InjectableServiceHub } from "@vrtmrz/livesync-commonlib/compat/services/implements/injectable/InjectableServiceHub";
@@ -484,6 +488,10 @@ export class ConfigSync extends LiveSyncCommands {
             this.showPluginSyncModal();
         }).addClass("livesync-ribbon-showcustom");
         eventHub.onEvent(EVENT_REQUEST_OPEN_PLUGIN_SYNC_DIALOG, () => this.showPluginSyncModal());
+        // Run the scan which the skipped one-shot would have run before replicating.
+        eventHub.onEvent(EVENT_COLLECT_CHANGES_FOR_CONTINUOUS, () => {
+            fireAndForget(() => this._everyBeforeReplicate(false));
+        });
     }
 
     private isStorageInsensitive(): boolean {
