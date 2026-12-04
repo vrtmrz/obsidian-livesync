@@ -6,6 +6,7 @@ import { cancelableDelay } from "octagonal-wheels/promises";
 import { openDeviceObservationIndex, type LocalObservationPageSource } from "./deviceObservationIndex";
 import type { HistoryPinService } from "./historyPinService";
 import { checkCancellation, isLocalRevisionDescendant } from "./localObservations";
+import { isNonEmptyString } from "./validation";
 
 import type {
     BackgroundPreparation,
@@ -55,7 +56,7 @@ export async function localDatabaseId(owner: LiveSyncLocalDB): Promise<string> {
     return await owner.readFromDatabase(async (db) => {
         if (hasAdapterId(db)) {
             const id = await db.id();
-            if (typeof id === "string" && id.length > 0) {
+            if (isNonEmptyString(id)) {
                 return id;
             }
         }

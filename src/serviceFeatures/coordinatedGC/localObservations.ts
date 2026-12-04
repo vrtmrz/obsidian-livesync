@@ -1,4 +1,4 @@
-import { isRecord } from "./validation";
+import { isMetadataChunkList, isRecord } from "./validation";
 import {
     DOCID_JOURNAL_SYNC_PARAMETERS,
     EntryTypes,
@@ -6,7 +6,7 @@ import {
     SYNCINFO_ID,
     VERSIONING_DOCID,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { isChunk, isMetadataChunkId } from "@vrtmrz/livesync-commonlib/compat/common/typeUtils";
+import { isChunk } from "@vrtmrz/livesync-commonlib/compat/common/typeUtils";
 import { isNotFoundError, readLegacyInlineData } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
 import { isDeviceAgreementControlDocument } from "@vrtmrz/livesync-commonlib/replication";
 import { isPathProbablyObfuscated } from "octagonal-wheels/encryption/obfuscatePath";
@@ -49,10 +49,6 @@ const TOMBSTONE_FIELDS = new Set(["_id", "_rev", "_deleted", "_revisions", "_rev
 // These Commonlib envelope markers are absent from its decoded local documents.
 const ENCRYPTED_METADATA_PREFIX = "/\\:";
 const ENCRYPTED_EDEN_FIELDS = ["h:++encrypted", "h:++encrypted-hkdf"];
-
-export function isObservedChunkList(value: unknown): value is readonly string[] {
-    return Array.isArray(value) && value.every(isMetadataChunkId);
-}
 
 export function revisionGeneration(rev: unknown): number {
     const match = typeof rev === "string" && /^([1-9]\d*)-\S+$/.exec(rev);
@@ -174,7 +170,7 @@ function observeMetadataRevision(document: ExactDocument): readonly string[] | u
         (type === undefined || (typeof type === "string" && METADATA_TYPES_WITH_CHILDREN.has(type))) &&
         "children" in document
     ) {
-        if (!isObservedChunkList(children)) {
+        if (!isMetadataChunkList(children)) {
             throw new UnreadableMetadataError("The local Metadata has invalid Chunk references");
         }
         return [...new Set(children)];

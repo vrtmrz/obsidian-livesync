@@ -1,9 +1,8 @@
-import { isLocalObservationSequence } from "./validation";
+import { isLocalObservationSequence, isMetadataChunkList } from "./validation";
 import type { FileReflectionProvenanceStoreFactory } from "@/serviceModules/FileReflectionProvenance";
 import {
     canHaveMetadataReferences,
     checkCancellation,
-    isObservedChunkList,
     readLocalRevisionReferences,
     revisionGeneration,
     type LocalObservationChange,
@@ -112,7 +111,7 @@ export function openDeviceObservationIndex(databaseId: string, stores: FileRefle
             typeof selected === "object" &&
             selected !== null &&
             revisionGeneration(selected.rev) > 0 &&
-            isObservedChunkList(selected.chunkIds)
+            isMetadataChunkList(selected.chunkIds)
         ) {
             return selected;
         }
@@ -123,7 +122,7 @@ export function openDeviceObservationIndex(databaseId: string, stores: FileRefle
         checkCancellation(signal);
         if (typeof old === "object" && old?.kind === "metadata" && Array.isArray(old.revisions)) {
             const known = old.revisions.find((item) => item?.rev === rev)?.chunkIds;
-            if (isObservedChunkList(known)) {
+            if (isMetadataChunkList(known)) {
                 return known;
             }
         }

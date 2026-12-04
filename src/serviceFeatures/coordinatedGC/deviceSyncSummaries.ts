@@ -16,6 +16,7 @@ import {
     publishReadmissionSummary,
 } from "./deviceSyncSummaries.publication";
 import { deviceScopeKey } from "./deviceScope";
+import { isNonNegativeSafeInteger } from "./validation";
 
 export type {
     DeviceSyncReadmissionScope,
@@ -31,6 +32,7 @@ type HeadWriter = CapturedDeviceSummarySession & {
     ): ReturnType<typeof exchangeDeviceSyncSummaries>;
 };
 
+/** Publish this device's Head through a single writer shared by sync and readmission. */
 export function createDeviceSummaryExchange(
     captureSession: CaptureDeviceSummarySession,
     storage: FileReflectionProvenanceStoreFactory,
@@ -58,7 +60,7 @@ export function createDeviceSummaryExchange(
         getReadmissionView: () => DeviceObservationPrefix | undefined
     ): Promise<VerifiedReadmissionPublication | undefined> {
         const scope = { ...request };
-        if (!Number.isSafeInteger(scope.lastAppliedGC) || scope.lastAppliedGC < 0) {
+        if (!isNonNegativeSafeInteger(scope.lastAppliedGC)) {
             return;
         }
         try {

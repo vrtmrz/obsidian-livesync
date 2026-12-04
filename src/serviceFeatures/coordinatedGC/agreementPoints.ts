@@ -1,5 +1,4 @@
-import { compareCodeUnits, isNonEmptyString, isRecord } from "./validation";
-import { isObservedChunkList } from "./localObservations";
+import { compareCodeUnits, isMetadataChunkList, isNonEmptyString, isRecord } from "./validation";
 import { matchesAgreementMember } from "./agreementMembership";
 import type { ChunkCandidateFileEvidence } from "@vrtmrz/livesync-commonlib/diagnostics";
 import type { SimpleStore } from "@vrtmrz/livesync-commonlib/compat/common/utils";
@@ -75,8 +74,8 @@ function parseAgreementPoints(value: unknown): StoredAgreementPoints | undefined
     }
     if (isRecord(value) && isNonEmptyString(value.latest)) {
         const { latest, previous, latestScope, previousScope, latestChunkIds, previousChunkIds } = value;
-        const latestReferences = isObservedChunkList(latestChunkIds) ? { latestChunkIds } : undefined;
-        const previousReferences = isObservedChunkList(previousChunkIds) ? { previousChunkIds } : undefined;
+        const latestReferences = isMetadataChunkList(latestChunkIds) ? { latestChunkIds } : undefined;
+        const previousReferences = isMetadataChunkList(previousChunkIds) ? { previousChunkIds } : undefined;
         if (isOptionalScope(latestScope) && isOptionalScope(previousScope)) {
             if (previous === undefined && previousScope === undefined) {
                 return { latest, ...(latestScope && { latestScope }), ...latestReferences };

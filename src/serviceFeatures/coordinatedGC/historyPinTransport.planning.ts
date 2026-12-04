@@ -1,6 +1,6 @@
 import type { DeviceSyncSummaryStore } from "@vrtmrz/livesync-commonlib/replication";
 import { HISTORY_PIN_MAX_AGE_MS, type HistoryPin, type HistoryPinDirectory } from "./historyPins";
-import { isRecord } from "./validation";
+import { isNonNegativeSafeInteger, isRecord } from "./validation";
 import type {
     Anchor,
     PinHeader,
@@ -14,7 +14,6 @@ import type {
 import {
     MAX_DIRECTORY_PINS,
     MAX_DOCUMENT_BYTES,
-    isNonNegativeSafeInteger,
     isPositiveBytes,
     makePart,
     normaliseAnchors,

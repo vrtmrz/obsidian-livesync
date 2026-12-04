@@ -11,6 +11,7 @@ import type { DeviceObservationPrefix } from "./deviceObservations.types";
 import { DEFAULT_HISTORY_PIN_SETTINGS, openHistoryPins, type HistoryPin, type HistoryPinSettings } from "./historyPins";
 import { pruneExpiredHistoryPins, publishHistoryPins, readHistoryPins } from "./historyPinTransport";
 import type { AgreementReportInspectionScope } from "./inspectAgreementReports";
+import { isNonEmptyString, isNonNegativeSafeInteger } from "./validation";
 
 type Binding = { remoteId: string; deviceId: string };
 
@@ -19,11 +20,9 @@ function isBinding(value: unknown): value is Binding {
         !!value &&
         typeof value === "object" &&
         "remoteId" in value &&
-        typeof value.remoteId === "string" &&
-        value.remoteId.length > 0 &&
+        isNonEmptyString(value.remoteId) &&
         "deviceId" in value &&
-        typeof value.deviceId === "string" &&
-        value.deviceId.length > 0
+        isNonEmptyString(value.deviceId)
     );
 }
 
@@ -60,7 +59,7 @@ export function createHistoryPinService(
                 intervalMinutes === 10 || intervalMinutes === 60
                     ? intervalMinutes
                     : DEFAULT_HISTORY_PIN_SETTINGS.intervalMinutes,
-            maxPins: Number.isSafeInteger(maxPins) && maxPins >= 0 ? maxPins : DEFAULT_HISTORY_PIN_SETTINGS.maxPins,
+            maxPins: isNonNegativeSafeInteger(maxPins) ? maxPins : DEFAULT_HISTORY_PIN_SETTINGS.maxPins,
         };
     }
 

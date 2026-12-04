@@ -1,4 +1,11 @@
-import { compareCodeUnits, isLocalObservationSequence, isRecord } from "./validation";
+import {
+    compareCodeUnits,
+    isLocalObservationSequence,
+    isNonEmptyString,
+    isNonNegativeSafeInteger,
+    isPositiveSafeInteger as isSequence,
+    isRecord,
+} from "./validation";
 import { deviceScopeKey } from "./deviceScope";
 import { computeFileContentHash } from "@vrtmrz/livesync-commonlib/hashing";
 import { DEFAULT_SETTINGS } from "@vrtmrz/livesync-commonlib/compat/common/types";
@@ -65,10 +72,6 @@ type PinState = {
     lastHeadFingerprint?: string;
 };
 
-function isSequence(value: unknown): value is number {
-    return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-
 function isTime(value: unknown): value is number {
     return typeof value === "number" && Number.isFinite(value);
 }
@@ -128,10 +131,7 @@ function readState(value: unknown): PinState {
             throw new Error("Invalid local History Pin sequence order");
         }
     }
-    if (
-        value.maxPins !== undefined &&
-        (typeof value.maxPins !== "number" || !Number.isSafeInteger(value.maxPins) || value.maxPins < 0)
-    ) {
+    if (value.maxPins !== undefined && !isNonNegativeSafeInteger(value.maxPins)) {
         throw new Error("Invalid local History Pin limit");
     }
     if (value.lastCapturedAt !== undefined && !isTime(value.lastCapturedAt)) {
@@ -155,6 +155,11 @@ function copyAnchor(anchor: HistoryPinAnchor): HistoryPinAnchor {
         : { id: anchor.id, rev: anchor.rev, chunkIds: [...anchor.chunkIds] };
 }
 
+/** A local Pin stores the non-empty reference strings observed for a Metadata revision. */
+function isLocalPinChunkList(value: unknown): value is readonly string[] {
+    return Array.isArray(value) && value.every(isNonEmptyString);
+}
+
 function parsePin(value: unknown, expected: HistoryPinDirectoryEntry): HistoryPin {
     if (!isRecord(value) || !isSequence(value.sequence) || !isTime(value.capturedAt) || !Array.isArray(value.anchors)) {
         throw new Error(`Invalid local History Pin ${expected.sequence}`);
@@ -163,21 +168,14 @@ function parsePin(value: unknown, expected: HistoryPinDirectoryEntry): HistoryPi
         throw new Error(`Local History Pin ${expected.sequence} does not match its catalogue entry`);
     }
     const anchors = value.anchors.map((anchor): HistoryPinAnchor => {
-        if (
-            !isRecord(anchor) ||
-            typeof anchor.id !== "string" ||
-            !anchor.id ||
-            typeof anchor.rev !== "string" ||
-            !anchor.rev
-        ) {
+        if (!isRecord(anchor) || !isNonEmptyString(anchor.id) || !isNonEmptyString(anchor.rev)) {
             throw new Error(`Invalid local History Pin anchor in ${expected.sequence}`);
         }
         const head = { id: anchor.id, rev: anchor.rev };
-        if (anchor.chunkIds === undefined) return head;
-        if (
-            !Array.isArray(anchor.chunkIds) ||
-            !anchor.chunkIds.every((id) => typeof id === "string" && id.length > 0)
-        ) {
+        if (anchor.chunkIds === undefined) {
+            return head;
+        }
+        if (!isLocalPinChunkList(anchor.chunkIds)) {
             throw new Error(`Invalid local History Pin Chunk references in ${expected.sequence}`);
         }
         return { ...head, chunkIds: [...anchor.chunkIds] };
@@ -251,7 +249,7 @@ async function collectAnchors(
             anchors.push(head);
             continue;
         }
-        if (!Array.isArray(chunkIds) || !chunkIds.every((id) => typeof id === "string" && id.length > 0)) {
+        if (!isLocalPinChunkList(chunkIds)) {
             throw new Error("Invalid Chunk references for History Pin revision");
         }
         anchors.push({ ...head, chunkIds: [...new Set(chunkIds)] });

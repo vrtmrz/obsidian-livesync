@@ -1,5 +1,6 @@
 import type { DeviceSyncSummarySession, DeviceSyncSummaryStore } from "@vrtmrz/livesync-commonlib/replication";
 import type { HistoryPin, HistoryPinDirectory } from "./historyPins";
+import { isNonNegativeSafeInteger } from "./validation";
 import {
     activeBytesWithinLimit,
     choosePinsWithinBudget,
@@ -24,7 +25,6 @@ import {
     writeCatalog,
 } from "./historyPinTransport.store";
 import {
-    isNonNegativeSafeInteger,
     makeCatalog,
     makeScope,
     samePayload,

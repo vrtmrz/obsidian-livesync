@@ -5,7 +5,9 @@ import {
     type LocalRecordingServices,
     type LocalRecordingSession,
 } from "./localDeviceRecording";
+import { isNonNegativeSafeInteger } from "./validation";
 
+/** Publish the applied position of the local database that completed Catch-up. */
 export function registerAppliedGcAcknowledgement(
     replication: LocalRecordingServices["replication"],
     recording: Pick<LocalDeviceRecording, "currentSession" | "isActive" | "assertActive" | "openVerifiedPrefix">,
@@ -15,7 +17,7 @@ export function registerAppliedGcAcknowledgement(
 ) {
     replication.onCouchDBGcApplied?.addHandler(async (position) => {
         const active = recording.currentSession();
-        if (!active || !Number.isSafeInteger(position.lastAppliedGC) || position.lastAppliedGC < 0) {
+        if (!active || !isNonNegativeSafeInteger(position.lastAppliedGC)) {
             return true;
         }
         const scope = { ...position };

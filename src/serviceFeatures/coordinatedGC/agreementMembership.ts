@@ -4,6 +4,7 @@ import type {
     DeviceSyncSummaryParticipant,
     DeviceSyncSummarySession,
 } from "@vrtmrz/livesync-commonlib/replication";
+import { isNonEmptyString, isNonNegativeSafeInteger, isPositiveSafeInteger } from "./validation";
 
 export function sameOrderedIds(left: readonly string[], right: readonly string[]): boolean {
     return left.length === right.length && left.every((id, index) => id === right[index]);
@@ -15,12 +16,9 @@ export function matchesAgreementMember(report: DeviceSyncSummaryParticipant, mem
     const { floor } = member;
     if (!floor) return true;
     return (
-        Number.isSafeInteger(floor.publication) &&
-        floor.publication > 0 &&
-        typeof floor.fingerprint === "string" &&
-        floor.fingerprint.length > 0 &&
-        Number.isSafeInteger(floor.lastAppliedGC) &&
-        floor.lastAppliedGC >= 0 &&
+        isPositiveSafeInteger(floor.publication) &&
+        isNonEmptyString(floor.fingerprint) &&
+        isNonNegativeSafeInteger(floor.lastAppliedGC) &&
         report.evidence.lastAppliedGC !== null &&
         report.evidence.lastAppliedGC >= floor.lastAppliedGC &&
         (report.publication > floor.publication ||

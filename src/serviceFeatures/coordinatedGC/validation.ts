@@ -1,15 +1,19 @@
-export function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { isMetadataChunkId } from "@vrtmrz/livesync-commonlib/compat/common/typeUtils";
+import { isNonEmptyString, isNonNegativeSafeInteger } from "@vrtmrz/livesync-commonlib/compat/common/utils.type";
 
-export function isNonEmptyString(value: unknown): value is string {
-    return typeof value === "string" && value.length > 0;
-}
+export { isNonEmptyString, isNonNegativeSafeInteger };
+export { isPositiveSafeInteger, isRecord } from "@vrtmrz/livesync-commonlib/compat/common/utils.type";
 
 export function compareCodeUnits(left: string, right: string): number {
     return left < right ? -1 : left > right ? 1 : 0;
 }
 
+/** The cursor accepted by the local observation store. */
 export function isLocalObservationSequence(value: unknown): value is string | number {
-    return isNonEmptyString(value) || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
+    return isNonEmptyString(value) || isNonNegativeSafeInteger(value);
+}
+
+/** Verify that every entry names a Chunk, including for a valid empty reference list. */
+export function isMetadataChunkList(value: unknown): value is readonly string[] {
+    return Array.isArray(value) && value.every(isMetadataChunkId);
 }

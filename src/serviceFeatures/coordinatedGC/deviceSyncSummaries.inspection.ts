@@ -4,12 +4,14 @@ import type { DeviceSummaryExchange } from "./deviceSyncSummaries";
 import type { CaptureDeviceSummarySession } from "./deviceSyncSummaries.session";
 import type { HistoryPinService } from "./historyPinService";
 import type { AgreementReportInspectionOptions } from "./inspectAgreementReports";
+import { isNonEmptyString } from "./validation";
 
 type AgreementStatus = {
     readonly observerDeviceId: string;
     readonly control: GcGenerationControl | undefined;
 };
 
+/** Read the collector's status and verified reference sources for preview. */
 export function createDeviceSummaryInspection(
     captureSession: CaptureDeviceSummarySession,
     readPreviousSummaries: DeviceSummaryExchange["readPreviousSummaries"],
@@ -20,7 +22,7 @@ export function createDeviceSummaryInspection(
         async readAgreementStatus(checkCurrent: () => void): Promise<AgreementStatus | undefined> {
             const { check, withSession } = captureSession(checkCurrent);
             const status = await withSession(async (remote) => {
-                if (typeof remote.deviceId !== "string" || remote.deviceId.length === 0) {
+                if (!isNonEmptyString(remote.deviceId)) {
                     return;
                 }
                 if (!remote.readAgreementAuthority) {

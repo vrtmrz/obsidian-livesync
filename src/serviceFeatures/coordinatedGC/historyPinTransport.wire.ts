@@ -1,7 +1,13 @@
-import { isChunk } from "@vrtmrz/livesync-commonlib/compat/common/typeUtils";
 import { computeFileContentHash } from "@vrtmrz/livesync-commonlib/hashing";
 import type { DeviceSyncSummarySession } from "@vrtmrz/livesync-commonlib/replication";
-import { compareCodeUnits, isNonEmptyString, isRecord } from "./validation";
+import {
+    compareCodeUnits,
+    isMetadataChunkList,
+    isNonEmptyString,
+    isNonNegativeSafeInteger,
+    isPositiveSafeInteger as isPositiveBytes,
+    isRecord,
+} from "./validation";
 import type {
     Anchor,
     CatalogDocument,
@@ -19,13 +25,7 @@ export const MAX_WORK_PARTS = 8192;
 
 const PROTOCOL = "livesync-history-pin-v1";
 
-export function isNonNegativeSafeInteger(value: unknown): value is number {
-    return Number.isSafeInteger(value) && (value as number) >= 0;
-}
-
-export function isPositiveBytes(value: unknown): value is number {
-    return Number.isSafeInteger(value) && (value as number) > 0;
-}
+export { isPositiveBytes };
 
 function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
     const keys = new Set(allowed);
@@ -64,13 +64,10 @@ export function normaliseAnchors(value: unknown): Anchor[] | undefined {
             anchors.push({ id, rev });
             continue;
         }
-        if (
-            !Array.isArray(chunkIds) ||
-            !chunkIds.every((chunk) => isNonEmptyString(chunk) && chunk.length > 2 && isChunk(chunk))
-        ) {
+        if (!isMetadataChunkList(chunkIds)) {
             return;
         }
-        anchors.push({ id, rev, chunkIds: [...new Set(chunkIds as string[])].sort(compareCodeUnits) });
+        anchors.push({ id, rev, chunkIds: [...new Set(chunkIds)].sort(compareCodeUnits) });
     }
     return anchors.sort((left, right) => compareCodeUnits(left.id, right.id));
 }
