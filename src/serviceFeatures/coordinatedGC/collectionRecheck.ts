@@ -1,5 +1,6 @@
 import type { GcCollectionPlan, GcGenerationControl } from "@vrtmrz/livesync-commonlib/replication";
-import { sameOrderedIds } from "./agreementMembership";
+import { hasSameAgreementMemberBinding, sameOrderedIds } from "./agreementMembership";
+import { hasOnlyPendingCoverageGap, hasStableCandidateEnumeration } from "./candidateCoverage";
 import type { AgreementReportInspectionScope } from "./inspectAgreementReports";
 import type { ConfirmedGcSelection, CoordinatedGcReview, GcDeletion } from "./managementView";
 
@@ -7,6 +8,7 @@ type LockedCollectionReview = CoordinatedGcReview & {
     readonly scope: AgreementReportInspectionScope & { readonly control: GcGenerationControl };
 };
 
+/** Check that the observed lock, remote, and enrolled devices still agree with the plan. */
 export function matchesLockedCollectionPlan(
     plan: GcCollectionPlan,
     review: CoordinatedGcReview
@@ -29,6 +31,7 @@ export function matchesLockedCollectionPlan(
     );
 }
 
+/** Verify that the user's confirmed preview matches the plan and the current summary owners. */
 export function matchesConfirmedGcSelection(
     plan: GcCollectionPlan,
     confirmed: ConfirmedGcSelection,
@@ -48,6 +51,7 @@ export function matchesConfirmedGcSelection(
     );
 }
 
+/** Require current local references and the coverage appropriate to the review's provisional or ready state. */
 export function hasAcceptableCollectionCoverage(review: LockedCollectionReview): boolean {
     if (review.kind !== "ready" && review.kind !== "provisional") {
         return false;
@@ -56,19 +60,20 @@ export function hasAcceptableCollectionCoverage(review: LockedCollectionReview):
         return false;
     }
     const observer = review.pendingCoverage.find(({ deviceId }) => deviceId === review.scope.observerDeviceId);
+    if (observer?.localObservation !== "complete") {
+        return false;
+    }
+    if (review.kind === "provisional") {
+        return hasOnlyPendingCoverageGap(review.diagnostics);
+    }
     return (
-        (review.kind !== "ready" || review.pendingCoverage.every(({ coverage }) => coverage === "complete")) &&
-        observer?.localObservation === "complete" &&
-        (review.kind !== "ready" || review.diagnostics.status === "complete") &&
-        (review.kind !== "provisional" ||
-            (review.diagnostics.status === "partial" &&
-                review.diagnostics.issues.length > 0 &&
-                review.diagnostics.issues.every(({ reason }) => reason === "participant-coverage"))) &&
-        review.diagnostics.coverage.enumerationComplete &&
-        !review.diagnostics.coverage.changedDuringRun
+        review.pendingCoverage.every(({ coverage }) => coverage === "complete") &&
+        review.diagnostics.status === "complete" &&
+        hasStableCandidateEnumeration(review.diagnostics)
     );
 }
 
+/** Keep confirmed Chunks whose exact revisions are still eligible after rechecking. */
 export function confirmedCandidateIntersection(
     confirmed: readonly GcDeletion[],
     rechecked: readonly GcDeletion[]
@@ -85,16 +90,7 @@ function sameMemberBindings(
         return false;
     }
     const members = new Map(right.map((member) => [member.deviceId, member]));
-    return left.every((member) => {
-        const other = members.get(member.deviceId);
-        return (
-            other !== undefined &&
-            other.databaseId === member.databaseId &&
-            other.floor?.publication === member.floor?.publication &&
-            other.floor?.fingerprint === member.floor?.fingerprint &&
-            other.floor?.lastAppliedGC === member.floor?.lastAppliedGC
-        );
-    });
+    return left.every((member) => hasSameAgreementMemberBinding(member, members.get(member.deviceId)));
 }
 
 function sameSummaryOwners(

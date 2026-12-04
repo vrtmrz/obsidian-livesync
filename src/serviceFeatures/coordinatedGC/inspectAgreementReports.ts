@@ -1,5 +1,6 @@
 import type { AgreementRevisionReferenceReader } from "./agreementPoints";
-import { matchesAgreementMember, sameOrderedIds } from "./agreementMembership";
+import { hasSameAgreementMemberBinding, matchesAgreementMember, sameOrderedIds } from "./agreementMembership";
+import { hasOnlyParticipantCoverageIssues, hasStableCandidateEnumeration } from "./candidateCoverage";
 import type { HistoryPin } from "./historyPins";
 import { protectHistoryPinChunks } from "./historyPinProtection";
 import {
@@ -113,16 +114,7 @@ function sameMembers(
     return (
         ids.size === left.length &&
         left.length === right.size &&
-        left.every(({ deviceId, databaseId, floor }) => {
-            const other = right.get(deviceId);
-            return (
-                other !== undefined &&
-                other.databaseId === databaseId &&
-                floor?.publication === other.floor?.publication &&
-                floor?.fingerprint === other.floor?.fingerprint &&
-                floor?.lastAppliedGC === other.floor?.lastAppliedGC
-            );
-        })
+        left.every((member) => hasSameAgreementMemberBinding(member, right.get(member.deviceId)))
     );
 }
 
@@ -398,14 +390,11 @@ function plannedCollectionEvidence(
         participants.every(({ pendingCoverage }) => pendingCoverage === "complete");
     const localObserver = participants.find(({ deviceId }) => deviceId === before?.scope.observerDeviceId);
     const localObservationComplete = localObserver?.localObservation === "complete";
-    const onlyPendingCoverageIssues =
-        result.issues.length > 0 && result.issues.every(({ reason }) => reason === "participant-coverage");
     const stable =
         changedParticipants.length === 0 &&
-        (result.status === "complete" || (result.status === "partial" && onlyPendingCoverageIssues)) &&
-        result.coverage.enumerationComplete &&
-        !result.coverage.changedDuringRun &&
-        result.issues.every(({ reason }) => reason === "participant-coverage");
+        (result.status === "complete" || (result.status === "partial" && result.issues.length > 0)) &&
+        hasStableCandidateEnumeration(result) &&
+        hasOnlyParticipantCoverageIssues(result.issues);
     const projectable = historyComplete && localObservationComplete && stable && current?.onlyExpectedDevices === true;
     const projectableCandidateIds = !projectable
         ? []

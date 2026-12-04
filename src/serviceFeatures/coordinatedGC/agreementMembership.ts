@@ -10,6 +10,17 @@ export function sameOrderedIds(left: readonly string[], right: readonly string[]
     return left.length === right.length && left.every((id, index) => id === right[index]);
 }
 
+/** Compare the database binding and admission floor of two records for the same device. */
+export function hasSameAgreementMemberBinding(member: DeviceAgreementMember, observed?: DeviceAgreementMember): boolean {
+    return (
+        observed !== undefined &&
+        member.databaseId === observed.databaseId &&
+        member.floor?.publication === observed.floor?.publication &&
+        member.floor?.fingerprint === observed.floor?.fingerprint &&
+        member.floor?.lastAppliedGC === observed.floor?.lastAppliedGC
+    );
+}
+
 export function matchesAgreementMember(report: DeviceSyncSummaryParticipant, member: DeviceAgreementMember): boolean {
     if (report.status !== "verified" || report.deviceId !== member.deviceId || report.databaseId !== member.databaseId)
         return false;

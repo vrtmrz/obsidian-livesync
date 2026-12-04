@@ -8,6 +8,7 @@ import type {
 } from "./inspectAgreementReports";
 import type { CoordinatedGcBlocker, CoordinatedGcReview, GcDeletion } from "./managementView";
 import { createGcBlocker, reviewBlockers } from "./managementReview.blockers";
+import { hasOnlyPendingCoverageGap } from "./candidateCoverage";
 
 export { createGcBlocker } from "./managementReview.blockers";
 export {
@@ -90,16 +91,6 @@ export function hasTrustedCollectionProjection(
         planned.localObservationComplete &&
         planned.stable &&
         planned.changedParticipants.length === 0
-    );
-}
-
-function hasOnlyPendingCoverageGap(diagnostics: ChunkCandidateResult): boolean {
-    return (
-        diagnostics.status === "partial" &&
-        diagnostics.issues.length > 0 &&
-        diagnostics.issues.every(({ reason }) => reason === "participant-coverage") &&
-        diagnostics.coverage.enumerationComplete &&
-        !diagnostics.coverage.changedDuringRun
     );
 }
 

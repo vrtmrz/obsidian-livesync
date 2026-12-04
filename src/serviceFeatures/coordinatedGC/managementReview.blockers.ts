@@ -6,6 +6,7 @@ import type {
 } from "./inspectAgreementReports";
 import type { CoordinatedGcBlocker, CoordinatedGcBlockerCode } from "./managementView";
 import { isNonEmptyString } from "./validation";
+import { hasOnlyParticipantCoverageIssues } from "./candidateCoverage";
 
 type BlockerDetails = Partial<Omit<CoordinatedGcBlocker, "code">>;
 const MAX_DISPLAYED_CHUNKS = 100;
@@ -58,7 +59,7 @@ function retentionBlocker(
         blocker = addRetentionEvidence(blocker, diagnostics.held, planned.changedParticipants);
     }
     if (
-        diagnostics.issues.some(({ reason }) => reason !== "participant-coverage") ||
+        !hasOnlyParticipantCoverageIssues(diagnostics.issues) ||
         (planned.pendingComplete && diagnostics.status !== "complete")
     ) {
         blocker = addRetentionEvidence(blocker, diagnostics.held);

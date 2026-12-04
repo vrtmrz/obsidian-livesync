@@ -19,7 +19,7 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
     - History Pins can protect selected drafts between Periodic synchronisations. **History Pin interval** and **Maximum history Pins on this device** control how often and how many to keep. A limit of zero turns off these optional Pins.
     - A device that misses a collection catches up during ordinary synchronisation. The next collection waits for every joined device to report the current generation, including devices with Pins turned off.
     - **Review devices** lets you remove a retired or long-absent device from the remote. It can rejoin with the same database when its GC generation is current and the remote can verify its previous Device Sync Summary. New devices and returning devices that need a fresh database join after Fetch and Vault reconciliation succeed.
-    - Catch-up also checks Chunks used only by the common revision selected for automatic merge of a local conflict. A device can restore a collected Chunk before sending the conflicting file revisions.
+    - Catch-up also checks Chunks from revisions that could serve as merge bases for local conflicts. A device can restore a collected Chunk before sending the conflicting file revisions.
 
 ### Fixed
 

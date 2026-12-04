@@ -4,6 +4,7 @@ import type { IReplicatorService } from "@vrtmrz/livesync-commonlib/compat/servi
 import { getCouchDBReplicatorConfigurationIdentity } from "@/common/core/replication/configurationIdentity";
 import { withOwnedRemoteResource } from "@/common/core/replication/ownedRemoteResource";
 
+/** Capture the local and remote configuration for each bounded summary exchange. */
 export function createDeviceSummarySessionFactory(
     settings: () => RemoteDBSettings,
     replicator: Pick<IReplicatorService, "createRemoteResource">

@@ -42,6 +42,7 @@ async function publishObservedHistory(
     return stored ? report.coverage : "partial";
 }
 
+/** Read and publish agreement points using the currently verified device summaries. */
 export function createAgreementHistory(
     storage: FileReflectionProvenanceStoreFactory,
     reportFailure: (message: string) => void
