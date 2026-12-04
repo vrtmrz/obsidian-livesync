@@ -12,7 +12,6 @@ COPY package.json package-lock.json ./
 COPY src/apps/cli/package.json ./src/apps/cli/package.json
 COPY src/apps/webapp/package.json ./src/apps/webapp/package.json
 COPY src/apps/webpeer/package.json ./src/apps/webpeer/package.json
-COPY vendor/ ./vendor/
 RUN npm ci
 
 COPY . .

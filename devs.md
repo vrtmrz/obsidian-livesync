@@ -126,6 +126,16 @@ Shared synchronisation code is compiled and typed by the `@vrtmrz/livesync-commo
 
 Changes spanning both repositories must first produce a packed Commonlib artefact which passes its standalone package checks. Install that exact artefact in LiveSync, then run the LiveSync type checks, unit tests, application builds, CLI E2E, and any focused real-Obsidian E2E required by the changed boundary. Replace the temporary artefact reference with the reviewed immutable package version before release.
 
+To test an unpublished Commonlib change locally, run `npm ci` in Self-hosted LiveSync, then run
+`npm run commonlib:preview -- <branch or full commit SHA>` from the same checkout. The command fetches
+the revision from the Commonlib repository into a temporary directory, runs its package build, and
+installs the packed artefact in `node_modules`. It prints the resolved commit and the archive's SHA-256.
+Use the full commit SHA in shared test instructions so others can reproduce the result.
+
+The preview applies to the local installation. `npm ci` restores the dependency from the lockfile.
+Source Docker builds use their own dependency installation. Standard application CI and source Docker
+builds require the published package when a change uses new Commonlib APIs.
+
 When a change requires a new Commonlib entry point or behaviour, publish and
 validate that immutable Commonlib version before releasing a dependent
 application. Follow the [Commonlib release sequence](https://github.com/vrtmrz/livesync-commonlib/blob/main/docs/releasing.md#coordinating-package-and-application-releases),

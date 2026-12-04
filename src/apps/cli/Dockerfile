@@ -62,7 +62,6 @@ WORKDIR /build
 
 # Install workspace dependencies first (layer-cache friendly)
 COPY package.json package-lock.json ./
-COPY vendor/ ./vendor/
 RUN npm install
 
 # Copy the full source tree and build the CLI bundle

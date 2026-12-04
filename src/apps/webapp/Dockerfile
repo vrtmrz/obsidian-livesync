@@ -27,7 +27,6 @@ WORKDIR /build
 
 # Install workspace dependencies (all apps share the root package.json)
 COPY package.json ./
-COPY vendor/ ./vendor/
 RUN npm install
 
 # Copy the full source tree and build the WebApp bundle
