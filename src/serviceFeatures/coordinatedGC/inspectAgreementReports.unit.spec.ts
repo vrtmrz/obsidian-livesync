@@ -32,6 +32,21 @@ const childIds = [[], ["h:x"], ["h:discarded"], ["h:y"], [], []];
 const liveChunks = ["h:discarded", "h:orphan", "h:peer-only", "h:x", "h:y"];
 const anotherFile = { id: "f:peer-only.md", revisions: [{ revision: "1-peer", chunkIds: ["h:peer-only"] }] };
 
+function metadataRevision(id: string, path: string, hashes: string[], children: string[]) {
+    return {
+        _id: id as DocumentID,
+        _rev: `${hashes.length}-${hashes[hashes.length - 1]}`,
+        _revisions: { start: hashes.length, ids: [...hashes].reverse() },
+        path: path as FilePathWithPrefix,
+        type: "plain" as const,
+        ctime: 0,
+        mtime: 0,
+        size: 0,
+        eden: {},
+        children,
+    };
+}
+
 function prepareTransport() {
     type Stored = Awaited<ReturnType<DeviceSyncSummaryStore["read"]>>;
     const documents = new Map<string, NonNullable<Stored>>();
@@ -71,18 +86,9 @@ describe("read-only agreement report inspection", () => {
     beforeEach(async () => {
         db = new PouchDB<EntryDoc>(crypto.randomUUID(), { adapter: "idb" });
         await db.bulkDocs(
-            branch.map((hash, index) => ({
-                _id: fileId as DocumentID,
-                _rev: `${index + 1}-${hash}`,
-                _revisions: { start: index + 1, ids: branch.slice(0, index + 1).reverse() },
-                path: "asymmetric.md" as FilePathWithPrefix,
-                type: "plain" as const,
-                ctime: 0,
-                mtime: 0,
-                size: 0,
-                eden: {},
-                children: childIds[index],
-            })),
+            branch.map((_, index) =>
+                metadataRevision(fileId, "asymmetric.md", branch.slice(0, index + 1), childIds[index])
+            ),
             { new_edits: false }
         );
         await db.bulkDocs(liveChunks.map((id) => ({ _id: id as DocumentID, type: "leaf" as const, data: id })));
@@ -207,6 +213,38 @@ describe("read-only agreement report inspection", () => {
         expect(remote.pending.mock.calls[0][0].owners.map(({ deviceId }) => deviceId)).toEqual(roster);
         expect(remote.write).not.toHaveBeenCalled();
         expect(await source.info()).toEqual(start);
+    });
+
+    it("keeps both merge bases of three live leaves after an overlapping History Pin is cleared", async () => {
+        const remote = await fixture();
+        const id = "conflicted.md";
+        const paths = [
+            ["base"],
+            ["base", "left"],
+            ["base", "near"],
+            ["base", "near", "right"],
+            ["base", "near", "third"],
+        ];
+        const revisions = paths.map((hashes) => metadataRevision(id, id, hashes, [`h:${hashes[hashes.length - 1]}`]));
+        await db.bulkDocs(revisions, { new_edits: false });
+        const branchChunks = revisions.map(({ children }) => children[0]);
+        await db.bulkDocs(
+            branchChunks.map((chunk) => ({ _id: chunk as DocumentID, type: "leaf" as const, data: chunk }))
+        );
+
+        const pin = {
+            sequence: 1,
+            capturedAt: 1,
+            anchors: [{ id: "old.md", rev: "1-snapshot", chunkIds: ["h:near", "h:discarded"] }],
+        };
+        const withPin = await remote.inspect({ readHistoryPins: async () => [pin] });
+        expect(withPin.protected).toEqual(expect.arrayContaining([...branchChunks, "h:discarded"]));
+        expect(withPin.candidates).toEqual(["h:orphan"]);
+
+        const cleared = await remote.inspect({ readHistoryPins: async () => [] });
+        expect(cleared.protected).toEqual(expect.arrayContaining(branchChunks));
+        expect(cleared.candidates).toEqual(["h:discarded", "h:orphan"]);
+        expect(remote.write).not.toHaveBeenCalled();
     });
 
     it("keeps recoverable candidate projections separate from incomplete pending diagnostics", async () => {
