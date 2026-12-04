@@ -12,6 +12,10 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+## 1.0.54
+
+4th December, 2026
+
 ### Fixed
 
 - Fewer repeated 'Could not reconcile' notices when returning to Obsidian on iOS ([#1393](https://github.com/vrtmrz/obsidian-livesync/issues/1393))
