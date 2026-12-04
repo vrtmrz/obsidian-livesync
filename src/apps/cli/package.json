@@ -1,7 +1,7 @@
 {
     "name": "self-hosted-livesync-cli",
     "private": true,
-    "version": "1.0.53-cli",
+    "version": "1.0.54-cli",
     "main": "dist/index.cjs",
     "type": "module",
     "engines": {
@@ -42,7 +42,7 @@
     "dependencies": {
         "@aws-crypto/sha256-js": "5.2.0",
         "chokidar": "6.0.0",
-        "minimatch": "^11.0.3",
+        "minimatch": "^11.0.10",
         "octagonal-wheels": "0.1.57",
         "pouchdb-adapter-http": "^9.0.0",
         "pouchdb-adapter-leveldb": "^9.0.0",
