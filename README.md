@@ -110,6 +110,7 @@ If you would rather not set up and maintain a server yourself, the following pro
 | Provider | Offering |
 | --- | --- |
 | [Zenith Hosting](https://zenith.hosting/host/obsidian-livesync) | Managed CouchDB hosting. |
+| [Simafri](https://www.simafri.com/en/guides/self-host-obsidian-livesync/) | CouchDB on a managed VPS, following a tested step-by-step guide. Simafri runs the server: system updates, 24/7 monitoring, and encrypted nightly backups. |
 
 Your synchronisation data will reside on a server operated by the provider. Consider whether that is acceptable for your Vault, and review the provider's current terms, pricing, and data-handling policies before using the service.
 
