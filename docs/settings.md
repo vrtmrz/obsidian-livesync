@@ -291,6 +291,10 @@ On the returning device, open **Review devices**. Choose **Rejoin this remote…
 
 New devices join the current GC generation after Fetch finishes and the Vault scan succeeds. The same rule applies when a returning device fetches into a fresh local database. If the scan reports a file error, resolve it and complete Fetch before resuming ordinary synchronisation.
 
+Turn off **Fetch chunks on demand** on each device before fetching from or synchronising with a CouchDB remote that uses Coordinated GC. A local database becomes bound to that remote once it starts applying GC generation 1 or later. To change to another CouchDB remote after that point, please save copies of any files and conflict versions kept only on this device, then use **Reset Synchronisation on This Device** to Fetch into a new local database.
+
+Devices using P2P alongside CouchDB check that they have applied the same GC generation for the same CouchDB remote. If the check stops P2P synchronisation, please synchronise the devices with the configured CouchDB remote first.
+
 ### 2. Notification
 
 #### Notify when the estimated remote storage size exceeds on start up
