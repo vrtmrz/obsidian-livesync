@@ -5,7 +5,7 @@ import type {
     CoordinatedGcReview,
     CoordinatedGcStatus,
 } from "@/serviceFeatures/coordinatedGC/managementView";
-import type { GcCollectionOutcome } from "@vrtmrz/livesync-commonlib/replication";
+import { CouchDBGCTransferBlockedError, type GcCollectionOutcome } from "@vrtmrz/livesync-commonlib/replication";
 import { createCoordinatedGcDialog, type CoordinatedGcDialogState } from "./dialog";
 import { runConfirmedGcCollection, summariseCoordinatedGcReview } from "./review";
 
@@ -294,6 +294,17 @@ describe("Coordinated GC dialogue", () => {
         if (!canCancel) await dialog.cancel();
         expect(management.resume).not.toHaveBeenCalled();
         expect(management.cancel).not.toHaveBeenCalled();
+    });
+
+    it("shows the setting to turn off when on-demand Fetch prevents collection", async () => {
+        const { dialog, management, render } = setupDialog(openStatus());
+        const refusal = new CouchDBGCTransferBlockedError("on-demand-fetch-enabled");
+        management.run.mockRejectedValueOnce(refusal);
+
+        await dialog.refresh();
+        await dialog.collect();
+
+        expect(render).toHaveBeenLastCalledWith(expect.objectContaining({ busy: false, error: refusal.message }));
     });
 
     it("requires explicit confirmation for enrolment and describes generation-zero summaries", async () => {

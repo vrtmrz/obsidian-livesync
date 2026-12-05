@@ -1,7 +1,7 @@
 import { $msg } from "@/common/translation";
 import type { CoordinatedGcManagementView, CoordinatedGcReview } from "@/serviceFeatures/coordinatedGC/managementView";
 import { LOG_LEVEL_NOTICE, Logger } from "@vrtmrz/livesync-commonlib/compat/common/logger";
-import type { GcGenerationControl } from "@vrtmrz/livesync-commonlib/replication";
+import { CouchDBGCTransferBlockedError, type GcGenerationControl } from "@vrtmrz/livesync-commonlib/replication";
 import {
     coordinatedGcConfirmationMessage,
     coordinatedGcEnablementConfirmationMessage,
@@ -63,9 +63,10 @@ export function createCoordinatedGcDialog(
         renderState({ busy: true, message: undefined });
         try {
             await action();
-        } catch {
-            Logger(failureMessage, LOG_LEVEL_NOTICE);
-            renderState({ view: undefined, error: failureMessage });
+        } catch (error) {
+            const message = error instanceof CouchDBGCTransferBlockedError ? error.message : failureMessage;
+            Logger(message, LOG_LEVEL_NOTICE);
+            renderState({ view: undefined, error: message });
         } finally {
             renderState({ busy: false });
         }

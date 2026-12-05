@@ -5,6 +5,7 @@
     import { Menu } from "@/deps";
     import InfoNote from "@/modules/services/LiveSyncUI/components/InfoNote.svelte";
     import { $msg as translate } from "@/common/translation";
+    import { CouchDBGCTransferBlockedError } from "@vrtmrz/livesync-commonlib/replication";
     import {
         canRemoveJoinedDeviceFromCoordinatedGc as canRemoveFromRemote,
         canRejoinJoinedDeviceToCoordinatedGc as canRejoinRemote,
@@ -234,11 +235,14 @@
                 await dialogOptions.rejoinRemote();
                 if (!disposed) statusMessage = translate("This device rejoined Coordinated GC.");
             }
-        } catch {
+        } catch (error) {
             if (!disposed) {
-                errorMessage = translate(
-                    "The remote could not confirm the membership change. Review the latest device list before trying again."
-                );
+                errorMessage =
+                    error instanceof CouchDBGCTransferBlockedError
+                        ? error.message
+                        : translate(
+                              "The remote could not confirm the membership change. Review the latest device list before trying again."
+                          );
             }
         }
         if (!disposed) {
