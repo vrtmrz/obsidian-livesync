@@ -59,6 +59,7 @@ import { useSyncGuardFeature } from "./serviceFeatures/syncGuard";
 import { SyncGuardOverlay } from "./serviceFeatures/syncGuard/SyncGuardOverlay";
 import { useStartupLifecycleFeature } from "./serviceFeatures/startupLifecycle";
 import { useJoinedDevicesFeature } from "./serviceFeatures/useJoinedDevices";
+import { useCoordinatedGcUI } from "./serviceFeatures/useCoordinatedGcUI";
 import { useDatabaseDiagnosticsFeature } from "./serviceFeatures/useDatabaseDiagnostics";
 import { useDatabaseConnectionRecovery } from "./serviceFeatures/databaseConnectionRecovery";
 export type LiveSyncCore = LiveSyncBaseCore<ObsidianServiceContext, LiveSyncCommands>;
@@ -121,6 +122,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             vault: services.vault,
         });
 
+        const fileReflectionProvenance = createFileReflectionProvenance(services.keyValueDB, true);
         const fileHandler = new ServiceFileHandler({
             events: services.context.events,
             API: services.API,
@@ -132,7 +134,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             path: services.path,
             replication: services.replication,
             storageAccess: storageAccess,
-            fileReflectionProvenance: createFileReflectionProvenance(services.keyValueDB, true),
+            fileReflectionProvenance,
         });
         const rebuilder = new ObsidianRebuilder({
             path: services.path,
@@ -157,6 +159,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             fileHandler,
             databaseFileAccess,
             storageAccess,
+            fileReflectionProvenance,
         };
     }
 
@@ -198,6 +201,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             },
             (core, coreFeatureViews) => {
                 this.#readPendingContinuousStart = coreFeatureViews.readPendingContinuousStart;
+                useCoordinatedGcUI(core, coreFeatureViews.deviceSyncPreparation);
                 useReflectionRecoveryReview(core, coreFeatureViews.reflectionRecovery, serviceHub.context.noticeGroups);
                 //TODO Fix: useXXXX
                 const featuresInitialiser = enableI18nFeature;
@@ -221,7 +225,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
                 useObsidianReplicationRibbonFeature(core);
                 useSyncGuardFeature(core, (onBypass) => new SyncGuardOverlay(this.app.workspace.containerEl, onBypass));
                 useDatabaseDiagnosticsFeature(core);
-                useJoinedDevicesFeature(core, serviceHub.context.noticeGroups);
+                useJoinedDevicesFeature(core, serviceHub.context.noticeGroups, coreFeatureViews.deviceSyncPreparation.membership);
                 useRemoteConfiguration(core);
 
                 useSetupProtocolFeature(core, setupManager);

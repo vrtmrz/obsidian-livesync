@@ -126,6 +126,16 @@ Shared synchronisation code is compiled and typed by the `@vrtmrz/livesync-commo
 
 Changes spanning both repositories must first produce a packed Commonlib artefact which passes its standalone package checks. Install that exact artefact in LiveSync, then run the LiveSync type checks, unit tests, application builds, CLI E2E, and any focused real-Obsidian E2E required by the changed boundary. Replace the temporary artefact reference with the reviewed immutable package version before release.
 
+To test an unpublished Commonlib change locally, run `npm ci` in Self-hosted LiveSync, then run
+`npm run commonlib:preview -- <branch or full commit SHA>` from the same checkout. The command fetches
+the revision from the Commonlib repository into a temporary directory, runs its package build, and
+installs the packed artefact in `node_modules`. It prints the resolved commit and the archive's SHA-256.
+Use the full commit SHA in shared test instructions so others can reproduce the result.
+
+The preview applies to the local installation. `npm ci` restores the dependency from the lockfile.
+Source Docker builds use their own dependency installation. Standard application CI and source Docker
+builds require the published package when a change uses new Commonlib APIs.
+
 When a change requires a new Commonlib entry point or behaviour, publish and
 validate that immutable Commonlib version before releasing a dependent
 application. Follow the [Commonlib release sequence](https://github.com/vrtmrz/livesync-commonlib/blob/main/docs/releasing.md#coordinating-package-and-application-releases),
@@ -197,6 +207,12 @@ Use relative imports (`./...`) for closely related code in the same directory or
 `src/features/` contains existing add-ons and feature implementations. Its location does not guarantee host independence: a feature may contain both shared logic and Obsidian adapters. `src/modules/` retains legacy Modules awaiting migration, their bases, Core start-up and lifecycle wiring, and existing host Service implementations. A Module's UI and helpers may stay with it in organised subdirectories even when those files do not inherit from `AbstractModule`. Moving files does not migrate that Module to a serviceFeature.
 
 Within the legacy Module layer, `main/` contains application lifecycle wiring, `coreFeatures/` contains core behaviour, `coreObsidian/` contains Obsidian-specific core helpers, `essentialObsidian/` contains required Obsidian Modules and helpers, `features/` contains feature Modules and supporting code, and `extras/` contains development tools. Keep reusable host UI under `src/modules/services/LiveSyncUI/` and feature-owned dialogues with their feature. For example, SetupWizard dialogue contracts belong in `dialogs/setupDialogTypes.ts`, while connection probes and checks belong in `connection/`.
+
+### Device Sync Summaries on CouchDB
+
+The Coordinated GC ServiceFeature prepares the device's observations in the background. At replication preflight it publishes the verified local position and reads the Heads of the Joined devices. In LiveSync mode it also coalesces changes during continuous replication. Ordinary replication can proceed while the exchange is pending.
+
+A branch anchor carries the exact Metadata revision recorded in file reflection provenance. Its Chunk list is present only when the device has observed that revision's references. An empty list records a verified revision with no Chunk references. An omitted list leaves the references unknown. The device remembers the publication number and fingerprint it verified for each participant in that enrolment. Host composition passes the review operations to the GC dialogue and the membership operations to Device Review. Maintenance opens the dialogue through the `OPEN_COORDINATED_GC` command.
 
 ### UI commands and dialogue ownership
 

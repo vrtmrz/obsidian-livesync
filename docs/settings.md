@@ -283,6 +283,18 @@ Choose **Mute version notices** on another device's row to exclude that device f
 
 Choose **… → Forget device record…** on another device's row to review the removal confirmation. **Forget device record** then removes that device's participation records. It preserves the remote lock state and every other device. It does not delete Vault files or revoke credentials. A device can register again on an unlocked remote; on a locked remote, the existing recovery process applies. The result is checked after saving to CouchDB; if it cannot be confirmed, refresh the list and try again. CouchDB stores these records together in a local document which does not reject simultaneous updates, so changes from other devices can be overwritten. Pausing synchronisation on the other devices avoids that overlap. Object Storage uses conditional updates; if the server cannot support them, the record is retained.
 
+On a CouchDB remote with Coordinated GC enabled, choose **… → Remove from this remote…** for a retired device or one that will stay offline. After confirmation, its next ordinary synchronisation is blocked. Future collections can proceed with the remaining participants. Collection still starts from **Open Coordinated GC** in Maintenance.
+
+Forgetting an enrolled device's record leaves its GC membership in place. Its ID remains visible in **Review devices**, so you can still select **Remove from this remote…** if the device has been retired.
+
+On the returning device, open **Review devices**. Choose **Rejoin this remote…** to synchronise queued edits with the same device ID. This requires the original local database to have applied the current GC generation and the remote to verify the device's previous Device Sync Summary. If the remote is unavailable, refresh and try again when it is reachable. If the generation has advanced or the database or its previous summary still cannot be verified, please save and open a copy of any files or conflict versions kept only on that device before using **Reset Synchronisation on This Device**. See [Choosing the authoritative copy](recovery.md#first-choose-the-authoritative-copy).
+
+New devices join the current GC generation after Fetch finishes and the Vault scan succeeds. The same rule applies when a returning device fetches into a fresh local database. If the scan reports a file error, resolve it and complete Fetch before resuming ordinary synchronisation.
+
+Turn off **Fetch chunks on demand** on each device before fetching from or synchronising with a CouchDB remote that uses Coordinated GC. A local database becomes bound to that remote once it starts applying GC generation 1 or later. To change to another CouchDB remote after that point, please save copies of any files and conflict versions kept only on this device, then use **Reset Synchronisation on This Device** to Fetch into a new local database.
+
+Devices using P2P alongside CouchDB check that they have applied the same GC generation for the same CouchDB remote. If the check stops P2P synchronisation, please synchronise the devices with the configured CouchDB remote first.
+
 ### 2. Notification
 
 #### Notify when the estimated remote storage size exceeds on start up
@@ -1358,6 +1370,8 @@ Initialise journal sent history. On the next sync, every item except this device
 
 Restore or reconstruct local database from remote.
 
+When Coordinated GC is enabled, Fast Fetch and Standard Fetch register the new device ID after Fetch and Vault reconciliation complete at the same GC generation. This also applies to an empty Vault on a brand-new device. A failed reconciliation leaves ordinary synchronisation paused. Fast Fetch can resume a checkpoint from the same new database and generation.
+
 ### 4. Total Overhaul
 
 #### Overwrite Server Data with This Device's Files
@@ -1395,6 +1409,28 @@ from an authoritative Vault.
 Garbage Collection V3 identifies Chunk documents which are not reachable from any current file or conflict branch, creates logical deletions for those Chunks locally, propagates the deletions to CouchDB, and requests remote compaction.
 
 Use it only when the Vault, local database, and remote are healthy, and every relevant device has synchronised. It can make an ordinary superseded file revision unreadable when no current state still needs its Chunks. It does not repair corruption or replace a deliberate rebuild. See the [Garbage Collection V3 specification](specs_garbage_collection.md).
+
+### Coordinated garbage collection (CouchDB only)
+
+#### Open Coordinated GC
+
+Open this dialogue to check the active remote. If another device has a collection in progress, the dialogue shows the owner, the start time, and the current phase. Use **Refresh** to check again. On the owning device, a collection interrupted during preparation can be cancelled. If deletion has started, **Resume previous collection** checks what reached CouchDB before completing the run.
+
+When the remote is available, the review shows how many live Chunks would be deleted and how many would remain. Reviewing can transfer Chunk data. A stable connection and a device with the local file history you want to keep are recommended. Collection requires confirmation because older revisions that use the deleted Chunks can become unreadable. If another device holds the lock when you confirm, your attempt stops before deleting any Chunks.
+
+Each joined device prepares its observations on a schedule and publishes a Device Sync Summary during ordinary CouchDB replication. After a collection, a device with a local conflict also checks Chunks used only by the common revision selected for automatic merge. If another device holds the only recovery copy of a required Chunk, bring that device online so catch-up can finish. The next collection waits until every joined device has reported the current generation.
+
+#### History Pin interval
+
+History Pins record the files and exact revisions observed on a device when it takes a snapshot. An edit recorded after the snapshot is eligible at the next capture. If a device has already identified the Chunks of a revision, a Pin can include their IDs so another device can protect those Chunks during collection. Opening the historical file still requires readable Metadata for that revision.
+
+**Standard (10 minutes)** and **Longer interval (1 hour)** set the shortest time between changed Pins. Each device publishes its own Pins on its normal CouchDB connection. Encrypted Vaults encrypt the Pin contents. Older points are kept further apart for up to 32 days.
+
+In advanced mode, **Maximum history Pins on this device** sets the number of points to keep. The default is 32. Set it to 0 to turn off optional Pins on this device. Its next Pin exchange withdraws its published Pins. The device still publishes the summary needed for Coordinated GC. The remote limits the total size of the published Pin contents to 16 MB per device.
+
+The interval and limit are included when you share LiveSync settings.
+
+In the **Coordinated GC** dialogue, **Clear this device's history Pins** clears the local points after confirmation, including while offline. The next Pin exchange withdraws their remote copies. When the limit is above zero, subsequent changes can be pinned again. Deleting Chunks requires a separate confirmed collection.
 
 ### 7. Reset
 

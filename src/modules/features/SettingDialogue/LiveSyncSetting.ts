@@ -27,6 +27,11 @@ import { $msg } from "@/common/translation";
 import type { AutoWireOption, OnUpdateResult } from "./SettingPane.ts";
 import { onlyWhenChanged } from "octagonal-wheels/function";
 import { setButtonDestructiveState } from "./settingComponentStyles.ts";
+import {
+    parseNumericDropdownChoice,
+    parseNumericSettingInput,
+    type NumericSettingOptions,
+} from "./LiveSyncSetting.numeric.ts";
 
 export class LiveSyncSetting extends Setting {
     autoWiredComponent?: TextComponent | ToggleComponent | DropdownComponent | ButtonComponent | TextAreaComponent;
@@ -155,7 +160,7 @@ export class LiveSyncSetting extends Setting {
     }
     autoWireNumeric(
         key: AllNumericItemKey,
-        opt: AutoWireOption & { clampMin?: number; clampMax?: number; acceptZero?: boolean }
+        opt: AutoWireOption & NumericSettingOptions & { commitOnNativeChange?: boolean }
     ) {
         const conf = this.autoWireSetting(key, opt);
         this.addText((text) => {
@@ -166,32 +171,21 @@ export class LiveSyncSetting extends Setting {
             if (opt.clampMax !== undefined) {
                 text.inputEl.setAttribute("max", `${opt.clampMax}`);
             }
-            let lastError = false;
+            if (opt.safeInteger) {
+                text.inputEl.setAttribute("step", "1");
+            }
+            let isEditingDraft = false;
             const setValue = onlyWhenChanged((value: string) => {
                 text.setValue(value);
             });
             this.invalidateValue = () => {
-                if (!lastError) setValue(`${LiveSyncSetting.env.editingSettings[key]}`);
+                if (!isEditingDraft) setValue(`${LiveSyncSetting.env.editingSettings[key]}`);
             };
             this.invalidateValue();
-            text.onChange(async (TextValue) => {
-                const parsedValue = Number(TextValue);
-                const value = parsedValue;
-                let hasError = false;
-                if (isNaN(value)) hasError = true;
-                if (opt.clampMax !== undefined && opt.clampMax < value) hasError = true;
-                if (opt.clampMin !== undefined && opt.clampMin > value) {
-                    if (opt.acceptZero && value == 0) {
-                        // This is ok.
-                    } else {
-                        hasError = true;
-                    }
-                }
-                if (!hasError) {
-                    lastError = false;
+            const setValidity = (value: number | undefined) => {
+                if (value !== undefined) {
                     this.setTooltip(``);
                     text.inputEl.toggleClass("sls-item-invalid-value", false);
-                    await this.commitValue(value);
                 } else {
                     this.setTooltip(
                         $msg("liveSyncSetting.valueShouldBeInRange", {
@@ -200,11 +194,28 @@ export class LiveSyncSetting extends Setting {
                         })
                     );
                     text.inputEl.toggleClass("sls-item-invalid-value", true);
-                    lastError = true;
+                }
+            };
+            const saveValue = async (value: number | undefined) => {
+                setValidity(value);
+                if (value === undefined) {
+                    isEditingDraft = true;
                     return false;
                 }
-            });
+                isEditingDraft = false;
+                await this.commitValue(value);
+            };
             text.inputEl.setAttr("type", "number");
+            if (opt.commitOnNativeChange) {
+                text.onChange(() => {
+                    isEditingDraft = true;
+                });
+                text.inputEl.addEventListener("change", () => {
+                    void saveValue(parseNumericSettingInput(text.inputEl.value, opt));
+                });
+            } else {
+                text.onChange((input) => saveValue(parseNumericSettingInput(input, opt)));
+            }
             this.autoWireComponent(this.autoWiredComponent, conf, opt);
         });
         return this;
@@ -229,44 +240,36 @@ export class LiveSyncSetting extends Setting {
         return this;
     }
     autoWireDropDown<T extends string>(key: AllStringItemKey, opt: AutoWireOption & { options: Record<T, string> }) {
-        const conf = this.autoWireSetting(key, opt);
-        this.addDropdown((dropdown) => {
-            this.autoWiredComponent = dropdown;
-            const setValue = onlyWhenChanged((value: string) => {
-                dropdown.setValue(value);
-            });
-
-            dropdown.addOptions(opt.options);
-
-            this.invalidateValue = () => setValue(LiveSyncSetting.env.editingSettings[key] || "");
-            this.invalidateValue();
-            dropdown.onChange(async (value) => {
-                await this.commitValue(value);
-            });
-            this.autoWireComponent(this.autoWiredComponent, conf, opt);
-        });
-        return this;
+        return this.wireDropDown(key, opt, "string");
     }
 
     autoWireNumericDropDown(key: AllNumericItemKey, opt: AutoWireOption & { options: Record<string, string> }) {
+        return this.wireDropDown(key, opt, "number");
+    }
+
+    private wireDropDown(
+        key: AllStringItemKey | AllNumericItemKey,
+        opt: AutoWireOption & { options: Record<string, string> },
+        kind: "string" | "number"
+    ) {
         const conf = this.autoWireSetting(key, opt);
         this.addDropdown((dropdown) => {
             this.autoWiredComponent = dropdown;
             const setValue = onlyWhenChanged((value: string) => {
                 dropdown.setValue(value);
             });
-
             dropdown.addOptions(opt.options);
-            this.invalidateValue = () => setValue(`${LiveSyncSetting.env.editingSettings[key] ?? ""}`);
+            this.invalidateValue = () => {
+                const value = LiveSyncSetting.env.editingSettings[key];
+                setValue(String(kind === "number" ? (value ?? "") : (value || "")));
+            };
             this.invalidateValue();
-            dropdown.onChange(async (value) => {
-                const numericValue = Number(value);
-                if (!Number.isInteger(numericValue) || !Object.prototype.hasOwnProperty.call(opt.options, value)) {
-                    return false;
-                }
-                await this.commitValue(numericValue);
+            dropdown.onChange(async (choice) => {
+                const value = kind === "number" ? parseNumericDropdownChoice(choice, opt.options) : choice;
+                if (value === undefined) return false;
+                await this.commitValue(value);
             });
-            this.autoWireComponent(this.autoWiredComponent, conf, opt);
+            this.autoWireComponent(dropdown, conf, opt);
         });
         return this;
     }

@@ -20,3 +20,4 @@ export {
     createObjectStorageJoinedDevicesResourceFactory,
 } from "./joinedDevices";
 export { createCouchDBInitialFetchFastForwardResourceFactory } from "./initialFetchFastForward";
+export { createCouchDBDeviceSyncSummaryResourceFactory } from "./deviceSyncSummaries";

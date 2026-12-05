@@ -5,25 +5,39 @@
     import { Menu } from "@/deps";
     import InfoNote from "@/modules/services/LiveSyncUI/components/InfoNote.svelte";
     import { $msg as translate } from "@/common/translation";
+    import { CouchDBGCTransferBlockedError } from "@vrtmrz/livesync-commonlib/replication";
+    import {
+        canRemoveJoinedDeviceFromCoordinatedGc as canRemoveFromRemote,
+        canRejoinJoinedDeviceToCoordinatedGc as canRejoinRemote,
+        joinedDevicesGcMembershipFor,
+    } from "./view";
     import type {
         JoinedDeviceRow,
         JoinedDevicesDialogOptions,
         JoinedDevicesView,
     } from "./types";
 
+    type JoinedDevicesConfirmation =
+        | { readonly kind: "forget"; readonly deviceId: string }
+        | { readonly kind: "remove-from-remote"; readonly deviceId: string }
+        | { readonly kind: "rejoin" };
+
     const { setResult, getInitialData }: GuestDialogProps<"close", JoinedDevicesDialogOptions> = $props();
     let options = $state<JoinedDevicesDialogOptions>();
     let view = $state<JoinedDevicesView>();
     let isRefreshing = $state(false);
-    let confirmingId = $state<string>();
+    let confirmingAction = $state<JoinedDevicesConfirmation>();
     let forgettingId = $state<string>();
+    let coordinatedGcActionId = $state<string>();
     let statusMessage = $state("");
     let errorMessage = $state("");
     let savingPreferenceId = $state<string>();
     let preferenceError = $state("");
     let deviceMenu: Menu | undefined;
     let disposed = false;
-    const busy = $derived(isRefreshing || forgettingId !== undefined || savingPreferenceId !== undefined);
+    const busy = $derived(
+        isRefreshing || forgettingId !== undefined || coordinatedGcActionId !== undefined || savingPreferenceId !== undefined
+    );
     const title = translate("Joined devices");
 
     onMount(() => {
@@ -69,15 +83,23 @@
         }
     }
 
-    async function refreshView(afterForget = false) {
+    async function refreshView(preserveActionFeedback = false) {
         const dialogOptions = options;
-        if (!dialogOptions || disposed || isRefreshing || (forgettingId !== undefined && !afterForget)) return;
+        if (
+            !dialogOptions ||
+            disposed ||
+            isRefreshing ||
+            ((forgettingId !== undefined || coordinatedGcActionId !== undefined) && !preserveActionFeedback)
+        ) {
+            return;
+        }
 
         isRefreshing = true;
-        errorMessage = "";
-        if (!afterForget) {
+        const previousError = preserveActionFeedback ? errorMessage : "";
+        if (!preserveActionFeedback) {
+            errorMessage = "";
             statusMessage = "";
-            confirmingId = undefined;
+            confirmingAction = undefined;
         }
         try {
             const refreshedView = await dialogOptions.refresh();
@@ -85,13 +107,19 @@
             view = refreshedView;
         } catch {
             if (!disposed) {
-                errorMessage = translate(
+                const refreshError = translate(
                     "The device information could not be loaded. Close this dialogue and open Joined devices again if the remote configuration has changed."
                 );
+                errorMessage = previousError ? `${previousError} ${refreshError}` : refreshError;
             }
         } finally {
             if (!disposed) isRefreshing = false;
         }
+    }
+
+    function gcMembershipFor(device: JoinedDeviceRow) {
+        const coordinatedGc = view?.coordinatedGc;
+        return coordinatedGc ? joinedDevicesGcMembershipFor(coordinatedGc, device) : undefined;
     }
 
     function openDeviceMenu(event: MouseEvent, device: JoinedDeviceRow) {
@@ -99,32 +127,58 @@
             return;
         }
         deviceMenu?.hide();
-        deviceMenu = new Menu().addItem((item) => {
-            item.setTitle(translate("Forget device record…"))
+        deviceMenu = new Menu();
+        if (device.hasDeviceRecord) {
+            deviceMenu.addItem((item) => item.setTitle(translate("Forget device record…"))
                 .setIcon("trash-2")
                 .setWarning(true)
-                .onClick(() => toggleConfirmation(device));
-        });
+                .onClick(() => toggleConfirmation(device, "forget")));
+        }
+        if (canRemoveFromRemote(view?.coordinatedGc, device.id)) {
+            deviceMenu.addItem((item) => {
+                item.setTitle(translate("Remove from this remote…"))
+                    .setIcon("user-round-minus")
+                    .setWarning(true)
+                    .onClick(() => toggleConfirmation(device, "remove-from-remote"));
+            });
+        }
         const button = event.currentTarget as HTMLButtonElement;
         const rect = button.getBoundingClientRect();
         deviceMenu.showAtPosition({ x: rect.right, y: rect.bottom }, button.ownerDocument);
     }
 
-    function toggleConfirmation(device: JoinedDeviceRow) {
+    function toggleConfirmation(device: JoinedDeviceRow, kind: "forget" | "remove-from-remote") {
         if (disposed || busy || device.self) {
             return;
         }
-        confirmingId = confirmingId === device.id ? undefined : device.id;
+        confirmingAction =
+            confirmingAction?.kind === kind && confirmingAction.deviceId === device.id ? undefined : { kind, deviceId: device.id };
+        errorMessage = "";
+        statusMessage = "";
+    }
+
+    function toggleRejoinConfirmation() {
+        if (disposed || busy || !canRejoinRemote(view?.coordinatedGc)) return;
+        confirmingAction = confirmingAction?.kind === "rejoin" ? undefined : { kind: "rejoin" };
         errorMessage = "";
         statusMessage = "";
     }
 
     async function forgetDevice(device: JoinedDeviceRow) {
         const dialogOptions = options;
-        if (!dialogOptions || disposed || busy || device.self || confirmingId !== device.id) return;
+        if (
+            !dialogOptions ||
+            disposed ||
+            busy ||
+            device.self ||
+            confirmingAction?.kind !== "forget" ||
+            confirmingAction.deviceId !== device.id
+        ) {
+            return;
+        }
 
         forgettingId = device.id;
-        confirmingId = undefined;
+        confirmingAction = undefined;
         errorMessage = "";
         statusMessage = "";
         try {
@@ -157,6 +211,46 @@
         }
     }
 
+    async function changeCoordinatedGcMembership(device: JoinedDeviceRow, action: "remove-from-remote" | "rejoin") {
+        const dialogOptions = options;
+        const coordinatedGc = view?.coordinatedGc;
+        const isConfirmed =
+            action === "remove-from-remote"
+                ? confirmingAction?.kind === "remove-from-remote" && confirmingAction.deviceId === device.id
+                : confirmingAction?.kind === "rejoin";
+        if (!dialogOptions || disposed || busy || !isConfirmed) return;
+        if (action === "remove-from-remote" && (device.self || !canRemoveFromRemote(coordinatedGc, device.id))) return;
+        if (action === "rejoin" && (!device.self || !canRejoinRemote(coordinatedGc))) return;
+
+        coordinatedGcActionId = device.id;
+        confirmingAction = undefined;
+        deviceMenu?.hide();
+        errorMessage = "";
+        statusMessage = "";
+        try {
+            if (action === "remove-from-remote") {
+                await dialogOptions.removeFromRemote(device.id);
+                if (!disposed) statusMessage = translate("This device was removed from Coordinated GC.");
+            } else {
+                await dialogOptions.rejoinRemote();
+                if (!disposed) statusMessage = translate("This device rejoined Coordinated GC.");
+            }
+        } catch (error) {
+            if (!disposed) {
+                errorMessage =
+                    error instanceof CouchDBGCTransferBlockedError
+                        ? error.message
+                        : translate(
+                              "The remote could not confirm the membership change. Review the latest device list before trying again."
+                          );
+            }
+        }
+        if (!disposed) {
+            await refreshView(true);
+            coordinatedGcActionId = undefined;
+        }
+    }
+
     function formatLastConnected(timestamp: number | undefined) {
         if (timestamp === undefined || !Number.isFinite(timestamp) || timestamp <= 0) return translate("Not recorded");
         const date = new Date(timestamp);
@@ -164,6 +258,11 @@
         return date.toLocaleString();
     }
 </script>
+
+{#snippet freshFetchGuidance()}
+    <p>{translate("Before resetting, please save and open a copy of any files or conflict versions kept only on this device.")}</p>
+    <p>{translate("Choose Maintenance → Reset Synchronisation on This Device. After Fetch and Vault reconciliation succeed, the new database joins the current GC generation.")}</p>
+{/snippet}
 
 <DialogHeader {title} />
 <div class="joined-devices-dialog">
@@ -200,6 +299,13 @@
                 )}
             </p>
         {/if}
+        {#if view.coordinatedGc.kind === "available" && view.coordinatedGc.locked}
+            <p class="state-message">
+                {translate(
+                    "Coordinated GC holds the remote lock. Refresh after it finishes to change device membership."
+                )}
+            </p>
+        {/if}
     {/if}
 
     {#if errorMessage}
@@ -216,6 +322,7 @@
         {#if view.devices.length > 0}
             <ul class="device-list">
                 {#each view.devices as device (device.id)}
+                    {@const gcMembership = gcMembershipFor(device)}
                     <li class="device-card">
                         <div class="device-heading">
                             <div class="device-identity">
@@ -226,10 +333,15 @@
                             </div>
                             <div class="device-badges">
                                 <span class="device-badge">
-                                    {device.accepted ? translate("Accepted") : translate("Not accepted")}
+                                    {device.hasDeviceRecord ? (device.accepted ? translate("Accepted") : translate("Not accepted")) : translate("No device record")}
                                 </span>
                                 {#if device.lockedOut}
                                     <span class="device-badge device-badge-warning">{translate("Locked out")}</span>
+                                {/if}
+                                {#if gcMembership === "active"}
+                                    <span class="device-badge">{translate("Active in Coordinated GC")}</span>
+                                {:else if gcMembership === "excluded"}
+                                    <span class="device-badge device-badge-warning">{translate("Excluded from Coordinated GC")}</span>
                                 {/if}
                             </div>
                         </div>
@@ -240,6 +352,79 @@
                                     "This device has been locked out. Use the existing recovery process to join again."
                                 )}
                             </p>
+                        {/if}
+                        {#if device.self && view.coordinatedGc.kind === "available"}
+                            {#if view.coordinatedGc.self.membership === "excluded"}
+                                <div class="gc-membership-guidance">
+                                    <p>
+                                        {translate(
+                                            "This device has been removed from this remote. Ordinary synchronisation is paused."
+                                        )}
+                                    </p>
+                                    {#if view.coordinatedGc.self.rejoin === "eligible"}
+                                        <p>
+                                            {translate(
+                                                "This database has applied the current GC generation. The remote must also verify this device's previous Summary Head before allowing the same device ID to rejoin."
+                                            )}
+                                        </p>
+                                        {#if confirmingAction?.kind === "rejoin"}
+                                            <div class="gc-confirmation">
+                                                <p><strong>{translate("Rejoin this remote?")}</strong></p>
+                                                <p>
+                                                    {translate(
+                                                        "Rejoining allows this device to synchronise its queued edits."
+                                                    )}
+                                                </p>
+                                                <div class="device-actions">
+                                                    <button disabled={busy} onclick={toggleRejoinConfirmation}>
+                                                        {translate("Cancel")}
+                                                    </button>
+                                                    <button
+                                                        class="mod-warning"
+                                                        disabled={busy || view.coordinatedGc.locked}
+                                                        onclick={() => void changeCoordinatedGcMembership(device, "rejoin")}
+                                                    >
+                                                        {translate("Rejoin this remote")}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        {:else}
+                                            <div class="device-actions">
+                                                {#if coordinatedGcActionId === device.id}
+                                                    <span role="status">{translate("Updating Coordinated GC membership…")}</span>
+                                                {/if}
+                                                <button
+                                                    class="mod-warning"
+                                                    disabled={busy || view.coordinatedGc.locked}
+                                                    onclick={toggleRejoinConfirmation}
+                                                >
+                                                    {translate("Rejoin this remote…")}
+                                                </button>
+                                            </div>
+                                        {/if}
+                                        <details>
+                                            <summary>{translate("If this device cannot rejoin")}</summary>
+                                            <p>
+                                                {translate(
+                                                    "When the remote is reachable, refresh and try again. If this device still cannot rejoin, you can use Fetch."
+                                                )}
+                                            </p>
+                                            {@render freshFetchGuidance()}
+                                        </details>
+                                    {:else}
+                                        {@render freshFetchGuidance()}
+                                    {/if}
+                                </div>
+                            {:else if view.coordinatedGc.self.membership === "unknown"}
+                                <div class="gc-membership-guidance">
+                                    <p>
+                                        {translate(
+                                            "This local database has no verified membership for the current GC generation."
+                                        )}
+                                    </p>
+                                    {@render freshFetchGuidance()}
+                                </div>
+                            {/if}
                         {/if}
 
                         <dl class="device-details">
@@ -262,7 +447,7 @@
                         </dl>
 
                         {#if !device.self}
-                            {#if confirmingId === device.id}
+                            {#if confirmingAction?.kind === "forget" && confirmingAction.deviceId === device.id}
                                 <div class="forget-confirmation">
                                     <p><strong>{translate("Forget this device record?")}</strong></p>
                                     <p>
@@ -281,7 +466,7 @@
                                             : translate("This remote is unlocked. A device that returns can register again.")}
                                     </p>
                                     <div class="device-actions">
-                                        <button disabled={busy} onclick={() => toggleConfirmation(device)}>
+                                        <button disabled={busy} onclick={() => toggleConfirmation(device, "forget")}>
                                             {translate("Cancel")}
                                         </button>
                                         <button
@@ -293,14 +478,39 @@
                                         </button>
                                     </div>
                                 </div>
+                            {:else if confirmingAction?.kind === "remove-from-remote" && confirmingAction.deviceId === device.id}
+                                <div class="gc-confirmation">
+                                    <p><strong>{translate("Remove this device from Coordinated GC membership?")}</strong></p>
+                                    <p>
+                                        {translate(
+                                            "Use this for a retired device or one that will stay offline. Its next ordinary sync will be blocked, and future collections can proceed with the remaining devices."
+                                        )}
+                                    </p>
+                                    <p>{translate("This action does not start a collection.")}</p>
+                                    <div class="device-actions">
+                                        <button disabled={busy} onclick={() => toggleConfirmation(device, "remove-from-remote")}>
+                                            {translate("Cancel")}
+                                        </button>
+                                        <button
+                                            class="mod-warning"
+                                            disabled={busy || view.coordinatedGc.kind !== "available" || view.coordinatedGc.locked}
+                                            onclick={() => void changeCoordinatedGcMembership(device, "remove-from-remote")}
+                                        >
+                                            {translate("Remove from this remote")}
+                                        </button>
+                                    </div>
+                                </div>
                             {:else}
                                 <div class="device-actions device-primary-actions">
                                     {#if forgettingId === device.id}
                                         <span role="status">{translate("Forgetting…")}</span>
                                     {/if}
+                                    {#if coordinatedGcActionId === device.id}
+                                        <span role="status">{translate("Updating Coordinated GC membership…")}</span>
+                                    {/if}
                                     <button
                                         class="version-notice-action"
-                                        disabled={busy}
+                                        disabled={busy || !device.hasDeviceRecord}
                                         onclick={() => void saveVersionNoticesHidden(device.id, !device.versionNoticesHidden)}
                                     >
                                         {device.versionNoticesHidden
@@ -312,7 +522,7 @@
                                         aria-label={translate("More actions for ${DEVICE}", { DEVICE: device.id })}
                                         title={translate("More actions for ${DEVICE}", { DEVICE: device.id })}
                                         aria-haspopup="menu"
-                                        disabled={busy}
+                                        disabled={busy || (!device.hasDeviceRecord && !canRemoveFromRemote(view?.coordinatedGc, device.id))}
                                         onclick={(event) => openDeviceMenu(event, device)}
                                     >
                                         …
@@ -370,10 +580,19 @@
     }
 
     .state-message,
-    .forget-confirmation {
+    .forget-confirmation,
+    .gc-membership-guidance,
+    .gc-confirmation {
         border-left: 3px solid var(--interactive-accent);
         padding: var(--size-4-2);
         background: var(--background-secondary);
+    }
+
+    .gc-membership-guidance,
+    .gc-confirmation {
+        display: flex;
+        flex-direction: column;
+        gap: var(--size-4-2);
     }
 
     .error-message {

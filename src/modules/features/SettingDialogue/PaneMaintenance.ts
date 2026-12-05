@@ -1,5 +1,6 @@
 import { EVENT_REQUEST_PERFORM_GC_V3, eventHub } from "@/common/events.ts";
 import { $msg } from "@/common/translation";
+import { OPEN_COORDINATED_GC } from "@/serviceFeatures/coordinatedGC/ui/command";
 import {
     createCoreSettingsAfterFullReset,
     createEditingSettingsAfterFullReset,
@@ -14,6 +15,7 @@ import { LiveSyncSetting as Setting } from "./LiveSyncSetting.ts";
 import type { ObsidianLiveSyncSettingTab } from "./ObsidianLiveSyncSettingTab";
 import { visibleOnly, type PageFunctions } from "./SettingPane";
 import { setButtonDestructiveState } from "./settingComponentStyles.ts";
+
 export function paneMaintenance(
     this: ObsidianLiveSyncSettingTab,
     paneEl: HTMLElement,
@@ -271,6 +273,35 @@ export function paneMaintenance(
                     })
             )
             .addOnUpdate(this.onlyOnMinIO);
+    });
+    void addPanel(paneEl, $msg("Coordinated garbage collection"), (e) => e, this.onlyOnCouchDB).then((paneEl) => {
+        new Setting(paneEl).autoWireNumericDropDown("gcHistoryPinIntervalMinutes", {
+            options: {
+                10: $msg("Standard (10 minutes)"),
+                60: $msg("Longer interval (1 hour)"),
+            },
+        });
+        new Setting(paneEl).autoWireNumeric("gcHistoryPinMaxCount", {
+            clampMin: 0,
+            clampMax: Number.MAX_SAFE_INTEGER,
+            safeInteger: true,
+            commitOnNativeChange: true,
+        });
+        new Setting(paneEl)
+            .setName($msg("Review remote Chunks"))
+            .setDesc($msg("Check the collection status and review unused Chunks. The review may transfer Chunk data."))
+            .addButton((button) =>
+                button.setButtonText($msg("Open Coordinated GC")).onClick(async () => {
+                    button.setDisabled(true);
+                    try {
+                        await this.services.UI.commands.invoke(OPEN_COORDINATED_GC, undefined);
+                    } catch {
+                        Logger($msg("Could not open Coordinated GC."), LOG_LEVEL_NOTICE);
+                    } finally {
+                        button.setDisabled(false);
+                    }
+                })
+            );
     });
     void addPanel(paneEl, $msg("Garbage Collection V3 (Beta)"), (e) => e, this.onlyOnCouchDB).then((paneEl) => {
         new Setting(paneEl)

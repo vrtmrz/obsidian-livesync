@@ -78,7 +78,8 @@ function fixture(preferences = new Map<string, unknown>()) {
         },
         serviceModules: {},
     } as unknown as Parameters<typeof useJoinedDevicesFeature>[0];
-    useJoinedDevicesFeature(host, notices as unknown as Parameters<typeof useJoinedDevicesFeature>[1]);
+    const membership = { read: vi.fn().mockRejectedValue(new Error("GC unavailable")), remove: vi.fn(), rejoin: vi.fn() };
+    useJoinedDevicesFeature(host, notices as unknown as Parameters<typeof useJoinedDevicesFeature>[1], membership);
     return {
         settings,
         preferences,
@@ -92,6 +93,7 @@ function fixture(preferences = new Map<string, unknown>()) {
         forget,
         dispose,
         createResource,
+        membership,
         dialog,
         notices,
         palette,
@@ -107,6 +109,83 @@ async function open(data: ReturnType<typeof fixture>) {
 }
 
 describe("joined devices service feature", () => {
+    const self = { deviceId: "self", databaseId: "self-db" };
+    const tablet = { deviceId: "tablet", databaseId: "tablet-db" };
+    const openMembership = {
+        binding: { remoteId: "remote", ...self },
+        authority: {
+            revision: "9-a",
+            deviceIds: ["self", "tablet"],
+            gc: { state: "open", completedGeneration: 9 },
+            members: [self, tablet],
+            excluded: [],
+        },
+        lastAppliedGC: 9,
+    };
+
+    it("binds removal to the physical database and revision shown in an explicit review", async () => {
+        const data = fixture();
+        data.membership.read.mockResolvedValue(openMembership);
+        await data.before[0]();
+        await vi.waitFor(() => expect(data.dispose).toHaveBeenCalledOnce());
+        expect(data.membership.read).not.toHaveBeenCalled();
+        const { options, pending } = await open(data);
+        try {
+            const { coordinatedGc } = await options.refresh();
+            expect(coordinatedGc).toMatchObject({
+                locked: false, self: { membership: "active" }, participants: { tablet: "active" },
+            });
+            await options.removeFromRemote("tablet");
+            expect(data.membership.remove).toHaveBeenCalledWith(data.settings, {
+                remoteId: "remote", ...tablet, completedGeneration: 9, expectedRevision: "9-a",
+                signal: expect.any(AbortSignal),
+            });
+            await expect(options.removeFromRemote("self")).rejects.toThrow();
+            await expect(options.removeFromRemote("unknown")).rejects.toThrow();
+            data.membership.read.mockRejectedValue(new Error("control unavailable"));
+            expect((await options.refresh()).coordinatedGc.kind).toBe("unavailable");
+            await expect(options.removeFromRemote("tablet")).rejects.toThrow();
+            expect(data.membership.remove).toHaveBeenCalledOnce();
+        } finally {
+            data.close();
+            await pending;
+        }
+    });
+
+    it("offers same-generation rejoin only for the original excluded database while the control is open", async () => {
+        const data = fixture();
+        const { options, pending } = await open(data);
+        const authority = { ...openMembership.authority, deviceIds: ["tablet"], members: [tablet], excluded: [self] };
+        try {
+            data.membership.read.mockResolvedValue({ ...openMembership, authority });
+            expect((await options.refresh()).coordinatedGc).toMatchObject({ self: { rejoin: "eligible" } });
+            await options.rejoinRemote();
+            expect(data.membership.rejoin).toHaveBeenCalledWith(data.settings, {
+                remoteId: "remote", ...self, completedGeneration: 9, expectedRevision: "9-a",
+                signal: expect.any(AbortSignal),
+            });
+            await expect(options.removeFromRemote("tablet")).rejects.toThrow();
+            for (const snapshot of [
+                { ...openMembership, authority, lastAppliedGC: 8 },
+                { ...openMembership, authority, lastAppliedGC: null },
+                { ...openMembership, authority, binding: { ...openMembership.binding, databaseId: "replacement" } },
+            ]) {
+                data.membership.read.mockResolvedValue(snapshot);
+                expect((await options.refresh()).coordinatedGc).toMatchObject({ self: { rejoin: "fresh-fetch-required" } });
+                await expect(options.rejoinRemote()).rejects.toThrow();
+            }
+            data.membership.read.mockResolvedValue({
+                ...openMembership, authority: { ...authority, gc: { state: "preparing", completedGeneration: 9 } },
+            });
+            expect((await options.refresh()).coordinatedGc).toMatchObject({ locked: true });
+            await expect(options.rejoinRemote()).rejects.toThrow();
+            expect(data.membership.rejoin).toHaveBeenCalledOnce();
+        } finally {
+            data.close();
+            await pending;
+        }
+    });
+
     it("does not create a remote resource when the owned identity read is retired", async () => {
         const data = fixture();
         const failure = new Error("Local database reads have stopped.");

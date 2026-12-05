@@ -6,6 +6,7 @@ import { usePrepareDatabaseForUse } from "@vrtmrz/livesync-commonlib/compat/serv
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
 import { useBasicCommandsFeature } from "./basicCommands";
 import { useConflictResolutionFeature } from "./conflictResolution";
+import { useCoordinatedGC, type DeviceSyncPreparationView } from "./coordinatedGC";
 import { createReplicationFeature } from "./replication";
 import type { ReflectionRecoveryView } from "./replication/reflectionRecoveryState";
 import { useReplicationScheduling, type ReplicationSchedulingViews } from "./replicationScheduling";
@@ -13,6 +14,7 @@ import { useReplicationScheduling, type ReplicationSchedulingViews } from "./rep
 /** Focused feature views available while a host composes its own features and UI. */
 export interface LiveSyncCoreFeatureViews extends ReplicationSchedulingViews {
     readonly reflectionRecovery: ReflectionRecoveryView;
+    readonly deviceSyncPreparation: DeviceSyncPreparationView;
 }
 
 export type HostFeatureInitialiser<TCore> = (core: TCore, views: LiveSyncCoreFeatureViews) => void;
@@ -46,6 +48,7 @@ export function composeCoreFeatures<T extends ServiceContext, TCommands extends 
     const views: LiveSyncCoreFeatureViews = {
         ...core.initialiseServiceFeatures(),
         reflectionRecovery: replication.recovery,
+        deviceSyncPreparation: useCoordinatedGC(core),
     };
     initialiseHostFeatures(core, views);
     initialiseAddOns();

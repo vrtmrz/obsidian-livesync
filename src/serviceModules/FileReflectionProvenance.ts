@@ -1,5 +1,6 @@
 import {
     StoredFileReflectionProvenance,
+    type FileReflectionProvenance as FileReflectionProvenanceContract,
     type FileReflectionProvenanceRecord,
 } from "@vrtmrz/livesync-commonlib/compat/interfaces/FileReflectionProvenance";
 import type { SimpleStore } from "@vrtmrz/livesync-commonlib/compat/common/utils";
@@ -28,4 +29,18 @@ export function createFileReflectionProvenance(
         keyValueDB.openSimpleStore<FileReflectionProvenanceRecord>(FILE_REFLECTION_PROVENANCE_STORE),
         enableDeletionRecovery
     );
+}
+
+export type FileReflectionProvenance = FileReflectionProvenanceContract;
+
+/** Restrict an existing provenance reader to file reflection's non-enumerating contract. */
+export function withoutFileReflectionProvenanceEnumeration(
+    provenance: FileReflectionProvenance
+): FileReflectionProvenance {
+    return {
+        get: (path) => provenance.get(path),
+        set: (path, record) => provenance.set(path, record),
+        delete: (path) => provenance.delete(path),
+        move: (from, to) => provenance.move(from, to),
+    };
 }

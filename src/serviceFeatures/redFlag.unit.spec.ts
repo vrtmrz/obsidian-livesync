@@ -164,10 +164,15 @@ const createUIServiceMock = () => {
 
 const createRebuilderMock = () => {
     return {
-        $fetchLocal: vi.fn(async () => {}),
+        $fetchLocal: vi.fn(async (_createChunks?: boolean, _skipLocalFiles?: boolean, onCompleted?: () => Promise<void>) => {
+            await onCompleted?.();
+        }),
         $fetchLocalDBFast: vi.fn(async () => {}),
         $rebuildEverything: vi.fn(async () => {}),
-        finishRebuild: vi.fn(async () => true),
+        finishRebuild: vi.fn(async (_ignoreMinIO?: boolean, options?: { reconciled?: boolean; onCompleted?: () => Promise<void> }) => {
+            await options?.onCompleted?.();
+            return true;
+        }),
     };
 };
 
@@ -1085,7 +1090,10 @@ describe("Red Flag Feature", () => {
             const result = await askAndPerformFastSetupOnScheduledFetchAll(host as any, log, cleanupFlag);
 
             expect(result).toBe(true);
-            expect(host.mocks.rebuilder.finishRebuild).toHaveBeenCalled();
+            expect(host.mocks.rebuilder.finishRebuild).toHaveBeenCalledWith(true, {
+                reconciled: false,
+                onCompleted: cleanupFlag,
+            });
             expect(cleanupFlag).toHaveBeenCalled();
         });
     });
@@ -2172,6 +2180,21 @@ describe("Fetch flag selection lifecycle", () => {
             suspendFileWatching: true,
             suspendParseReplicationResult: true,
         });
+    });
+
+    it("keeps a scoped Fetch pending when the Vault scan reports individual file failures", async () => {
+        const { host, handler } = scheduledFetch();
+        vi.mocked(synchroniseAllFilesBetweenDBandStorage).mockResolvedValueOnce("completed-with-file-failures");
+        host.mocks.rebuilder.finishRebuild.mockImplementationOnce(async (_ignoreMinIO, options) => {
+            return options?.reconciled === true;
+        });
+        await expect(handler.handle()).resolves.toBe(false);
+        expect(host.mocks.rebuilder.finishRebuild).toHaveBeenCalledWith(true, {
+            reconciled: false,
+            onCompleted: expect.any(Function),
+        });
+        expect(host.mocks.storageAccess.files.has(FlagFilesHumanReadable.FETCH_ALL)).toBe(true);
+        expect(host.mocks.setting.settings.suspendParseReplicationResult).toBe(true);
     });
 
     it("keeps reflection suspended if the flag cannot be removed after completion", async () => {

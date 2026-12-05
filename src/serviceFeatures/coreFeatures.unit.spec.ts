@@ -3,10 +3,12 @@ import type { LiveSyncBaseCore } from "@/LiveSyncBaseCore";
 import { createReplicationFeature } from "./replication";
 import { useBasicCommandsFeature } from "./basicCommands";
 import { composeCoreFeatures } from "./coreFeatures";
+import { useCoordinatedGC } from "./coordinatedGC";
 import type { ReflectionRecoveryView } from "./replication/reflectionRecoveryState";
 
 vi.mock("./replication", () => ({ createReplicationFeature: vi.fn() }));
 vi.mock("./basicCommands", () => ({ useBasicCommandsFeature: vi.fn() }));
+vi.mock("./coordinatedGC", () => ({ useCoordinatedGC: vi.fn() }));
 
 function createRecoveryView(): ReflectionRecoveryView {
     return {
@@ -24,6 +26,26 @@ describe("core feature composition", () => {
         const order: string[] = [];
         const scheduling = {};
         const recovery = createRecoveryView();
+        const preparation = {
+            getHistoryPinSettings: async () => ({ intervalMinutes: 10 as const, maxPins: 32 }),
+            setHistoryPinSettings: async () => {},
+            clearHistoryPins: async () => {},
+            getPrepared: () => undefined,
+            getObservedSummaries: () => undefined,
+            inspectRemoteCandidates: vi.fn(),
+            publishForReadmission: async () => undefined,
+            membership: { read: vi.fn(), remove: vi.fn(), rejoin: vi.fn() },
+            management: {
+                readStatus: vi.fn(),
+                review: vi.fn(),
+                enrol: vi.fn(),
+                run: vi.fn(),
+                resume: vi.fn(),
+                cancel: vi.fn(),
+                release: vi.fn(),
+            },
+        };
+        vi.mocked(useCoordinatedGC).mockReturnValue(preparation);
         const core = {
             initialiseServiceFeatures: vi.fn(() => {
                 order.push("shared features");
@@ -46,6 +68,7 @@ describe("core feature composition", () => {
             expect(host).toBe(core);
             expect(views.replicationScheduling).toBe(scheduling);
             expect(views.reflectionRecovery).toBe(recovery);
+            expect(views.deviceSyncPreparation).toBe(preparation);
             order.push("host features");
         });
         composeCoreFeatures(core, initialiseHost, () => {

@@ -111,12 +111,13 @@ class NodeFileKeyValueDatabase implements KeyValueDatabase {
         this.data = new Map(Object.entries(loaded).map(([key, value]) => [key, deserializeFromNodeKV(value)]));
     }
 
-    private flush() {
+    private persist(nextData: Map<string, unknown>) {
         nodeFs.mkdirSync(nodePath.dirname(this.filePath), { recursive: true });
         const serializable = Object.fromEntries(
-            [...this.data.entries()].map(([key, value]) => [key, serializeForNodeKV(value)])
+            [...nextData.entries()].map(([key, value]) => [key, serializeForNodeKV(value)])
         );
         writeFileAtomically(this.filePath, JSON.stringify(serializable, null, 2));
+        this.data = nextData;
     }
 
     async get<T>(key: IDBValidKey): Promise<T> {
@@ -124,19 +125,20 @@ class NodeFileKeyValueDatabase implements KeyValueDatabase {
     }
 
     async set<T>(key: IDBValidKey, value: T): Promise<IDBValidKey> {
-        this.data.set(asKeyString(key), value);
-        this.flush();
+        const nextData = new Map(this.data);
+        nextData.set(asKeyString(key), value);
+        this.persist(nextData);
         return key;
     }
 
     async del(key: IDBValidKey): Promise<void> {
-        this.data.delete(asKeyString(key));
-        this.flush();
+        const nextData = new Map(this.data);
+        nextData.delete(asKeyString(key));
+        this.persist(nextData);
     }
 
     async clear(): Promise<void> {
-        this.data.clear();
-        this.flush();
+        this.persist(new Map());
     }
 
     private isIDBKeyRangeLike(value: unknown): value is { lower?: IDBValidKey; upper?: IDBValidKey } {
@@ -292,7 +294,7 @@ export class NodeKeyValueDBService<T extends ServiceContext = ServiceContext>
                 await getDB().del(`${prefix}${key}`);
             },
             keys: async (from: string | undefined, to: string | undefined, count?: number): Promise<string[]> => {
-                const rawKeys: unknown = await getDB().keys(undefined, count);
+                const rawKeys: unknown = await getDB().keys();
                 if (!Array.isArray(rawKeys)) {
                     throw new TypeError("The key-value database returned an invalid key list");
                 }
@@ -302,10 +304,12 @@ export class NodeKeyValueDBService<T extends ServiceContext = ServiceContext>
                     allKeys.push(String(key));
                 }
                 const lower = `${prefix}${from ?? ""}`;
-                const upper = `${prefix}${to ?? "\uffff"}`;
+                const upper = to === undefined ? undefined : `${prefix}${to}`;
                 return allKeys
                     .filter((key) => key.startsWith(prefix))
-                    .filter((key) => key >= lower && key <= upper)
+                    .filter((key) => key >= lower && (upper === undefined || key <= upper))
+                    .sort()
+                    .slice(0, count)
                     .map((key) => key.substring(prefix.length));
             },
             get db() {

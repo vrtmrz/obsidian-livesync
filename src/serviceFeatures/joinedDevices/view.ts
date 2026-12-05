@@ -1,5 +1,5 @@
 import type { JoinedDevice, JoinedDevicesSnapshot } from "@vrtmrz/livesync-commonlib/replication";
-import type { JoinedDevicesView } from "./types";
+import type { JoinedDevicesCoordinatedGcProjection, JoinedDevicesGcMembership, JoinedDevicesView } from "./types";
 
 /** Compare recognised SemVer values; unknown development labels have no ordering. */
 export function comparePluginVersions(left: string, right: string): number | undefined {
@@ -38,19 +38,60 @@ export function comparePluginVersions(left: string, right: string): number | und
 export function joinedDevicesView(
     snapshot: JoinedDevicesSnapshot,
     self: Omit<JoinedDevice, "accepted">,
-    hiddenVersionNoticeDeviceIds: readonly string[] = []
+    hiddenVersionNoticeDeviceIds: readonly string[] = [],
+    coordinatedGc: JoinedDevicesCoordinatedGcProjection = { kind: "unavailable" }
 ): JoinedDevicesView {
-    const ownRecord = snapshot.devices.find((device) => device.id === self.id);
+    const records = new Map(snapshot.devices.map((device) => [device.id, device]));
+    const ownRecord = records.get(self.id);
     const ownDevice: JoinedDevice = { ...ownRecord, ...self, accepted: ownRecord?.accepted ?? false };
+    const devices = [ownDevice, ...snapshot.devices.filter((device) => device.id !== self.id)];
+    if (coordinatedGc.kind === "available") {
+        for (const [id, membership] of Object.entries(coordinatedGc.participants)) {
+            if (membership === "active" && id !== self.id && !records.has(id)) devices.push({ id, accepted: false });
+        }
+    }
     return {
         ...snapshot,
-        devices: [ownDevice, ...snapshot.devices.filter((device) => device.id !== self.id)].map((device) => ({
+        coordinatedGc,
+        devices: devices.map((device) => ({
             ...device,
             self: device.id === self.id,
+            hasDeviceRecord: records.has(device.id),
             versionNoticesHidden: hiddenVersionNoticeDeviceIds.includes(device.id),
             lockedOut: snapshot.locked && !device.accepted,
         })),
     };
+}
+
+export function joinedDevicesGcMembershipFor(
+    coordinatedGc: JoinedDevicesCoordinatedGcProjection,
+    device: Pick<JoinedDevicesView["devices"][number], "id" | "self">
+): JoinedDevicesGcMembership | undefined {
+    if (coordinatedGc.kind !== "available") return undefined;
+    return device.self ? coordinatedGc.self.membership : (coordinatedGc.participants[device.id] ?? "unknown");
+}
+
+export function canRemoveJoinedDeviceFromCoordinatedGc(
+    coordinatedGc: JoinedDevicesCoordinatedGcProjection | undefined,
+    deviceId: string
+): boolean {
+    return (
+        coordinatedGc?.kind === "available" &&
+        !coordinatedGc.locked &&
+        coordinatedGc.self.membership === "active" &&
+        coordinatedGc.participants[deviceId] === "active"
+    );
+}
+
+export function canRejoinJoinedDeviceToCoordinatedGc(
+    coordinatedGc: JoinedDevicesCoordinatedGcProjection | undefined
+): boolean {
+    return (
+        coordinatedGc?.kind === "available" &&
+        !coordinatedGc.locked &&
+        coordinatedGc.self.membership === "excluded" &&
+        coordinatedGc.self.rejoin === "eligible"
+    );
 }
 
 export function differentDeviceVersions(
