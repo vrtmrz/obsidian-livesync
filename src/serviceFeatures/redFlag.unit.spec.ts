@@ -2201,6 +2201,7 @@ describe("Detailed Fetch cancellation regression", () => {
         host.mocks.ui.confirm.askSelectStringDialogue.mockResolvedValueOnce("Cancel operation");
         const runBoundedRemoteActivity = vi.fn();
         const rebuilder = {
+            assertSelectedFetchResetAllowed: vi.fn(),
             checkPathIdentitiesBeforeReconstruction: vi.fn(),
             checkRemotePathIdentityBeforeFetch: vi.fn(),
             setting: host.services.setting,

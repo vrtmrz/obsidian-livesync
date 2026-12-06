@@ -1,4 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import PouchDB from "pouchdb-core";
+import MemoryAdapter from "pouchdb-adapter-memory";
+
+const { onEvent } = vi.hoisted(() => ({
+    onEvent: vi.fn<(name: string, listener: () => unknown) => void>(),
+}));
 
 vi.mock("octagonal-wheels/number", () => ({
     sizeToHumanReadable: vi.fn((value: number) => `${value} B`),
@@ -18,21 +24,25 @@ vi.mock("@vrtmrz/livesync-commonlib/compat/common/utils", async (importOriginal)
 });
 vi.mock("@/features/LiveSyncCommands", () => ({
     LiveSyncCommands: class LiveSyncCommands {
-        core!: { settings: unknown; services: unknown };
+        core!: { settings: unknown; services: any; localDatabase: any };
         get settings() {
             return this.core.settings;
         }
         get services() {
             return this.core.services;
         }
+        get localDatabase() {
+            return this.core.localDatabase;
+        }
+        _isDatabaseReady() {
+            return this.core.services.database.isDatabaseReady();
+        }
     },
 }));
 vi.mock("@/common/events", () => ({
     EVENT_ANALYSE_DB_USAGE: "analyse",
     EVENT_REQUEST_PERFORM_GC_V3: "gc",
-    eventHub: {
-        onEvent: vi.fn(),
-    },
+    eventHub: { onEvent },
 }));
 import {
     DEFAULT_SETTINGS,
@@ -42,7 +52,21 @@ import {
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { LocalDatabaseMaintenance } from "./CmdLocalDatabaseMainte";
 import { ensureLocalDatabaseMaintenancePrerequisites } from "./maintenancePrerequisites";
-import { eventHub, EVENT_REQUEST_PERFORM_GC_V3 } from "@/common/events";
+import { EVENT_REQUEST_PERFORM_GC_V3 } from "@/common/events";
+import { createServiceContext } from "@vrtmrz/livesync-commonlib/context";
+import { InjectableReplicatorService } from "@vrtmrz/livesync-commonlib/compat/services/implements/injectable/InjectableReplicatorService";
+import { readCouchDBGCControl } from "@vrtmrz/livesync-commonlib/replication";
+
+PouchDB.plugin(MemoryAdapter);
+const missingGCRecord = () => Promise.reject({ status: 404 });
+const connectWithoutGC = async () => ({ db: { get: missingGCRecord }, close: async () => {} });
+
+function createReplicatorService() {
+    return new InjectableReplicatorService(createServiceContext(), {
+        registerLifecycleHandlers: false,
+        appLifecycleService: { getUnresolvedMessages: { addHandler: vi.fn() } },
+    } as never);
+}
 
 function createPrerequisites(settingsOverride: Partial<typeof DEFAULT_SETTINGS> = {}) {
     const askSelectStringDialogue = vi.fn(
@@ -72,11 +96,17 @@ describe("LocalDatabaseMaintenance prerequisites", () => {
         const settings: {
             useAdvancedMode: boolean;
             useEdgeCaseMode: boolean;
+            useCoordinatedGC: boolean;
             remoteType: string;
+            couchDB_URI: string;
+            couchDB_DBNAME: string;
         } = {
             useAdvancedMode: false,
             useEdgeCaseMode: false,
+            useCoordinatedGC: false,
             remoteType: REMOTE_COUCHDB,
+            couchDB_URI: "https://example.test",
+            couchDB_DBNAME: "vault",
         };
         const maintenance = Object.create(LocalDatabaseMaintenance.prototype) as LocalDatabaseMaintenance;
         Object.assign(maintenance, {
@@ -91,10 +121,10 @@ describe("LocalDatabaseMaintenance prerequisites", () => {
             _isDatabaseReady: vi.fn(() => true),
         });
 
-        vi.mocked(eventHub.onEvent).mockClear();
+        onEvent.mockClear();
         maintenance.onload();
-        expect(eventHub.onEvent).toHaveBeenCalledTimes(1);
-        expect(eventHub.onEvent).toHaveBeenCalledWith(EVENT_REQUEST_PERFORM_GC_V3, expect.any(Function));
+        expect(onEvent).toHaveBeenCalledTimes(1);
+        expect(onEvent).toHaveBeenCalledWith(EVENT_REQUEST_PERFORM_GC_V3, expect.any(Function));
 
         const garbageCollect = commands.find(({ id }) => id === "gc-v3");
         expect(garbageCollect?.checkCallback?.(true)).toBe(false);
@@ -104,6 +134,11 @@ describe("LocalDatabaseMaintenance prerequisites", () => {
 
         settings.useEdgeCaseMode = true;
         expect(garbageCollect?.checkCallback?.(true)).toBe(true);
+
+        settings.useCoordinatedGC = true;
+        expect(garbageCollect?.checkCallback?.(true)).toBe(false);
+        expect(garbageCollect?.checkCallback?.(false)).toBe(false);
+        settings.useCoordinatedGC = false;
 
         settings.remoteType = REMOTE_P2P;
         expect(garbageCollect?.checkCallback?.(true)).toBe(false);
@@ -222,6 +257,98 @@ describe("LocalDatabaseMaintenance prerequisites", () => {
 });
 
 describe("LocalDatabaseMaintenance Garbage Collection V3", () => {
+    it("does not read the local database before readiness is confirmed", async () => {
+        const maintenance = Object.create(LocalDatabaseMaintenance.prototype) as LocalDatabaseMaintenance;
+        const localDatabase = vi.fn(() => {
+            throw new Error("The local database is not ready.");
+        });
+        const connect = vi.fn();
+        const replicate = vi.fn();
+        Object.assign(maintenance, {
+            core: {
+                settings: { ...DEFAULT_SETTINGS, remoteType: REMOTE_COUCHDB },
+                replicator: {
+                    connectRemoteCouchDBWithSetting: connect,
+                    openOneShotReplication: replicate,
+                    getConnectedDeviceList: vi.fn(),
+                },
+                services: { database: { isDatabaseReady: vi.fn(() => false) } },
+            },
+            _notice: vi.fn(),
+        });
+        Object.defineProperty(maintenance.core, "localDatabase", { get: localDatabase });
+        const ensureAvailable = vi.spyOn(maintenance, "ensureAvailable").mockResolvedValue(true);
+
+        await expect(maintenance.gcv3()).resolves.toBeUndefined();
+
+        expect(localDatabase).not.toHaveBeenCalled();
+        expect(ensureAvailable).not.toHaveBeenCalled();
+        expect(connect).not.toHaveBeenCalled();
+        expect(replicate).not.toHaveBeenCalled();
+    });
+
+    it.each(["direct call", "event"])(
+        "refuses legacy collection when Coordinated GC is enabled via %s",
+        async (trigger) => {
+            const maintenance = Object.create(LocalDatabaseMaintenance.prototype) as LocalDatabaseMaintenance;
+            const localGet = vi.fn(missingGCRecord);
+            const connect = vi.fn();
+            const replicate = vi.fn();
+            const getConnectedDeviceList = vi.fn();
+            const confirm = vi.fn();
+            const notice = vi.fn();
+            const commandRegistration = vi.fn();
+            const allChunks = vi.fn();
+            Object.assign(maintenance, {
+                core: {
+                    settings: {
+                        ...DEFAULT_SETTINGS,
+                        remoteType: REMOTE_COUCHDB,
+                        couchDB_URI: "https://example.test",
+                        couchDB_DBNAME: "vault",
+                        useCoordinatedGC: true,
+                    },
+                    replicator: {
+                        connectRemoteCouchDBWithSetting: connect,
+                        openOneShotReplication: replicate,
+                        getConnectedDeviceList,
+                    },
+                    services: { API: { addCommand: commandRegistration } },
+                    confirm: { askSelectStringDialogue: confirm },
+                    localDatabase: {
+                        localDatabase: { get: localGet, bulkDocs: vi.fn() },
+                        allChunks,
+                    },
+                },
+                _notice: notice,
+                _log: vi.fn(),
+            });
+            const ensureAvailable = vi.spyOn(maintenance, "ensureAvailable");
+
+            if (trigger === "direct call") {
+                await maintenance.gcv3();
+            } else {
+                onEvent.mockClear();
+                maintenance.onload();
+                const registeredEvent = onEvent.mock.calls.find(([eventName]) => eventName === EVENT_REQUEST_PERFORM_GC_V3);
+                expect(registeredEvent).toBeDefined();
+                await registeredEvent?.[1]();
+            }
+
+            expect.soft(notice).toHaveBeenCalledWith(
+                "Legacy garbage collection is unavailable when Coordinated GC is enabled. Please use 'Collect unused Chunks' in Coordinated garbage collection instead."
+            );
+            expect.soft(localGet).not.toHaveBeenCalled();
+            expect.soft(connect).not.toHaveBeenCalled();
+            expect.soft(allChunks).not.toHaveBeenCalled();
+            expect.soft(replicate).not.toHaveBeenCalled();
+            expect.soft(getConnectedDeviceList).not.toHaveBeenCalled();
+            expect.soft(confirm).not.toHaveBeenCalled();
+            expect.soft(ensureAvailable).not.toHaveBeenCalled();
+            if (trigger === "event") expect.soft(commandRegistration).toHaveBeenCalledOnce();
+        }
+    );
+
     it("does not report remote compaction as successful after its completion wait times out", async () => {
         const maintenance = Object.create(LocalDatabaseMaintenance.prototype) as LocalDatabaseMaintenance;
         const notice = vi.fn();
@@ -284,6 +411,7 @@ describe("LocalDatabaseMaintenance Garbage Collection V3", () => {
             existing: new Map(),
         }));
         const replicator = {
+            connectRemoteCouchDBWithSetting: connectWithoutGC,
             openOneShotReplication: vi.fn(async (...args: unknown[]) => {
                 pushModes.push(String(args[3]));
                 return true;
@@ -301,14 +429,19 @@ describe("LocalDatabaseMaintenance Garbage Collection V3", () => {
                     remoteType: REMOTE_COUCHDB,
                 },
                 replicator,
+                services: {
+                    database: { isDatabaseReady: () => true },
+                    replicator: createReplicatorService(),
+                },
                 confirm: {
                     askSelectStringDialogue: vi.fn(async () => "Proceed Garbage Collection"),
                 },
-            },
-            localDatabase: {
-                allChunks,
                 localDatabase: {
-                    bulkDocs: vi.fn(async () => []),
+                    allChunks,
+                    localDatabase: {
+                        get: missingGCRecord,
+                        bulkDocs: vi.fn(async () => []),
+                    },
                 },
             },
             _notice: notice,
@@ -326,9 +459,121 @@ describe("LocalDatabaseMaintenance Garbage Collection V3", () => {
         );
     });
 
-    it("keeps chunks referenced by a live conflict revision and deletes only unreachable chunks", async () => {
+    it.each([
+        "remote",
+        "applied",
+        "applying",
+        "owner",
+        "opt-in during confirmation",
+    ])(
+        "leaves local Chunks intact when legacy GC is blocked by %s",
+        async (binding) => {
+            const local = new PouchDB(crypto.randomUUID(), { adapter: "memory" });
+            const remote = new PouchDB(crypto.randomUUID(), { adapter: "memory" });
+            try {
+                const leaf = { _id: "h:retained", type: "leaf", data: "required by an offline device" };
+                const { rev } = await local.put(leaf);
+                const enableGC = () =>
+                    remote.put({
+                        _id: "/sys:gc:control-v1",
+                        state: "open",
+                        completedGeneration: 0,
+                        members: [],
+                    });
+                const optInDuringConfirmation = binding === "opt-in during confirmation";
+                const late = optInDuringConfirmation;
+                if (binding === "remote") {
+                    await enableGC();
+                } else if (!late) {
+                    await local.put({
+                        _id: "_local/livesync-gc-applied-v1",
+                        deviceId: "device",
+                        databaseId: "db",
+                        remoteId: "remote",
+                        lastAppliedGC: binding === "applied" ? 1 : 0,
+                        ...(binding === "applying" ? { applyingGeneration: 1 } : {}),
+                        ...(binding === "owner" ? { activeRun: { remoteId: "remote", runId: "run" } } : {}),
+                    });
+                }
+                const close = vi.fn(async () => {});
+                const open = vi.fn(async (settings: typeof DEFAULT_SETTINGS) => {
+                    if (!settings.useCoordinatedGC && (await readCouchDBGCControl(remote))) {
+                        return "The remote requires Coordinated GC.";
+                    }
+                    return { db: remote, close };
+                });
+                const replicate = vi.fn(async () => true);
+                const scan = vi.fn(async () => ({
+                    used: new Set(),
+                    existing: new Map([[leaf._id, { ...leaf, _rev: rev }]]),
+                }));
+                const maintenance = Object.create(LocalDatabaseMaintenance.prototype) as LocalDatabaseMaintenance;
+                const notice = vi.fn();
+                const settings = { ...DEFAULT_SETTINGS, remoteType: REMOTE_COUCHDB, useCoordinatedGC: false };
+                Object.assign(maintenance, {
+                    core: {
+                        settings,
+                        replicator: {
+                            connectRemoteCouchDBWithSetting: open,
+                            openOneShotReplication: replicate,
+                            getConnectedDeviceList: async () => ({
+                                accepted_nodes: [],
+                                node_info: { device: { progress: "1" } },
+                            }),
+                        },
+                        services: {
+                            database: { isDatabaseReady: () => true },
+                            replicator: createReplicatorService(),
+                        },
+                        localDatabase: { localDatabase: local, allChunks: scan },
+                        confirm: {
+                            askSelectStringDialogue: async () => {
+                                if (optInDuringConfirmation) {
+                                    settings.useCoordinatedGC = true;
+                                }
+                                return "Proceed Garbage Collection";
+                            },
+                        },
+                    },
+                    _notice: notice,
+                });
+                vi.spyOn(maintenance, "ensureAvailable").mockResolvedValue(true);
+                const compact = vi.spyOn(maintenance, "compactDatabase").mockResolvedValue(undefined);
+                vi.spyOn(maintenance, "clearHash").mockImplementation(() => {});
+
+                await maintenance.gcv3();
+
+                await expect(local.get(leaf._id)).resolves.toMatchObject({ _rev: rev, data: leaf.data });
+                if (!optInDuringConfirmation) {
+                    expect(notice).toHaveBeenCalledWith(
+                        "Legacy garbage collection is unavailable when Coordinated GC is enabled. Please use 'Collect unused Chunks' in Coordinated garbage collection instead."
+                    );
+                }
+                expect(open).toHaveBeenCalledTimes(binding === "remote" || late ? 1 : 0);
+                expect(close).toHaveBeenCalledTimes(binding === "remote" || late ? 1 : 0);
+                expect(replicate).toHaveBeenCalledTimes(late ? 1 : 0);
+                if (late) expect(replicate).toHaveBeenCalledWith(expect.anything(), false, false, "sync");
+                expect(scan).not.toHaveBeenCalled();
+                expect(compact).not.toHaveBeenCalled();
+            } finally {
+                await local.destroy();
+                await remote.destroy();
+            }
+        }
+    );
+
+    const checkpoints = ["neither step", "pushOnly", "compaction"] as const;
+    it.each(checkpoints)("checks GC and counts finite transfers (%s)", async (blocked) => {
         const maintenance = Object.create(LocalDatabaseMaintenance.prototype) as LocalDatabaseMaintenance;
-        const pushModes: string[] = [];
+        const service = createReplicatorService();
+        const transfers: { mode: string; active: number }[] = [];
+        const remote = new PouchDB(crypto.randomUUID(), { adapter: "memory" });
+        onTestFinished(async () => {
+            await remote.destroy();
+        });
+        const close = vi.fn(async () => {});
+        const settings = { ...DEFAULT_SETTINGS, remoteType: REMOTE_COUCHDB };
+        const open = vi.fn(async () => ({ db: remote, close }));
         const deletedChunks: Array<{ _id: string; _rev?: string; _deleted?: boolean }> = [];
         const allChunks = vi.fn(async () => ({
             used: new Set(["h:winner", "h:conflict"]),
@@ -360,9 +605,11 @@ describe("LocalDatabaseMaintenance Garbage Collection V3", () => {
         const localDatabase = {
             allChunks,
             localDatabase: {
+                get: missingGCRecord,
                 info: vi.fn(async () => ({ doc_count: rawDocuments.size })),
                 bulkDocs: vi.fn(async (docs: Array<{ _id: string; _rev?: string; _deleted?: boolean }>) => {
                     deletedChunks.push(...docs);
+                    if (blocked === "pushOnly") settings.useCoordinatedGC = true;
                     return docs.map(({ _id }) => ({ ok: true, id: _id, rev: "2-deleted" }));
                 }),
             },
@@ -370,6 +617,7 @@ describe("LocalDatabaseMaintenance Garbage Collection V3", () => {
             getRaw,
         };
         const replicator = {
+            connectRemoteCouchDBWithSetting: open,
             openOneShotReplication: vi.fn(
                 async (
                     _settings: typeof DEFAULT_SETTINGS,
@@ -377,7 +625,8 @@ describe("LocalDatabaseMaintenance Garbage Collection V3", () => {
                     _ignoreCleanLock: boolean,
                     mode: string
                 ) => {
-                    pushModes.push(mode);
+                    transfers.push({ mode, active: service.finiteReplicationActivityCount.value });
+                    if (mode === "pushOnly" && blocked === "compaction") settings.couchDB_DBNAME = "replacement";
                     return true;
                 }
             ),
@@ -395,16 +644,17 @@ describe("LocalDatabaseMaintenance Garbage Collection V3", () => {
         };
         Object.assign(maintenance, {
             core: {
-                settings: {
-                    ...DEFAULT_SETTINGS,
-                    remoteType: REMOTE_COUCHDB,
-                },
+                settings,
                 replicator,
+                services: {
+                    database: { isDatabaseReady: () => true },
+                    replicator: service,
+                },
                 confirm: {
                     askSelectStringDialogue: vi.fn(async () => "Proceed Garbage Collection"),
                 },
+                localDatabase,
             },
-            localDatabase,
             _notice: vi.fn(),
         });
         vi.spyOn(maintenance, "ensureAvailable").mockResolvedValue(true);
@@ -423,7 +673,12 @@ describe("LocalDatabaseMaintenance Garbage Collection V3", () => {
                 _deleted: true,
             },
         ]);
-        expect(pushModes).toEqual(["sync", "pushOnly"]);
-        expect(maintenance.compactDatabase).toHaveBeenCalledOnce();
+        expect(replicator.openOneShotReplication).toHaveBeenCalledTimes(blocked === "pushOnly" ? 1 : 2);
+        expect(maintenance.compactDatabase).toHaveBeenCalledTimes(blocked === "neither step" ? 1 : 0);
+        const expectedModes = blocked === "pushOnly" ? ["sync"] : ["sync", "pushOnly"];
+        expect(transfers).toEqual(expectedModes.map((mode) => ({ mode, active: 1 })));
+        expect(service.finiteReplicationActivityCount.value).toBe(0);
+        expect(open).toHaveBeenCalledOnce();
+        expect(close).toHaveBeenCalledOnce();
     });
 });

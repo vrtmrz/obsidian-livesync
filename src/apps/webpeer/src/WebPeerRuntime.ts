@@ -1,3 +1,4 @@
+import { useCoordinatedGCFeature } from "@vrtmrz/livesync-commonlib/replication";
 import { useP2PSettingsPreparation } from "@/serviceFeatures/useP2PSettingsPreparation";
 import { type P2PSyncSetting, SETTING_KEY_P2P_DEVICE_NAME } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { compatGlobal } from "@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions";
@@ -75,6 +76,7 @@ export class WebPeerRuntime {
                 isScheduled: () => this.restartScheduled,
             },
         });
+        useCoordinatedGCFeature({ services: this.services, serviceModules: {} });
         this.p2p = useP2PReplicatorFeature({ services: this.services, serviceModules: {} }, undefined, undefined, {
             prepareP2PSettings: useP2PSettingsPreparation(this.services.API.webCompatFetch.bind(this.services.API)),
         });

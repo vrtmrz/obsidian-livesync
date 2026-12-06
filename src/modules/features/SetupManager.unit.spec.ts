@@ -2,6 +2,7 @@ import { MemoryValueStore } from "@vrtmrz/value-store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
     DEFAULT_SETTINGS,
+    LOG_LEVEL_NOTICE,
     REMOTE_COUCHDB,
     REMOTE_MINIO,
     REMOTE_P2P,
@@ -403,6 +404,20 @@ describe("SetupManager", () => {
         expect((vi.mocked(setting.adjustSettings).mock.calls[0]![0] as any).acceptUnencryptedContent).toBe(false);
     });
 
+    it("compatibility: treats an omitted Coordinated GC opt-in in a Setup URI as disabled", async () => {
+        const { manager, setting, dialogManager } = createSetupManager();
+        setting.settings = { ...setting.currentSettings(), useCoordinatedGC: true };
+        const imported: Partial<ObsidianLiveSyncSettings> = { ...setting.currentSettings() };
+        delete imported.useCoordinatedGC;
+        dialogManager.openWithExplicitCancel
+            .mockResolvedValueOnce(imported)
+            .mockResolvedValueOnce("compatible-existing-user");
+
+        await expect(manager.onUseSetupURI(UserMode.Unknown, "mock-config://legacy-settings")).resolves.toBe(true);
+
+        expect(setting.currentSettings().useCoordinatedGC).toBe(false);
+    });
+
     it.each(["setup-uri", "qr"] as const)("preserves an explicit plaintext receipt choice from %s", async (source) => {
         const { manager, setting, dialogManager } = createSetupManager();
         const imported = Object.assign(createLegacyRemoteSetting(), { acceptUnencryptedContent: true });
@@ -435,6 +450,47 @@ describe("SetupManager", () => {
             expect.objectContaining({ enableUnencryptedContent: true })
         );
     });
+
+    it.each(["cancelled", "compatible-existing-user"] as const)(
+        "reports Coordinated GC adjustments only when wizard settings are applied (%s)",
+        async (choice) => {
+            const { manager, setting, dialogManager } = createSetupManager();
+            vi.mocked(setting.saveSettingData).mockRestore();
+            const log = vi.spyOn(setting, "_log");
+            const importSettings = {
+                ...setting.currentSettings(),
+                useCoordinatedGC: true,
+                readChunksOnline: true,
+                useEden: true,
+            };
+            const notices = () => log.mock.calls.filter(([, level]) => level === LOG_LEVEL_NOTICE);
+            dialogManager.openWithExplicitCancel.mockImplementationOnce(async () => {
+                expect(notices()).toEqual([]);
+                return choice;
+            });
+
+            const result = await manager.onConfirmApplySettingsFromWizard(importSettings, UserMode.Unknown);
+
+            if (choice === "cancelled") {
+                expect(result).toBe(false);
+                expect(setting.currentSettings().useCoordinatedGC).toBe(false);
+                expect(notices()).toEqual([]);
+            } else {
+                expect(result).toBe(true);
+                expect(setting.currentSettings()).toMatchObject({
+                    useCoordinatedGC: true,
+                    readChunksOnline: false,
+                    useEden: false,
+                });
+                expect(notices()).toEqual([
+                    [
+                        "Coordinated Garbage Collection is enabled. Incompatible settings were turned off.",
+                        LOG_LEVEL_NOTICE,
+                    ],
+                ]);
+            }
+        }
+    );
 
     it("applies a preference-only import to an existing vault without Fetch or Rebuild", async () => {
         const { manager, setting, dialogManager, core } = createSetupManager();
