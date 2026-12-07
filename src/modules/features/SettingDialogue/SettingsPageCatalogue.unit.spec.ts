@@ -79,7 +79,7 @@ describe("settings page catalogue", () => {
     });
 
     it("registers each Advanced control key exactly once", () => {
-        const groups = createAdvancedSettingDefinitionGroups({ isCouchDB: () => true });
+        const groups = createAdvancedSettingDefinitionGroups({ isCouchDB: () => true, useCoordinatedGC: () => false });
         const keys = groups.flatMap(({ items = [] }) =>
             items.flatMap((item) => ("control" in item && item.control ? [item.control.key] : []))
         );
@@ -107,7 +107,7 @@ describe("settings page catalogue", () => {
         const generalKeys = generalGroups.flatMap(({ items = [] }) =>
             items.flatMap((item) => ("control" in item && item.control ? [item.control.key] : []))
         );
-        const advancedKeys = createAdvancedSettingDefinitionGroups({ isCouchDB: () => true }).flatMap(
+        const advancedKeys = createAdvancedSettingDefinitionGroups({ isCouchDB: () => true, useCoordinatedGC: () => false }).flatMap(
             ({ items = [] }) =>
                 items.flatMap((item) => ("control" in item && item.control ? [item.control.key] : []))
         );

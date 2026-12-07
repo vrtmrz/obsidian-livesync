@@ -1,5 +1,6 @@
 import { EVENT_REQUEST_PERFORM_GC_V3, eventHub } from "@/common/events.ts";
 import { $msg } from "@/common/translation";
+import { OPEN_COORDINATED_GC } from "@/serviceFeatures/coordinatedGC/command.ts";
 import {
     createCoreSettingsAfterFullReset,
     createEditingSettingsAfterFullReset,
@@ -14,11 +15,13 @@ import { LiveSyncSetting as Setting } from "./LiveSyncSetting.ts";
 import type { ObsidianLiveSyncSettingTab } from "./ObsidianLiveSyncSettingTab";
 import { visibleOnly, type PageFunctions } from "./SettingPane";
 import { setButtonDestructiveState } from "./settingComponentStyles.ts";
+
 export function paneMaintenance(
     this: ObsidianLiveSyncSettingTab,
     paneEl: HTMLElement,
     { addPanel }: PageFunctions
 ): void {
+    const isCoordinatedGCEnabled = () => this.editingSettings.useCoordinatedGC === true;
     const isRemoteLockedAndDeviceNotAccepted = () => !!this.core?.replicator?.remoteLockedAndDeviceNotAccepted;
     const isRemoteLocked = () => !!this.core?.replicator?.remoteLocked;
     // if (this.plugin?.replicator?.remoteLockedAndDeviceNotAccepted) {
@@ -137,21 +140,52 @@ export function paneMaintenance(
             );
     });
 
-    void addPanel(paneEl, $msg("Syncing"), () => {}, this.onlyOnCouchDBOrMinIO).then((paneEl) => {
+    void addPanel(paneEl, "Coordinated Garbage Collection", (e) => e, this.onlyOnCouchDB).then((paneEl) => {
+        new Setting(paneEl).autoWireToggle("useCoordinatedGC");
         new Setting(paneEl)
-            .setName($msg("Resend"))
-            .setDesc($msg("Resend all chunks to the remote."))
+            .setName("Manage Coordinated Garbage Collection")
+            .setDesc("Manage device membership and reclaim unreferenced Chunks on CouchDB without rebuilding.")
             .addButton((button) =>
-                setButtonDestructiveState(button)
-                    .setButtonText($msg("Send chunks"))
-                    .setDisabled(false)
+                button
+                    .setButtonText("Manage")
+                    .setDisabled(!isCoordinatedGCEnabled())
                     .onClick(async () => {
-                        if (this.core.replicator instanceof LiveSyncCouchDBReplicator) {
-                            await this.core.replicator.sendChunks(this.core.settings, undefined, true, 0);
+                        try {
+                            await this.services.UI.commands.invoke(OPEN_COORDINATED_GC, undefined);
+                        } catch (error) {
+                            Logger(error, LOG_LEVEL_NOTICE);
                         }
                     })
             )
-            .addOnUpdate(this.onlyOnCouchDB);
+            .addOnUpdate(() => ({ disabled: !isCoordinatedGCEnabled() }));
+    });
+
+    void addPanel(paneEl, $msg("Syncing"), () => {}, this.onlyOnCouchDBOrMinIO).then((paneEl) => {
+        const resend = new Setting(paneEl)
+            .setName($msg("Resend"))
+            .setDesc($msg("Resend all chunks to the remote."));
+        resend.addButton((button) => {
+            const updateDestructiveStyle = () => {
+                const disabled = isCoordinatedGCEnabled();
+                setButtonDestructiveState(button, !disabled);
+                return disabled;
+            };
+            button
+                .setButtonText($msg("Send chunks"))
+                .setDisabled(updateDestructiveStyle())
+                .onClick(async () => {
+                    const replicator = this.core.replicator;
+                    if (replicator instanceof LiveSyncCouchDBReplicator) {
+                        try {
+                            await replicator.sendChunks(this.core.settings, undefined, true, 0);
+                        } catch (error) {
+                            const detail = error instanceof Error ? error.message : String(error);
+                            Logger(`Could not send Chunks. ${detail}`, LOG_LEVEL_NOTICE);
+                        }
+                    }
+                });
+            resend.addOnUpdate(() => ({ ...this.onlyOnCouchDB(), disabled: updateDestructiveStyle() }));
+        });
 
         // Offer manual recovery after Journal receipt stops on a failure. Normal retries
         // revisit the same Journal; this action confirms and skips only that Journal,
@@ -279,12 +313,13 @@ export function paneMaintenance(
             .addButton((button) =>
                 button
                     .setButtonText($msg("Perform Garbage Collection"))
-                    .setDisabled(false)
+                    .setDisabled(isCoordinatedGCEnabled())
                     .onClick(() => {
                         this.closeSetting();
                         eventHub.emitEvent(EVENT_REQUEST_PERFORM_GC_V3);
                     })
-            );
+            )
+            .addOnUpdate(() => ({ disabled: isCoordinatedGCEnabled() }));
     });
     // void addPanel(paneEl, "Garbage Collection (Beta2)", (e) => e, this.onlyOnP2POrCouchDB).then((paneEl) => {
     //     new Setting(paneEl)

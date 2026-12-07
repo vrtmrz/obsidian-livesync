@@ -848,6 +848,26 @@ describe("ObsidianLiveSyncSettingTab declarative settings boundary", () => {
         expect(replacement).toHaveBeenCalledOnce();
     });
 
+    it("refreshes the settings corrected when Coordinated GC is saved", async () => {
+        const { tab, saveSettingData } = createSettingsTab();
+        const before = { useCoordinatedGC: false, readChunksOnline: true, useEden: true };
+        Object.assign(tab.core.settings, before);
+        Object.assign(tab.initialSettings!, before);
+        Object.assign(tab.editingSettings, before, { useCoordinatedGC: true });
+        saveSettingData.mockImplementationOnce(async () => {
+            tab.core.settings.readChunksOnline = false;
+            tab.core.settings.useEden = false;
+            return undefined;
+        });
+
+        await tab.saveSettings(["useCoordinatedGC"]);
+
+        expect(saveSettingData).toHaveBeenCalledOnce();
+        const saved = { useCoordinatedGC: true, readChunksOnline: false, useEden: false };
+        expect(tab.editingSettings).toMatchObject(saved);
+        expect(tab.initialSettings).toMatchObject(saved);
+    });
+
     it("saves a custom configuration passphrase edit through the setting service", async () => {
         const { tab } = createSettingsTab();
         const changeConfigurationEncryption = vi.fn(async () => {

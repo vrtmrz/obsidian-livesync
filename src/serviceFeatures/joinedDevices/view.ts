@@ -1,5 +1,5 @@
-import type { JoinedDevice, JoinedDevicesSnapshot } from "@vrtmrz/livesync-commonlib/replication";
-import type { JoinedDevicesView } from "./types";
+import type { GCDeviceIdentity, JoinedDevice, JoinedDevicesSnapshot } from "@vrtmrz/livesync-commonlib/replication";
+import type { JoinedDeviceGCRemoval, JoinedDeviceRow, JoinedDevicesGCState, JoinedDevicesView } from "./types";
 
 /** Compare recognised SemVer values; unknown development labels have no ordering. */
 export function comparePluginVersions(left: string, right: string): number | undefined {
@@ -35,21 +35,46 @@ export function comparePluginVersions(left: string, right: string): number | und
     return 0;
 }
 
+/** Permit removing another member only while the observed remote is open for writes. */
+function removalFor(
+    gc: JoinedDevicesGCState | undefined,
+    member: GCDeviceIdentity | undefined,
+    isSelf: boolean
+): JoinedDeviceGCRemoval | undefined {
+    if (isSelf || !member || !gc?.settingsAllowChanges || gc.control.state !== "open") {
+        return undefined;
+    }
+    return { target: gc.target, member };
+}
+
 export function joinedDevicesView(
     snapshot: JoinedDevicesSnapshot,
     self: Omit<JoinedDevice, "accepted">,
-    hiddenVersionNoticeDeviceIds: readonly string[] = []
+    hiddenVersionNoticeDeviceIds: readonly string[] = [],
+    gc?: JoinedDevicesGCState
 ): JoinedDevicesView {
-    const ownRecord = snapshot.devices.find((device) => device.id === self.id);
-    const ownDevice: JoinedDevice = { ...ownRecord, ...self, accepted: ownRecord?.accepted ?? false };
+    const records = new Map(snapshot.devices.map((device) => [device.id, device]));
+    const members = new Map(gc?.control.members.map((member) => [member.deviceId, member]));
+    const ids = new Set([self.id, ...records.keys(), ...members.keys()]);
     return {
         ...snapshot,
-        devices: [ownDevice, ...snapshot.devices.filter((device) => device.id !== self.id)].map((device) => ({
-            ...device,
-            self: device.id === self.id,
-            versionNoticesHidden: hiddenVersionNoticeDeviceIds.includes(device.id),
-            lockedOut: snapshot.locked && !device.accepted,
-        })),
+        devices: Array.from(ids, (id): JoinedDeviceRow => {
+            const record = records.get(id);
+            const member = members.get(id);
+            const isSelf = id === self.id;
+            const accepted = record?.accepted ?? false;
+            const device = isSelf ? { ...record, ...self } : record ?? { id };
+            return {
+                ...device,
+                accepted,
+                self: isSelf,
+                versionNoticesHidden: hiddenVersionNoticeDeviceIds.includes(id),
+                lockedOut: snapshot.locked && !accepted,
+                recordPresent: record !== undefined,
+                gcEnrolled: member !== undefined,
+                gcRemoval: removalFor(gc, member, isSelf),
+            };
+        }),
     };
 }
 
@@ -70,4 +95,14 @@ export function differentDeviceVersions(
         if (comparison !== undefined && comparison < 0) older.add(device.pluginVersion);
     }
     return { newer: [...newer].sort(), older: [...older].sort() };
+}
+
+export type JoinedDeviceAction = "forget" | "removeFromGC";
+
+export function joinedDeviceActions(device: JoinedDeviceRow): JoinedDeviceAction[] {
+    if (device.self) return [];
+    const actions: JoinedDeviceAction[] = [];
+    if (device.recordPresent) actions.push("forget");
+    if (device.gcRemoval) actions.push("removeFromGC");
+    return actions;
 }

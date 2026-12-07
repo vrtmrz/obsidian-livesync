@@ -17,10 +17,22 @@ import {
 import { $msg } from "@/common/translation";
 import { OPEN_JOINED_DEVICES } from "./joinedDevices/command";
 import { differentDeviceVersions, joinedDevicesView } from "./joinedDevices/view";
-import type { JoinedDevicesDialogOptions } from "./joinedDevices/types";
+import { createCoordinatedGCForHost } from "@/serviceFeatures/coordinatedGC/maintenanceHost.ts";
+import { coordinatedGCInspectionSettings } from "@/serviceFeatures/coordinatedGCMaintenance.ts";
+import type { JoinedDevicesDialogOptions, JoinedDevicesGCState } from "./joinedDevices/types";
 
 type JoinedDevicesHost = NecessaryServices<
-    "API" | "UI" | "setting" | "database" | "replicator" | "replication" | "appLifecycle" | "config",
+    | "API"
+    | "UI"
+    | "setting"
+    | "database"
+    | "databaseEvents"
+    | "context"
+    | "replicator"
+    | "replication"
+    | "remote"
+    | "appLifecycle"
+    | "config",
     never
 >;
 const noticeGroup = "joined-device-versions";
@@ -100,7 +112,8 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
         notices.finish(noticeGroup, { durationMs: 15000 });
     };
 
-    const createOperations = (controller: AbortController): JoinedDevicesDialogOptions => {
+    type JoinedDevicesOperations = JoinedDevicesDialogOptions & { close(): Promise<void> };
+    const createOperations = (controller: AbortController, includeGC = true): JoinedDevicesOperations => {
         const settings = { ...services.setting.currentSettings() };
         const identity = remoteIdentity(settings);
         const database = services.database.localDatabase;
@@ -116,6 +129,10 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
                 throw new Error("Joined devices are no longer available for this dialogue");
             }
         };
+        const gc =
+            includeGC && settings.remoteType === REMOTE_COUCHDB
+                ? createCoordinatedGCForHost(services, { signal: controller.signal })
+                : undefined;
         const ownId = async () => {
             assertCurrent();
             const info = await database.getRaw<EntryNodeInfo>(NODEINFO_DOCID);
@@ -144,26 +161,51 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
                 const id = await ownId();
                 const resource = await services.replicator.createRemoteResource(
                     REMOTE_RESOURCE_KINDS.JOINED_DEVICES,
-                    settings
+                    coordinatedGCInspectionSettings(settings)
                 );
                 if (!resource) throw new Error("Joined devices are unavailable");
-                return withOwnedRemoteResource(resource, async (ownedResource) => {
+                const snapshot = await withOwnedRemoteResource(resource, async (ownedResource) => {
                     assertCurrent();
-                    const snapshot = await ownedResource.read();
-                    const hiddenIds = await getHiddenVersionNoticeDeviceIds().catch((): string[] => []);
-                    assertCurrent();
-                    notify(snapshot, id, identity!, hiddenIds);
-                    return joinedDevicesView(
-                        snapshot,
-                        {
-                            id,
-                            platform: services.API.getPlatform(),
-                            pluginVersion: services.API.getPluginVersion(),
-                            appVersion: services.API.getAppVersion(),
-                        },
-                        hiddenIds
-                    );
+                    return await ownedResource.read();
                 });
+                assertCurrent();
+                const hiddenIds = await getHiddenVersionNoticeDeviceIds().catch((): string[] => []);
+                let membership: JoinedDevicesGCState | undefined;
+                let gcMembershipWarning: string | undefined;
+                if (gc) {
+                    try {
+                        const observed = await gc.readMembership();
+                        if (observed) {
+                            membership = observed;
+                        }
+                    } catch {
+                        // The milestone list is still useful when the separate GC inspection fails.
+                        gcMembershipWarning = "Coordinated GC membership could not be loaded. Refresh to try again.";
+                    }
+                }
+                assertCurrent();
+                notify(snapshot, id, identity!, hiddenIds);
+                const view = joinedDevicesView(
+                    snapshot,
+                    {
+                        id,
+                        platform: services.API.getPlatform(),
+                        pluginVersion: services.API.getPluginVersion(),
+                        appVersion: services.API.getAppVersion(),
+                    },
+                    hiddenIds,
+                    membership
+                );
+                return { ...view, gcMembershipWarning };
+            },
+            removeFromGC: async (target) => {
+                if (target.member.deviceId === target.target.deviceId) {
+                    throw new Error("This device cannot be removed from Coordinated GC here.");
+                }
+                if (!gc) {
+                    throw new Error("Coordinated GC is unavailable for this dialogue.");
+                }
+                await gc.removeMember(target.target, target.member);
             },
             forget: async (id) => {
                 if (id === (await ownId())) throw new Error("This device cannot be forgotten");
@@ -180,6 +222,9 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
                 });
             },
             cancel: () => controller.abort(),
+            close: async () => {
+                await gc?.close();
+            },
         };
     };
 
@@ -188,15 +233,18 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
         if (active) return "already-open";
         const controller = new AbortController();
         active = controller;
+        let operations: JoinedDevicesOperations | undefined;
         try {
+            operations = createOperations(controller);
             await services.UI.dialogManager.open<"close", JoinedDevicesDialogOptions>(
                 JoinedDevicesDialog,
-                createOperations(controller)
+                operations
             );
         } catch {
             // The host may close its dialogues during unload.
         } finally {
             controller.abort();
+            await operations?.close();
             if (active === controller) active = undefined;
         }
         return "closed";
@@ -210,7 +258,7 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
         checking = true;
         const controller = new AbortController();
         void Promise.resolve()
-            .then(() => createOperations(controller).refresh())
+            .then(() => createOperations(controller, false).refresh())
             .catch(() => {
                 // Advisory inspection never changes the outcome of synchronisation.
             })

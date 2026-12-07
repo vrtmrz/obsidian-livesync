@@ -62,7 +62,10 @@ beforeEach(() => {
     const getLanguage = () => "en";
     vi.doMock("./deps", () => ({ Plugin: class {}, Notice: class {}, getLanguage }));
     // The translation module reads the language as soon as it is imported.
-    vi.doMock("@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions", () => ({
+    vi.doMock("@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions", async () => ({
+        ...(await vi.importActual<typeof import("@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions")>(
+            "@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions"
+        )),
         getLanguage,
         setGetLanguage: vi.fn(),
     }));

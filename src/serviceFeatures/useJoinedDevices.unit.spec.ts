@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { UICommandRegistry } from "@vrtmrz/livesync-commonlib/ui-commands";
 import { createNewVaultSettings } from "@vrtmrz/livesync-commonlib/settings";
-import { REMOTE_COUCHDB } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import type { JoinedDevicesSnapshot } from "@vrtmrz/livesync-commonlib/replication";
+import { REMOTE_COUCHDB, REMOTE_MINIO } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type { CouchDBGCControl, GCDeviceIdentity, JoinedDevicesSnapshot } from "@vrtmrz/livesync-commonlib/replication";
+import type { ObservedGCTarget } from "@/serviceFeatures/coordinatedGCMaintenance";
 import type { JoinedDevicesDialogOptions } from "./joinedDevices/types";
 vi.mock("@/serviceFeatures/joinedDevices/JoinedDevicesDialog.svelte", () => ({ default: {} }));
 vi.mock("@/common/translation", () => ({
@@ -12,9 +13,30 @@ vi.mock("@/common/translation", () => ({
 import { useJoinedDevicesFeature } from "./useJoinedDevices";
 import { OPEN_JOINED_DEVICES } from "./joinedDevices/command";
 
+const gcAdapter = vi.hoisted(() => ({
+    create: vi.fn(),
+    readMembership: vi.fn(),
+    removeMember: vi.fn(),
+    close: vi.fn(),
+}));
+vi.mock("@/serviceFeatures/coordinatedGC/maintenanceHost.ts", async (importOriginal) => {
+    const original = await importOriginal<typeof import("@/serviceFeatures/coordinatedGC/maintenanceHost.ts")>();
+    return { ...original, createCoordinatedGCForHost: gcAdapter.create };
+});
+
 function fixture(preferences = new Map<string, unknown>()) {
-    const settings = {
+    gcAdapter.readMembership.mockReset().mockResolvedValue(undefined);
+    gcAdapter.removeMember.mockReset().mockResolvedValue(undefined);
+    gcAdapter.close.mockReset().mockResolvedValue(undefined);
+    gcAdapter.create.mockReset().mockImplementation((_services: unknown, options?: { signal?: AbortSignal }) => ({
+        signal: options?.signal ?? new AbortController().signal,
+        readMembership: gcAdapter.readMembership,
+        removeMember: gcAdapter.removeMember,
+        close: gcAdapter.close,
+    }));
+    const settings: ReturnType<typeof createNewVaultSettings> = {
         ...createNewVaultSettings(),
+        useCoordinatedGC: false,
         remoteType: REMOTE_COUCHDB,
         couchDB_URI: "https://example.test",
         couchDB_DBNAME: "vault",
@@ -32,7 +54,9 @@ function fixture(preferences = new Map<string, unknown>()) {
     }));
     const forget = vi.fn(async (_id: string) => "forgotten" as const);
     const dispose = vi.fn(async () => {});
-    const createResource = vi.fn(async () => ({ read, forget, dispose }));
+    const createResource = vi.fn(async (_kind: string, _settings: typeof settings) => ({
+        read, forget, dispose,
+    }));
     let close!: () => void;
     const dialog = vi.fn(
         (_component: unknown, _options: JoinedDevicesDialogOptions) =>
@@ -92,6 +116,7 @@ function fixture(preferences = new Map<string, unknown>()) {
         forget,
         dispose,
         createResource,
+        maintenance: gcAdapter,
         dialog,
         notices,
         palette,
@@ -509,6 +534,7 @@ describe("joined devices service feature", () => {
         await vi.waitFor(() => expect(data.dispose).toHaveBeenCalledOnce());
         expect(await data.before[0]()).toBe(true);
         expect(data.read).toHaveBeenCalledTimes(1);
+        expect(data.maintenance.create).not.toHaveBeenCalled();
         for (const unload of data.unload) await unload();
         expect(await data.commands.invoke(OPEN_JOINED_DEVICES, undefined)).toEqual({ status: "unavailable" });
         expect(data.stopBefore).toHaveBeenCalledOnce();
@@ -522,5 +548,97 @@ describe("joined devices service feature", () => {
         data.palette[0].checkCallback(false);
         expect(data.dialog).toHaveBeenCalledOnce();
         data.close();
+        await vi.waitFor(() => expect(data.maintenance.close).toHaveBeenCalledOnce());
+    });
+});
+
+const member = { deviceId: "other", databaseId: "other-db" } satisfies GCDeviceIdentity;
+const target = {
+    configurationIdentity: "selected-configuration",
+    deviceId: "self",
+    databaseId: "self-db",
+    remoteId: "remote",
+    expectedControl: { exists: true, rev: "2-gc" },
+} satisfies ObservedGCTarget;
+const control = {
+    _id: "/sys:gc:control-v1",
+    _rev: "2-gc",
+    state: "open",
+    members: [member],
+    completedGeneration: 1,
+} satisfies CouchDBGCControl;
+
+describe("Joined Devices Coordinated GC integration", () => {
+    it("reads members when GC is opted out and removes only the reviewed target-member pair", async () => {
+        const data = fixture();
+        data.maintenance.readMembership.mockResolvedValue({ target, control, settingsAllowChanges: true });
+        const { options, pending } = await open(data);
+        const signal = data.maintenance.create.mock.calls[0][1].signal as AbortSignal;
+        try {
+            const view = await options.refresh();
+            expect(data.createResource).toHaveBeenCalledOnce();
+            expect(data.createResource.mock.calls[0][1]).toMatchObject({
+                useCoordinatedGC: true,
+                readChunksOnline: false,
+                useEden: false,
+            });
+            expect(data.maintenance.create).toHaveBeenCalledExactlyOnceWith(
+                expect.anything(),
+                { signal }
+            );
+            expect(data.maintenance.readMembership).toHaveBeenCalledOnce();
+            expect(view.devices.find(({ id }) => id === member.deviceId)).toMatchObject({
+                gcEnrolled: true,
+                gcRemoval: { target, member },
+            });
+            expect(data.settings.useCoordinatedGC).toBe(false);
+
+            const removal = view.devices.find(({ id }) => id === member.deviceId)?.gcRemoval;
+            if (!removal) {
+                throw new Error("The observed member has no removal action.");
+            }
+            await options.removeFromGC(removal);
+            expect(data.maintenance.removeMember).toHaveBeenCalledExactlyOnceWith(target, member);
+        } finally {
+            data.close();
+            await pending;
+        }
+        expect(signal.aborted).toBe(true);
+        expect(data.maintenance.close).toHaveBeenCalledOnce();
+    });
+
+    it("keeps the joined-device list and warns when membership inspection fails", async () => {
+        const data = fixture();
+        data.maintenance.readMembership.mockRejectedValue(new Error("The GC connection failed."));
+        const { options, pending } = await open(data);
+        try {
+            const view = await options.refresh();
+            expect(view.devices.map(({ id }) => id)).toEqual(["self", "other"]);
+            expect(view.gcMembershipWarning).toBe(
+                "Coordinated GC membership could not be loaded. Refresh to try again."
+            );
+            expect(data.maintenance.readMembership).toHaveBeenCalledOnce();
+        } finally {
+            data.close();
+            await pending;
+        }
+    });
+
+    it("does not create a GC reader or connect to the remote for Object Storage", async () => {
+        const data = fixture();
+        data.settings.remoteType = REMOTE_MINIO;
+        data.settings.endpoint = "https://example.test";
+        data.settings.bucket = "vault";
+        const { options, pending } = await open(data);
+        try {
+            const view = await options.refresh();
+            expect(view.devices.every(({ gcEnrolled }) => !gcEnrolled)).toBe(true);
+            expect(view.gcMembershipWarning).toBeUndefined();
+            expect(data.maintenance.create).not.toHaveBeenCalled();
+            expect(data.maintenance.readMembership).not.toHaveBeenCalled();
+        } finally {
+            data.close();
+            await pending;
+        }
     });
 });
