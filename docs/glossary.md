@@ -42,6 +42,14 @@ recovery guidance, or diagnostics intended for users.
 - **Continuous replication:** A provider's long-running replication mode. It
   remains active to exchange changes until stopped and is distinct from a
   finite OneShot Sync operation.
+- **Coordinated Garbage Collection (Coordinated GC):** A CouchDB maintenance
+  workflow which tracks enrolled devices and their retained Metadata revisions
+  so unreferenced Chunks can be deleted across devices without rebuilding.
+  The collecting device attempts to apply the new generation immediately after
+  completing collection (falling back to manual **Apply generation N** if that
+  attempt fails), and other enrolled devices apply each new generation
+  explicitly before resuming ordinary synchronisation. See
+  [Coordinated Garbage Collection](settings.md#coordinated-garbage-collection-couchdb-only).
 - **Custom HTTP Handler / Use Internal API (CORS bypass settings):** Settings
   which bypass CORS restrictions by routing requests through Obsidian's native
   request APIs. There are separate settings for each central remote type:

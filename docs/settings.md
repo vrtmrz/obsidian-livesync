@@ -283,6 +283,8 @@ Choose **Mute version notices** on another device's row to exclude that device f
 
 Choose **… → Forget device record…** on another device's row to review the removal confirmation. **Forget device record** then removes that device's participation records. It preserves the remote lock state and every other device. It does not delete Vault files or revoke credentials. A device can register again on an unlocked remote; on a locked remote, the existing recovery process applies. The result is checked after saving to CouchDB; if it cannot be confirmed, refresh the list and try again. CouchDB stores these records together in a local document which does not reject simultaneous updates, so changes from other devices can be overwritten. Pausing synchronisation on the other devices avoids that overlap. Object Storage uses conditional updates; if the server cannot support them, the record is retained.
 
+On a CouchDB remote where [Coordinated Garbage Collection](#coordinated-garbage-collection-couchdb-only) is set up, enrolled devices also display a **Coordinated GC** badge. Choose **… → Remove from Coordinated GC…** on another device's row to withdraw that device from Coordinated GC membership so its local references no longer protect Chunks during future collections. Removing a device from Coordinated GC is separate from **Forget device record** and leaves the device's participation record intact. Devices which remain in Coordinated GC membership after their participation record was forgotten still appear in the list so they can be removed. If the separate Coordinated GC inspection fails, the ordinary device list remains visible with a notice recommending a refresh.
+
 ### 2. Notification
 
 #### Notify when the estimated remote storage size exceeds on start up
@@ -1319,6 +1321,20 @@ Lock the remote server to prevent synchronisation with other devices.
 #### Emergency restart
 
 Disables all synchronisation and restart.
+
+### Coordinated Garbage Collection (CouchDB only)
+
+#### Use Coordinated Garbage Collection
+
+Setting key: `useCoordinatedGC`
+
+Enable Coordinated Garbage Collection for CouchDB remotes so enrolled devices can reclaim unreferenced Chunks without rebuilding the remote database. Turning this setting on automatically turns off **Fetch chunks on demand** (`readChunksOnline`) and **Incubate Chunks in Document** (`useEden`), shows a Notice when either setting was changed, and disables conflicting maintenance controls (**Send chunks** and **Garbage Collection V3**). Turning the toggle on does not contact CouchDB until you open the management dialogue or synchronise. This setting is included in tweak-compatibility checks (matching `useEden` with a default of `false`), including when switching between CouchDB and Object Storage. When this setting is enabled, opening the local database raises PouchDB's local `revs_limit` from `100` to `1,000` (matching CouchDB's default) so longer offline editing preserves conflict-merge ancestry; the updated limit takes effect the next time the local database opens.
+
+#### Manage Coordinated Garbage Collection
+
+Choose **Manage** (or run **Coordinated Garbage Collection** from the Obsidian command palette when `useCoordinatedGC` is enabled and CouchDB is configured) to inspect remote generation and enrolment status, enrol or rejoin this device, collect unused Chunks, resume an interrupted collection owned by this device, or apply a newer remote generation.
+
+When another device completes a collection, ordinary synchronisation stops with a notice until this device applies the new generation. Open the dialogue and choose **Apply generation N** to protect unsent local edits, pull the remote deletions, and advance this local database. To remove another device from Coordinated GC membership, open **Remote Configuration → Joined devices → Review devices** and choose **… → Remove from Coordinated GC…**.
 
 ### 2. Syncing
 
