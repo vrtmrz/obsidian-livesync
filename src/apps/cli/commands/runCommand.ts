@@ -12,7 +12,7 @@ import {
     createRemoteConfigurationId,
 } from "@vrtmrz/livesync-commonlib/remote-configurations";
 import { stripAllPrefixes } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
-import type { CLICommandContext, CLIOptions } from "./types";
+import { isCoordinatedGCCommand, type CLIGCCommandOperations, type CLICommandContext, type CLIOptions } from "./types";
 import { getForceRequirementError, toArrayBuffer, toDatabaseRelativePath } from "./utils";
 import { collectPeers, openP2PHost, parseTimeoutSeconds, syncWithPeer } from "./p2p";
 import { compatGlobal } from "@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions";
@@ -29,6 +29,8 @@ import {
 } from "@vrtmrz/livesync-commonlib/replication";
 import { withOwnedRemoteResource } from "@/common/core/replication/ownedRemoteResource";
 import { runJournalSkipCommand } from "./journalSkip";
+import { runCoordinatedGCCommand } from "./coordinatedGC";
+import { createCoordinatedGCForHost } from "@/serviceFeatures/coordinatedGC/maintenanceHost.ts";
 import { runInfoCommand } from "./info";
 import { runResolveCommand } from "./resolve";
 import {
@@ -36,11 +38,19 @@ import {
     runCentralRemoteAdministrationCommand,
 } from "./centralRemoteAdministration";
 
+type CoordinatedGCFactory = (
+    services: Parameters<typeof createCoordinatedGCForHost>[0]
+) => CLIGCCommandOperations & { close(): Promise<void> };
+
 function redactConnectionString(uri: string): string {
     return uri.replace(/\/\/([^@/]+)@/u, "//***@");
 }
 
-export async function runCommand(options: CLIOptions, context: CLICommandContext): Promise<boolean> {
+export async function runCommand(
+    options: CLIOptions,
+    context: CLICommandContext,
+    createCoordinatedGC: CoordinatedGCFactory = createCoordinatedGCForHost
+): Promise<boolean> {
     const { core } = context;
     const { standardIo } = core.services.context;
     const forceRequirementError = getForceRequirementError(options.command, options.force);
@@ -210,6 +220,14 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
                 core.services.replication.replicateUserInitiated(replicationOptions),
             currentSettings: () => core.services.setting.currentSettings(),
         });
+    }
+
+    if (isCoordinatedGCCommand(options.command)) {
+        const maintenance = createCoordinatedGC(core.services);
+        return await runCoordinatedGCCommand(options.command, options.commandArgs, {
+            standardIo,
+            operations: maintenance,
+        }).finally(() => maintenance.close());
     }
 
     if (options.command === "p2p-peers") {

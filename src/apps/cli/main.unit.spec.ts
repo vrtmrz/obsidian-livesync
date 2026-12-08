@@ -199,6 +199,15 @@ describe("CLI parseArgs", () => {
         expect(parsed.commandArgs).toEqual(["remote-abc", "sls+p2p://room-1?passphrase=abc"]);
     });
 
+    it.each(["gc-status", "gc-enrol", "gc-collect", "gc-apply"] as const)("parses %s", (command) => {
+        process.argv = ["node", "livesync-cli", "./databasePath", command];
+        const parsed = parseArgs();
+
+        expect(parsed.databasePath).toBe("./databasePath");
+        expect(parsed.command).toBe(command);
+        expect(parsed.commandArgs).toEqual([]);
+    });
+
     it("parses --interval flag with valid integer", () => {
         process.argv = ["node", "livesync-cli", "./vault", "--interval", "30"];
         const parsed = parseArgs();

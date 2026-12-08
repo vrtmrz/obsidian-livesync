@@ -775,6 +775,28 @@ describe("CLI database preparation", () => {
         expect(await readFile(legacy, "utf-8")).toBe(contents);
     });
 
+    it.each(["interrupted reconstruction", "unowned legacy state"] as const)(
+        "allows only gc-status among Coordinated GC commands with %s",
+        async (obstacle) => {
+            if (obstacle === "interrupted reconstruction") {
+                await start("fetch", async () => false, 1, true);
+            } else {
+                const legacy = join(directory, ".livesync/runtime/keyvalue-db.json");
+                await mkdir(join(directory, ".livesync/runtime"), { recursive: true });
+                await writeFile(legacy, '{"queued-files":["unique.md"]}');
+            }
+            const writer = vi.fn<CliCommandRunner>(async () => true);
+            for (const command of ["gc-enrol", "gc-collect", "gc-apply"] as const) {
+                await start(command, writer, 1);
+            }
+            expect(writer).not.toHaveBeenCalled();
+
+            const reader = vi.fn<CliCommandRunner>(async () => true);
+            await start("gc-status", reader, 0);
+            expect(reader).toHaveBeenCalledOnce();
+        }
+    );
+
     it("blocks read commands which request settings writes while reconstruction is interrupted", async () => {
         await start("fetch", async () => false, 1, true);
         const runner = vi.fn<CliCommandRunner>(async () => false);

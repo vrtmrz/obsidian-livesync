@@ -3,11 +3,15 @@ import type { ObsidianLiveSyncSettings } from "@vrtmrz/livesync-commonlib/compat
 import type { NodeServiceContext } from "@/apps/cli/services/NodeServiceContext";
 import type { UseP2PReplicatorResult } from "@vrtmrz/livesync-commonlib/p2p";
 import type { ReplicationSchedulingControl } from "@/serviceFeatures/replicationScheduling";
+import type { createCoordinatedGCMaintenance } from "@/serviceFeatures/coordinatedGCMaintenance.ts";
+
+const COORDINATED_GC_COMMANDS = ["gc-status", "gc-enrol", "gc-collect", "gc-apply"] as const;
 
 export type CLICommand =
     | "daemon"
     | "sync"
     | "journal-skip"
+    | CoordinatedGCCommand
     | "p2p-peers"
     | "p2p-sync"
     | "p2p-host"
@@ -36,6 +40,18 @@ export type CLICommand =
     | "lock-remote"
     | "remote-status"
     | "init-settings";
+
+export type CoordinatedGCCommand = (typeof COORDINATED_GC_COMMANDS)[number];
+
+/** Identify the commands that require a Coordinated GC maintenance session. */
+export function isCoordinatedGCCommand(command: CLICommand): command is CoordinatedGCCommand {
+    return COORDINATED_GC_COMMANDS.some((candidate) => candidate === command);
+}
+
+export type CLIGCCommandOperations = Pick<
+    ReturnType<typeof createCoordinatedGCMaintenance>,
+    "checkStatus" | "enrol" | "rejoin" | "collect" | "resume" | "catchUp"
+>;
 
 export interface CLIOptions {
     databasePath?: string;
@@ -91,6 +107,7 @@ export const VALID_COMMANDS = new Set([
     "daemon",
     "sync",
     "journal-skip",
+    ...COORDINATED_GC_COMMANDS,
     "p2p-peers",
     "p2p-sync",
     "p2p-host",
