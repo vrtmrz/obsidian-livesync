@@ -9,6 +9,7 @@ import {
     type EntryDoc,
     type EntryLeaf,
     type MetaEntry,
+    type RemoteDBSettings,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { getNoFromRev } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 import { LiveSyncCommands } from "@/features/LiveSyncCommands";
@@ -16,11 +17,19 @@ import { withLock } from "octagonal-wheels/concurrency/lock_v2";
 import { arrayToChunkedArray } from "octagonal-wheels/collection";
 import { EVENT_REQUEST_PERFORM_GC_V3, eventHub } from "@/common/events";
 import type { LiveSyncCouchDBReplicator } from "@vrtmrz/livesync-commonlib/compat/replication/couchdb/LiveSyncReplicator";
-import type { ReplicatorInstance } from "@vrtmrz/livesync-commonlib/replication";
+import {
+    isLocalGCPositionBound,
+    readCouchDBGCControl,
+    readLocalGCPosition,
+    type ReplicatorInstance,
+} from "@vrtmrz/livesync-commonlib/replication";
+import { getCouchDBReplicatorConfigurationIdentity } from "@/common/core/replication/configurationIdentity";
 import { delay } from "@vrtmrz/livesync-commonlib/compat/common/utils";
-import { isNotFoundError } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
+import { isNotFoundError, isSuccessfulBulkDocResult } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
 import { ensureLocalDatabaseMaintenancePrerequisites } from "./maintenancePrerequisites";
 // import { _requestToCouchDB } from "@/common/utils";
+const LEGACY_GC_UNAVAILABLE =
+    "Legacy garbage collection is unavailable when Coordinated GC is enabled. Please use 'Collect unused Chunks' in Coordinated garbage collection instead.";
 const DB_KEY_SEQ = "gc-seq";
 const DB_KEY_CHUNK_SET = "chunk-set";
 const DB_KEY_DOC_USAGE_MAP = "doc-usage-map";
@@ -33,7 +42,7 @@ type ChunkUsageMap = Map<NoteDocumentID, Map<Rev, Set<ChunkID>>>;
 type CouchDBCompactionReplicator = ReplicatorInstance &
     Pick<LiveSyncCouchDBReplicator, "connectRemoteCouchDBWithSetting">;
 
-type CouchDBGarbageCollectionReplicator = ReplicatorInstance &
+type CouchDBGarbageCollectionReplicator = CouchDBCompactionReplicator &
     Pick<LiveSyncCouchDBReplicator, "getConnectedDeviceList" | "openOneShotReplication">;
 
 function canCompactCouchDBRemote(replicator: ReplicatorInstance): replicator is CouchDBCompactionReplicator {
@@ -47,6 +56,7 @@ function canRunCouchDBGarbageCollection(
     replicator: ReplicatorInstance
 ): replicator is CouchDBGarbageCollectionReplicator {
     return (
+        canCompactCouchDBRemote(replicator) &&
         "getConnectedDeviceList" in replicator &&
         typeof replicator.getConnectedDeviceList === "function" &&
         "openOneShotReplication" in replicator &&
@@ -66,7 +76,12 @@ export class LocalDatabaseMaintenance extends LiveSyncCommands {
             icon: "trash-2",
             checkCallback: (checking) => {
                 const isApplicableRemote = this.settings.remoteType === REMOTE_COUCHDB;
-                if (!this.settings.useEdgeCaseMode || !this._isDatabaseReady() || !isApplicableRemote) {
+                if (
+                    !this.settings.useEdgeCaseMode ||
+                    !this._isDatabaseReady() ||
+                    !isApplicableRemote ||
+                    this.settings.useCoordinatedGC === true
+                ) {
                     return false;
                 }
                 if (!checking) {
@@ -640,12 +655,86 @@ Success: ${successCount}, Errored: ${errored}`;
     //         }
     //     }
     // }
-    async gcv3() {
+    private async admitsLegacyCollection(
+        local: PouchDB.Database<EntryDoc>,
+        replicator: CouchDBGarbageCollectionReplicator,
+        settings: RemoteDBSettings
+    ): Promise<boolean> {
+        try {
+            if (isLocalGCPositionBound(await readLocalGCPosition(local))) {
+                this._notice(LEGACY_GC_UNAVAILABLE);
+                return false;
+            }
+            const connection = await replicator.connectRemoteCouchDBWithSetting(settings, false, false, true);
+            if (typeof connection === "string") {
+                this._notice(connection);
+                return false;
+            }
+            try {
+                if (await readCouchDBGCControl(connection.db)) {
+                    this._notice(LEGACY_GC_UNAVAILABLE);
+                    return false;
+                }
+                return true;
+            } finally {
+                await connection.close();
+            }
+        } catch (error) {
+            this._notice("Could not verify Coordinated GC status on the configured CouchDB remote.");
+            this._log(error, LOG_LEVEL_VERBOSE);
+            return false;
+        }
+    }
+
+    private captureLegacyCollectionTarget(replicator: CouchDBGarbageCollectionReplicator, settings: RemoteDBSettings) {
+        const localDatabaseOwner = this.localDatabase;
+        const localDatabase = localDatabaseOwner.localDatabase;
+        const configurationIdentity = getCouchDBReplicatorConfigurationIdentity(settings);
+        const isCurrent = (): boolean => {
+            if (
+                !this._isDatabaseReady() ||
+                this.localDatabase !== localDatabaseOwner ||
+                localDatabaseOwner.localDatabase !== localDatabase ||
+                this.core.replicator !== replicator
+            ) {
+                return false;
+            }
+            const current = this.settings;
+            if (current.remoteType !== REMOTE_COUCHDB || current.useCoordinatedGC === true) {
+                return false;
+            }
+            return getCouchDBReplicatorConfigurationIdentity(current) === configurationIdentity;
+        };
+        return { localDatabaseOwner, localDatabase, isCurrent };
+    }
+
+    private async prepareLegacyCollection() {
+        const settings = { ...this.settings };
+        if (settings.useCoordinatedGC === true) {
+            this._notice(LEGACY_GC_UNAVAILABLE);
+            return;
+        }
         const replicator = this.core.replicator;
-        if (this.settings.remoteType !== REMOTE_COUCHDB || !canRunCouchDBGarbageCollection(replicator)) return;
+        if (settings.remoteType !== REMOTE_COUCHDB || !canRunCouchDBGarbageCollection(replicator)) return;
+        if (!this._isDatabaseReady()) return;
         if (!(await this.ensureAvailable("Garbage Collection"))) return;
+        if (!this._isDatabaseReady()) return;
+
+        const target = this.captureLegacyCollectionTarget(replicator, settings);
+        if (!(await this.admitsLegacyCollection(target.localDatabase, replicator, settings))) return;
+        return { replicator, target };
+    }
+
+    async gcv3() {
+        const prepared = await this.prepareLegacyCollection();
+        if (!prepared) return;
+        const { replicator, target } = prepared;
+        const { isCurrent } = target;
+        if (!isCurrent()) return;
         // Start one-shot replication to ensure all changes are synced before GC.
-        const r0 = await replicator.openOneShotReplication(this.settings, false, false, "sync");
+        const r0 = await this.services.replicator.runFiniteReplicationActivity(() =>
+            replicator.openOneShotReplication(this.settings, false, false, "sync")
+        );
         if (!r0) {
             this._notice(
                 "Failed to start one-shot replication before Garbage Collection. Garbage Collection Cancelled."
@@ -653,6 +742,7 @@ Success: ${successCount}, Errored: ${errored}`;
             return;
         }
 
+        if (!isCurrent()) return;
         // Delete the chunk, but first verify the following:
         // Fetch the list of accepted nodes from the replicator.
         const OPTION_CANCEL = "Cancel Garbage Collection";
@@ -730,14 +820,21 @@ This may indicate that some devices have not completed synchronisation, which co
             this._notice("Garbage Collection cancelled by user.");
             return;
         }
+        if (!isCurrent()) return;
         this._notice("Proceeding with Garbage Collection.");
+        await this.removeUnusedLegacyChunks(replicator, target);
+    }
+
+    private async removeUnusedLegacyChunks(
+        replicator: CouchDBGarbageCollectionReplicator,
+        { isCurrent, localDatabase, localDatabaseOwner }: ReturnType<LocalDatabaseMaintenance["captureLegacyCollectionTarget"]>
+    ) {
         //-  3. Once OK is confirmed in the dialogue, execute the chunk deletion. This is performed on the local database and immediately reflected on the remote. After reflecting on the remote, perform compaction.
         const gcStartTime = Date.now();
         // Perform Garbage Collection (new implementation).
-        const localDatabase = this.localDatabase.localDatabase;
         // Use the revision-aware reachability scan. Reading only winning revisions
         // would make chunks used exclusively by live conflict branches look unused.
-        const { used: usedChunks, existing: allChunks } = await this.localDatabase.allChunks();
+        const { used: usedChunks, existing: allChunks } = await localDatabaseOwner.allChunks();
         this._notice(
             `Garbage Collection: Scanning completed. Total chunks: ${allChunks.size}, Used chunks: ${usedChunks.size}`,
             "gc-scanning"
@@ -753,20 +850,25 @@ This may indicate that some devices have not completed synchronisation, which co
                     _rev: chunk._rev,
                 }) as EntryLeaf
         );
+        if (!isCurrent()) return;
         const response = await localDatabase.bulkDocs(deleteChunkDocs);
-        const deletedCount = response.filter((e) => "ok" in e).length;
+        const deletedCount = response.filter(isSuccessfulBulkDocResult).length;
         const gcEndTime = Date.now();
         this._notice(
             `Garbage Collection completed. Deleted chunks: ${deletedCount} / ${unusedChunks.length}. Time taken: ${(gcEndTime - gcStartTime) / 1000} seconds.`
         );
         // Send changes to remote
-        const r = await replicator.openOneShotReplication(this.settings, false, false, "pushOnly");
+        if (!isCurrent()) return;
+        const r = await this.services.replicator.runFiniteReplicationActivity(() =>
+            replicator.openOneShotReplication(this.settings, false, false, "pushOnly")
+        );
         // Wait for replication to complete
         if (!r) {
             this._notice("Failed to start replication after Garbage Collection.");
             return;
         }
         // Perform compaction
+        if (!isCurrent()) return;
         await this.compactDatabase();
         this.clearHash();
     }

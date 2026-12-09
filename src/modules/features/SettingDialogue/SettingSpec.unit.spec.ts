@@ -16,10 +16,11 @@ import { createExtraMenuSettingSpecGroup, createGeneralSettingSpecGroups } from 
 const rangeMessages = {
     valueShouldBeInRange: ({ min, max }: { min?: number; max?: number }) => `${min ?? "~"}..${max ?? "~"}`,
 };
+const coordinatedGCOff = { useCoordinatedGC: () => false };
 
 describe("Advanced setting specifications", () => {
     it("lists only the ten controls currently exposed by the Advanced page", () => {
-        const groups = createAdvancedSettingSpecGroups({ isCouchDB: () => true });
+        const groups = createAdvancedSettingSpecGroups({ ...coordinatedGCOff, isCouchDB: () => true });
 
         expect(groups.map(({ heading }) => heading)).toEqual([
             "Memory cache",
@@ -42,7 +43,7 @@ describe("Advanced setting specifications", () => {
     });
 
     it("exposes strict content checking as an ungated Advanced toggle", () => {
-        const spec = createAdvancedSettingSpecGroups({ isCouchDB: () => false })
+        const spec = createAdvancedSettingSpecGroups({ ...coordinatedGCOff, isCouchDB: () => false })
             .find(({ heading }) => heading === "Local Database Tweak")
             ?.items.find(({ key }) => key === "strictContentCheckOnStartup");
         if (!spec) throw new Error("Strict content checking is not exposed on the Advanced page");
@@ -54,7 +55,7 @@ describe("Advanced setting specifications", () => {
 
     it("keeps the four remote chunk controls CouchDB-only", () => {
         let couchDB = false;
-        const groups = createAdvancedSettingSpecGroups({ isCouchDB: () => couchDB });
+        const groups = createAdvancedSettingSpecGroups({ ...coordinatedGCOff, isCouchDB: () => couchDB });
         const conditional = groups.flatMap(({ items }) => items).filter(({ visible }) => visible !== undefined);
 
         expect(conditional.map(({ key }) => key)).toEqual([
@@ -69,6 +70,30 @@ describe("Advanced setting specifications", () => {
         expect(conditional.every(({ visible }) => visible?.() === true)).toBe(true);
     });
 
+    it("keeps on-demand settings visible and disables them while Coordinated GC is enabled on CouchDB", () => {
+        let useCoordinatedGC = false;
+        let isCouchDB = true;
+        const context = { isCouchDB: () => isCouchDB, useCoordinatedGC: () => useCoordinatedGC };
+        const groups = createAdvancedSettingSpecGroups(context);
+        const onDemandKeys = ["readChunksOnline", "concurrencyOfReadChunksOnline", "minimumIntervalOfReadChunksOnline"];
+        const transfer = groups.find(({ heading }) => heading === "Transfer Tweak");
+        const onDemand = transfer?.items.filter(({ key }) => onDemandKeys.includes(key)) ?? [];
+
+        expect(onDemand.map(({ key }) => key)).toEqual(onDemandKeys);
+        expect(onDemand.map(({ visible, disabled }) => [visible?.(), disabled?.()])).toEqual([
+            [true, false], [true, false], [true, false],
+        ]);
+        useCoordinatedGC = true;
+        expect(onDemand.map(({ visible, disabled }) => [visible?.(), disabled?.()])).toEqual([
+            [true, true], [true, true], [true, true],
+        ]);
+        expect(transfer?.items.find(({ key }) => key === "useOnlyLocalChunk")?.disabled).toBeUndefined();
+        isCouchDB = false;
+        expect(onDemand.map(({ visible, disabled }) => [visible?.(), disabled?.()])).toEqual([
+            [false, false], [false, false], [false, false],
+        ]);
+    });
+
     it("excludes transient settings-dialogue keys from the persisted key type", () => {
         type OnDialogOverlap = Extract<keyof OnDialogSettings, PersistedSettingKey>;
         expectTypeOf<OnDialogOverlap>().toEqualTypeOf<never>();
@@ -76,7 +101,7 @@ describe("Advanced setting specifications", () => {
 
     it("resolves translated Commonlib metadata for every explicitly exposed key", () => {
         const specs = [
-            ...createAdvancedSettingSpecGroups({ isCouchDB: () => true }),
+            ...createAdvancedSettingSpecGroups({ ...coordinatedGCOff, isCouchDB: () => true }),
             ...createGeneralSettingSpecGroups({
                 showEditorStatusDetails: () => true,
                 showVerboseLog: () => true,

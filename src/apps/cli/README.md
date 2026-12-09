@@ -86,6 +86,10 @@ livesync-cli [database-path] [command] [args...]
 
 - `sync`: Run one replication cycle with the remote CouchDB.
 - `journal-skip <journal-key>`: Retry replication, skip only the exact currently stopped Object Storage Journal, and resume.
+- `gc-status`: Show Coordinated Garbage Collection status for the configured CouchDB remote and local database.
+- `gc-enrol`: Enrol or rejoin this local database for Coordinated Garbage Collection on the configured CouchDB remote.
+- `gc-collect`: Collect unused Chunks on the configured CouchDB remote (or resume an interrupted collection owned by this device) and apply the resulting generation locally.
+- `gc-apply`: Apply a newer Coordinated Garbage Collection generation from CouchDB to this local database.
 - `mirror [vault-path]`: Bidirectional sync between the local database and a local directory (**the actual vault**).
     - If `vault-path` is provided, the CLI will synchronise the database with files in the vault directory.
     - If `vault-path` is omitted, it defaults to `database-path` (compatibility mode).
@@ -512,6 +516,10 @@ Commands:
   sync                    Run one replication cycle and exit
   journal-skip <journal-key>
                           Retry replication, skip only the matching stopped Journal, and resume
+  gc-status               Show Coordinated GC status for the configured CouchDB remote and local database
+  gc-enrol                Enrol or rejoin this local database for Coordinated GC on CouchDB
+  gc-collect              Collect unused Chunks (or resume an owned collection) and apply locally
+  gc-apply                Apply a newer Coordinated GC generation from CouchDB to the local database
   p2p-peers <timeout>     Show discovered peers as [peer]<TAB><peer-id><TAB><peer-name>
   p2p-sync <peer> <timeout>   Synchronise with specified peer-id or peer-name
   p2p-host                Start P2P host mode and wait until interrupted (Ctrl+C)

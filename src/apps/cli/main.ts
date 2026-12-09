@@ -120,6 +120,10 @@ Commands:
     sync                    Run one replication cycle and exit
     journal-skip <journal-key>
                             Retry replication, skip only the matching stopped Journal, and resume
+    gc-status              Show Coordinated GC setup, generation, and device membership
+    gc-enrol               Enrol or rejoin this device for Coordinated GC
+    gc-collect             Resume an owned collection or collect unused Chunks
+    gc-apply               Apply the latest Coordinated GC generation to the local database
     p2p-peers <timeout>     Show discovered peers as [peer]\t<peer-id>\t<peer-name>
     p2p-sync <peer> <timeout>
                             Sync with the specified peer-id or peer-name

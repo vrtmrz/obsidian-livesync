@@ -46,6 +46,7 @@ describe("core feature composition", () => {
             expect(host).toBe(core);
             expect(views.replicationScheduling).toBe(scheduling);
             expect(views.reflectionRecovery).toBe(recovery);
+            expect(views).not.toHaveProperty("coordinatedGC");
             order.push("host features");
         });
         composeCoreFeatures(core, initialiseHost, () => {

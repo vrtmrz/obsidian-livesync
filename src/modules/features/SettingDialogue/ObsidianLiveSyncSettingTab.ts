@@ -442,6 +442,12 @@ export class ObsidianLiveSyncSettingTab extends PluginSettingTab {
         this.addOnSaved("useAdvancedMode", () => this.requestCatalogueRefresh());
         this.addOnSaved("usePowerUserMode", () => this.requestCatalogueRefresh());
         this.addOnSaved("useEdgeCaseMode", () => this.requestCatalogueRefresh());
+        this.addOnSaved("useCoordinatedGC", (enabled) => {
+            if (enabled === true) {
+                this.refreshSetting("readChunksOnline");
+                this.refreshSetting("useEden");
+            }
+        });
     }
 
     async testConnection(settingOverride: Partial<ObsidianLiveSyncSettings> = {}): Promise<void> {
@@ -729,6 +735,7 @@ export class ObsidianLiveSyncSettingTab extends PluginSettingTab {
             createExtraMenuSettingSpecGroup(),
             ...createAdvancedSettingSpecGroups({
                 isCouchDB: () => this.isConfiguredAs("remoteType", REMOTE_COUCHDB),
+                useCoordinatedGC: () => this.editingSettings.useCoordinatedGC === true,
             }),
         ]
             .flatMap((group) => group.items)
@@ -879,6 +886,7 @@ export class ObsidianLiveSyncSettingTab extends PluginSettingTab {
                 this.createRebuildRequiredAction(),
                 ...createAdvancedSettingDefinitionGroups({
                     isCouchDB: () => this.isConfiguredAs("remoteType", REMOTE_COUCHDB),
+                    useCoordinatedGC: () => this.editingSettings.useCoordinatedGC === true,
                 }),
             ];
         } else {

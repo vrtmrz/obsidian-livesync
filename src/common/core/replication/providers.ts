@@ -86,6 +86,11 @@ const unattendedOneShot: UnattendedOneShotRunner = async (instance, setting, req
     return await runOneShotWithOutcome(instance, setting, false);
 };
 
+/** Check whether the settings select CouchDB and supply its connection coordinates. */
+export function isCouchDBConfigured(settings: RemoteDBSettings): boolean {
+    return settings.remoteType === REMOTE_COUCHDB && !!settings.couchDB_URI?.trim() && !!settings.couchDB_DBNAME?.trim();
+}
+
 /**
  * Build the complete, deliberately concrete central-provider matrix for one
  * LiveSync host. This closed composition is not a runtime provider registry.
@@ -98,10 +103,7 @@ export function createCentralReplicatorProviderDefinitions(
             kind: REMOTE_COUCHDB,
             diagnosticName: "CouchDB",
             readiness: CENTRAL_REMOTE_REPLICATION_READINESS,
-            isConfigured: (settings) =>
-                settings.remoteType === REMOTE_COUCHDB &&
-                !!settings.couchDB_URI?.trim() &&
-                !!settings.couchDB_DBNAME?.trim(),
+            isConfigured: isCouchDBConfigured,
             configurationIdentity: getCouchDBReplicatorConfigurationIdentity,
             create: () => Promise.resolve(new LiveSyncCouchDBReplicator(host)),
             remoteResources: {

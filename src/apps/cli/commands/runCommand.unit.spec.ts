@@ -287,6 +287,53 @@ describe("runCommand abnormal cases", () => {
         vi.restoreAllMocks();
     });
 
+    it("dispatches Coordinated GC commands through the injected maintenance port", async () => {
+        const core = createCoreMock();
+        const operations = {
+            checkStatus: vi.fn(async () => ({
+                remoteId: undefined,
+                hasRemoteMilestone: false,
+                isSetUp: false,
+                remoteGeneration: undefined,
+                lockState: undefined,
+                memberCount: 0,
+                enrolled: false,
+                rejoinRequired: false,
+                ownedUnfinishedRun: false,
+                lastAppliedGC: 0,
+                applyingGeneration: undefined,
+                activeRun: false,
+                useCoordinatedGC: true,
+                readChunksOnline: false,
+                useEden: false,
+                guidance: [],
+                target: undefined,
+            })),
+            enrol: vi.fn(async () => undefined),
+            rejoin: vi.fn(async () => undefined),
+            collect: vi.fn(async () => ({ status: "completed" as const, generation: 1, appliedLocally: true })),
+            resume: vi.fn(async () => ({ status: "completed" as const, generation: 1, appliedLocally: true })),
+            catchUp: vi.fn(async () => 1),
+        };
+
+        const maintenance = {
+            ...operations,
+            close: vi.fn(async () => undefined),
+        };
+        const createMaintenance = vi.fn(() => maintenance);
+
+        await expect(runCommand(makeOptions("gc-status", []), { ...context, core }, createMaintenance)).resolves.toBe(
+            true
+        );
+
+        expect(createMaintenance).toHaveBeenCalledExactlyOnceWith(core);
+        expect(operations.checkStatus).toHaveBeenCalledOnce();
+        expect(maintenance.close).toHaveBeenCalledOnce();
+        expect(core.services.context.standardIo.writeStdout).toHaveBeenCalledWith(
+            `[Status] Remote GC: not set up\n`
+        );
+    });
+
     describe("resolve command", () => {
         const kept = "2-kept";
         const other = "2-other";

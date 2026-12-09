@@ -12,6 +12,18 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Improved
+
+- Reclaiming unreferenced CouchDB Chunks across enrolled devices with Coordinated Garbage Collection ([PR #1406](https://github.com/vrtmrz/obsidian-livesync/pull/1406), [Commonlib PR #257](https://github.com/vrtmrz/livesync-commonlib/pull/257))
+    - Opt in per device with **Use Coordinated Garbage Collection** under **Maintenance** → **Coordinated Garbage Collection** (disabled by default; CouchDB remotes only). Enabling it automatically turns off **Fetch chunks on demand** and **Incubate Chunks in Document**, disables **Send chunks** and **Garbage Collection V3**, and raises PouchDB's local `revs_limit` from `100` to `1,000` on the next local database open.
+    - Choose **Manage** (or run **Coordinated Garbage Collection** from the command palette) to enrol or rejoin this device, collect unreferenced Chunks while protecting current files and active conflict branches alongside time-limited, best-effort History Pins, resume an interrupted collection owned by this device, or apply a newer remote generation.
+    - When another device completes a collection, ordinary synchronisation stops until **Apply generation N** is run to protect unsent local edits and pull the remote deletions. Remove obsolete devices from Coordinated GC membership under **Remote Configuration** → **Joined devices** → **Review devices** (`…` → **Remove from Coordinated GC…**).
+
+### CLI
+
+- Coordinated Garbage Collection maintenance commands (`gc-status`, `gc-enrol`, `gc-collect`, and `gc-apply`) ([PR #1406](https://github.com/vrtmrz/obsidian-livesync/pull/1406), [Commonlib PR #257](https://github.com/vrtmrz/livesync-commonlib/pull/257))
+    - Inspect remote and local Coordinated GC status (`gc-status`), enrol or rejoin a headless CLI database (`gc-enrol`), collect unreferenced Chunks or resume an owned collection (`gc-collect`), and apply a newer remote generation (`gc-apply`) using the same workflow as Obsidian without a graphical interface.
+
 ## 1.0.54
 
 4th December, 2026

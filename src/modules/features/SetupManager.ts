@@ -79,6 +79,9 @@ function normaliseCompleteImportedSettings(settings: ObsidianLiveSyncSettings): 
             : "",
         // Do not inherit a destination's preference when a complete import omits this newer field.
         acceptUnencryptedContent: normaliseAcceptUnencryptedContent(settings.acceptUnencryptedContent),
+        useCoordinatedGC: Object.prototype.hasOwnProperty.call(settings, "useCoordinatedGC")
+            ? settings.useCoordinatedGC
+            : false,
     };
 }
 
@@ -496,9 +499,10 @@ export class SetupManager extends AbstractModule {
         activate: boolean = true,
         extra: () => void = () => {}
     ): Promise<boolean> {
-        newConf = await this.services.setting.adjustSettings(
-            copySettingsForRemoteProfileUpdate({ ...this.settings, ...newConf })
-        );
+        // Pass the unadjusted candidate so SettingService shows automatic adjustment Notices only when saving.
+        const rawCandidate = copySettingsForRemoteProfileUpdate({ ...this.settings, ...newConf });
+        const previewCandidate = copySettingsForRemoteProfileUpdate(rawCandidate);
+        newConf = await this.services.setting.adjustSettings({ ...previewCandidate });
         const enableUnencryptedContent =
             newConf.encrypt === true &&
             normaliseAcceptUnencryptedContent(newConf.acceptUnencryptedContent) &&
@@ -514,7 +518,7 @@ export class SetupManager extends AbstractModule {
             // console.dir(patch);
             if (!activate) {
                 extra();
-                const applied = await this.applySettingAndScheduleFetchOnActivation(newConf, UserMode.ExistingUser);
+                const applied = await this.applySettingAndScheduleFetchOnActivation(rawCandidate, UserMode.ExistingUser);
                 if (applied) this._log("Setting Applied", LOG_LEVEL_NOTICE);
                 return applied;
             }
@@ -524,7 +528,7 @@ export class SetupManager extends AbstractModule {
             const isOnlyVirtualChange = isObjectDifferent(original, modified, true) === false;
             if (isOnlyVirtualChange) {
                 extra();
-                const applied = await this.applySettingAndScheduleFetchOnActivation(newConf, UserMode.ExistingUser);
+                const applied = await this.applySettingAndScheduleFetchOnActivation(rawCandidate, UserMode.ExistingUser);
                 if (applied) this._log("Settings from wizard applied.", LOG_LEVEL_NOTICE);
                 return applied;
             } else {
@@ -538,7 +542,10 @@ export class SetupManager extends AbstractModule {
                     userMode = UserMode.ExistingUser;
                 } else if (userModeResult === "compatible-existing-user") {
                     extra();
-                    const applied = await this.applySettingAndScheduleFetchOnActivation(newConf, UserMode.ExistingUser);
+                    const applied = await this.applySettingAndScheduleFetchOnActivation(
+                        rawCandidate,
+                        UserMode.ExistingUser
+                    );
                     if (applied) this._log("Settings from wizard applied.", LOG_LEVEL_NOTICE);
                     return applied;
                 } else if (userModeResult === "cancelled") {
@@ -565,12 +572,12 @@ export class SetupManager extends AbstractModule {
                 // Reserve Rebuild before enabling the imported settings, so
                 // the current runtime cannot begin ordinary processing first.
                 await applySettingsWithScheduledInitialisation(this.core.rebuilder, "rebuild", async () => {
-                    await this.applySetting(newConf, userMode);
+                    await this.applySetting(rawCandidate, userMode);
                 });
             } else {
                 // Existing data must be fetched before the ordinary startup scan.
                 await applySettingsWithScheduledInitialisation(this.core.rebuilder, "fetch", async () => {
-                    await this.applySetting(newConf, userMode);
+                    await this.applySetting(rawCandidate, userMode);
                 });
             }
         }

@@ -215,6 +215,7 @@ The principal control documents are:
 | Journal synchronisation parameters | `_obsidian_livesync_journal_sync_parameters.json` | Journal counterpart of the synchronisation-parameter record.                                             |
 | Milestone information              | `_local/obsidian_livesync_milestone`              | Records accepted Nodes, locking, clean-up state, Chunk version ranges, and synchronisation tweak values. |
 | Node information                   | `_local/obsidian_livesync_nodeinfo`               | Records the local Node identifier and compatibility markers.                                             |
+| Coordinated GC control and state   | `/sys:gc:control-v1`, `_local/livesync-gc-*`      | Coordinates enrolled devices, retained Pins, applied generations, and local deletion plans on CouchDB; see [Coordinated Garbage Collection documents and Pins](design_docs/coordinated_garbage_collection.md). |
 
 The `_local/` records are CouchDB-local documents and do not replicate like
 ordinary Metadata and Chunks. Synchronisation parameters are checked before

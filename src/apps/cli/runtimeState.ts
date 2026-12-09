@@ -66,6 +66,7 @@ const READ_COMMANDS = new Set<CLICommand>([
     "cat-rev",
     "ls",
     "info",
+    "gc-status",
     "remote-ls",
     "remote-export",
     "remote-status",

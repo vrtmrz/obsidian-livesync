@@ -6,9 +6,22 @@ import replication from "pouchdb-replication";
 
 vi.mock("@/features/LiveSyncCommands", () => ({
     LiveSyncCommands: class LiveSyncCommands {
-        core!: { settings: unknown };
+        core!: {
+            settings: unknown;
+            services: { database: { isDatabaseReady(): boolean } };
+            localDatabase: LiveSyncLocalDB;
+        };
         get settings() {
             return this.core.settings;
+        }
+        get services() {
+            return this.core.services;
+        }
+        get localDatabase() {
+            return this.core.localDatabase;
+        }
+        _isDatabaseReady() {
+            return this.core.services.database.isDatabaseReady();
         }
     },
 }));
@@ -147,6 +160,10 @@ describe("LocalDatabaseMaintenance Garbage Collection V3 with CouchDB", () => {
 
             const liveSyncDatabase = liveSyncDatabaseFor(local);
             const replicationModes: string[] = [];
+            const probeRemote = () => {
+                const db = createRemote();
+                return Promise.resolve({ db, close: () => db.close() });
+            };
             const replicator = {
                 openOneShotReplication: vi.fn(
                     async (
@@ -179,7 +196,12 @@ describe("LocalDatabaseMaintenance Garbage Collection V3 with CouchDB", () => {
                         },
                     })
                 ),
-                connectRemoteCouchDBWithSetting: vi.fn(() => Promise.resolve({ db: maintenanceRemote })),
+                connectRemoteCouchDBWithSetting: vi
+                    .fn(() => Promise.resolve({ db: maintenanceRemote }))
+                    .mockImplementationOnce(probeRemote)
+                    .mockImplementationOnce(probeRemote)
+                    .mockImplementationOnce(probeRemote)
+                    .mockImplementationOnce(probeRemote),
             };
             const notice = vi.fn();
             const maintenance = Object.create(LocalDatabaseMaintenance.prototype) as LocalDatabaseMaintenance;
@@ -190,11 +212,15 @@ describe("LocalDatabaseMaintenance Garbage Collection V3 with CouchDB", () => {
                         remoteType: REMOTE_COUCHDB,
                     },
                     replicator,
+                    services: {
+                        database: { isDatabaseReady: () => true },
+                        replicator: { runFiniteReplicationActivity: (task: () => Promise<boolean>) => task() },
+                    },
+                    localDatabase: liveSyncDatabase,
                     confirm: {
                         askSelectStringDialogue: vi.fn(() => Promise.resolve("Proceed Garbage Collection")),
                     },
                 },
-                localDatabase: liveSyncDatabase,
                 _notice: notice,
             });
             vi.spyOn(maintenance, "ensureAvailable").mockResolvedValue(true);

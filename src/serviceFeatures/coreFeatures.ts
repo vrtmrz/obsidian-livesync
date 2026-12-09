@@ -1,5 +1,6 @@
 import type { IMinimumLiveSyncCommands, LiveSyncBaseCore } from "@/LiveSyncBaseCore";
 import type { ServiceContext } from "@vrtmrz/livesync-commonlib/context";
+import { useCoordinatedGCFeature } from "@vrtmrz/livesync-commonlib/replication";
 import { useTargetFilters } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/targetFilter";
 import { useRemoteConfigurationMigration } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/remoteConfig";
 import { usePrepareDatabaseForUse } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/prepareDatabaseForUse";
@@ -26,6 +27,7 @@ export function initialiseSharedCoreFeatures<T extends ServiceContext, TCommands
         serviceModules: core.serviceModules,
         log: createInstanceLogFunction("SF:ConflictResolution", core.services.API),
     });
+    useCoordinatedGCFeature(core);
     useTargetFilters(core);
     usePrepareDatabaseForUse(core);
     useRemoteConfigurationMigration(core);

@@ -42,6 +42,14 @@ recovery guidance, or diagnostics intended for users.
 - **Continuous replication:** A provider's long-running replication mode. It
   remains active to exchange changes until stopped and is distinct from a
   finite OneShot Sync operation.
+- **Coordinated Garbage Collection (Coordinated GC):** A CouchDB maintenance
+  workflow which tracks enrolled devices and their retained Metadata revisions
+  so unreferenced Chunks can be deleted across devices without rebuilding.
+  The collecting device attempts to apply the new generation immediately after
+  completing collection (falling back to manual **Apply generation N** if that
+  attempt fails), and other enrolled devices apply each new generation
+  explicitly before resuming ordinary synchronisation. See
+  [Coordinated Garbage Collection](settings.md#coordinated-garbage-collection-couchdb-only).
 - **Custom HTTP Handler / Use Internal API (CORS bypass settings):** Settings
   which bypass CORS restrictions by routing requests through Obsidian's native
   request APIs. There are separate settings for each central remote type:
@@ -303,6 +311,31 @@ The `protocolVersion:pbkdf2salt` value stored as
 `CheckPointInfo.journalEpoch`. It identifies Journal checkpoint and
 deduplication-cache history. It is data-history state, not a cancellation,
 Replicator retirement, or operation-admission fence.
+
+### Naming verbs
+
+Consistent function and method verbs help reviewers distinguish side effects,
+ownership, and error contracts without reading every call site. This table
+serves as a guideline for new naming; exact existing identifiers (including
+historical `get*` helpers which perform storage I/O or `use*` utilities outside
+`serviceFeatures`) are preserved unless a refactor specifically updates them.
+
+| Verb | Meaning and contract |
+| --- | --- |
+| `install*` | Registers a permanent hook or guard on a database or base owner with no detach handle (for example, `installChunkDeletionGate`). |
+| `attach*` | Binds a temporary or removable listener, observer, or handle whose caller owns detachment. |
+| `use*` | Reserved for `serviceFeature` composition functions which wire host services and hooks (for example, `useGCPins`, `useCoordinatedGCRecovery`). |
+| `is*` / `has*` / `can*` | Side-effect-free Boolean predicates and TypeScript type guards. |
+| `assert*` | Throws when a precondition or invariant is unmet; returns `void` or narrows through `asserts`. |
+| `verify*` | Performs asynchronous I/O or state verification against local or remote storage before admitting work. |
+| `read*` / `get*` | `read*` reads from storage or an external source; `get*` retrieves an in-memory value without storage I/O. |
+| `put*` / `write*` / `*Unguarded` | Persists documents or records; `*Unguarded` explicitly marks a raw storage write which bypasses the normal write lock for a narrow re-entrancy boundary. |
+| `apply*` | Commits a durable state transition, generation advance, or partial configuration update. |
+| `acquire*` / `release*` | Takes and releases an exclusive lock, reservation, or transport pause. |
+| `dispatch*` | Fans an event or notification out across all registered layers or listeners. |
+| `enforce*` | Applies an active invariant or ceiling to an in-flight transfer (for example, `enforceChunkDeletionGeneration`). |
+| `bind*` | Associates a durable identity, cancellation scope, or handle with a specific owner or target. |
+| `add*` / `collect*` | `add*` mutates a supplied target collection; `collect*` gathers and returns references or candidates. |
 
 ### Non-owning adapter
 

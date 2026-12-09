@@ -2200,7 +2200,9 @@ describe("Detailed Fetch cancellation regression", () => {
         });
         host.mocks.ui.confirm.askSelectStringDialogue.mockResolvedValueOnce("Cancel operation");
         const runBoundedRemoteActivity = vi.fn();
+        const runBeforeResetActiveDatabase = vi.fn(async () => ({}));
         const rebuilder = {
+            database: { runBeforeResetActiveDatabase },
             checkPathIdentitiesBeforeReconstruction: vi.fn(),
             checkRemotePathIdentityBeforeFetch: vi.fn(),
             setting: host.services.setting,
@@ -2211,6 +2213,7 @@ describe("Detailed Fetch cancellation regression", () => {
             await ServiceRebuilder.prototype.fetchLocal.call(rebuilder as any, false, false);
         });
         await createFetchAllFlagHandler(host as any, vi.fn()).handle();
+        expect(runBeforeResetActiveDatabase).toHaveBeenCalledOnce();
         expect(host.mocks.ui.confirm.askSelectStringDialogue).toHaveBeenCalledWith(
             expect.any(String),
             expect.any(Array),
