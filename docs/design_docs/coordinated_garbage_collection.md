@@ -98,7 +98,8 @@ deleting any Chunk.
 
 #### `deleting` state
 
-Once the local plan header is durable, the owner transitions the remote control
+Once the local plan header is durable and the remote database's `update_seq`
+still matches `header.sequence`, the owner transitions the remote control
 document to `deleting` with the fixed `pages` count so an interrupted run can
 resume from its durable local plan without re-scanning.
 
@@ -142,7 +143,7 @@ Seed whenever E2EE is enabled.
 {
   "_id": "_local/livesync-gc-pin-v1-summary-%5B%22node-desktop-01%22%2C%22db-incarnation-aaa%22%5D",
   "_rev": "0-4",
-  "remoteId": "remote-uuid-1234",
+  "remoteId": "[\"remote-uuid-1234\",1765000000000]",
   "refs": [
     { "id": "notes/project.md", "rev": "5-abc123" },
     { "id": "notes/conflict.md", "rev": "3-def456" }
@@ -156,7 +157,7 @@ Seed whenever E2EE is enabled.
 {
   "_id": "_local/livesync-gc-pin-v1-history-%5B%22node-desktop-01%22%2C%22db-incarnation-aaa%22%5D",
   "_rev": "0-2",
-  "remoteId": "remote-uuid-1234",
+  "remoteId": "[\"remote-uuid-1234\",1765000000000]",
   "refs": [
     {
       "id": "notes/project.md",
@@ -176,7 +177,7 @@ which encodes the JSON array shown above:
 {
   "_id": "_local/livesync-gc-pin-v1-summary-%5B%22node-desktop-01%22%2C%22db-incarnation-aaa%22%5D",
   "_rev": "0-4",
-  "remoteId": "remote-uuid-1234",
+  "remoteId": "[\"remote-uuid-1234\",1765000000000]",
   "ciphertext": "<hkdf-encrypted-json-array>"
 }
 ```
@@ -197,9 +198,29 @@ Each collected Chunk is deleted with `_deleted: true` and stamped with
 
 ### Local Position Document (`_local/livesync-gc-applied-v1`)
 
-Each physical local database records its private remote binding, applied
-generation, confirmed push sequence, and any in-progress Catch-up or collection
-reservation:
+Each physical local database records its private remote binding (where
+`remoteId` is `JSON.stringify([physicalDatabaseId, milestone.created])`),
+applied generation, confirmed push sequence, and any in-progress Catch-up or
+collection reservation. Although the schema allows both `applyingGeneration`
+and `activeRun` to be typed on the same record, normal write paths do not
+retain both simultaneously.
+
+#### During Catch-up (`applyingGeneration`)
+
+```json
+{
+  "_id": "_local/livesync-gc-applied-v1",
+  "_rev": "0-8",
+  "deviceId": "node-desktop-01",
+  "databaseId": "db-incarnation-aaa",
+  "remoteId": "[\"remote-uuid-1234\",1765000000000]",
+  "lastAppliedGC": 1,
+  "applyingGeneration": 2,
+  "lastConfirmedPushSeq": 148
+}
+```
+
+#### During an owned collection (`activeRun`)
 
 ```json
 {
@@ -207,12 +228,11 @@ reservation:
   "_rev": "0-9",
   "deviceId": "node-desktop-01",
   "databaseId": "db-incarnation-aaa",
-  "remoteId": "remote-uuid-1234",
+  "remoteId": "[\"remote-uuid-1234\",1765000000000]",
   "lastAppliedGC": 1,
-  "applyingGeneration": 2,
   "lastConfirmedPushSeq": 148,
   "activeRun": {
-    "remoteId": "remote-uuid-1234",
+    "remoteId": "[\"remote-uuid-1234\",1765000000000]",
     "runId": "run-7c8d9e0f"
   }
 }
@@ -226,19 +246,30 @@ incarnation can still be resumed.
 ### Local Deletion Plan Documents (`_local/livesync-gc-plan:<runId>:*`)
 
 Candidate Chunks are written in bounded pages before the remote control
-document enters `deleting`. Each completed page records `done: true` so a
-resumed run skips already processed pages without re-creating the plan.
+document enters `deleting`. When a page finishes deletion, its `candidates`
+array is cleared to `[]` and `done: true` is recorded so a resumed run skips
+already processed pages without re-creating the plan.
 
-#### Plan page (`_local/livesync-gc-plan:<runId>:0`)
+#### Unprocessed plan page (`_local/livesync-gc-plan:<runId>:0`)
+
+```json
+{
+  "_id": "_local/livesync-gc-plan:run-7c8d9e0f:0",
+  "_rev": "0-1",
+  "candidates": [
+    { "id": "h:0123456789abcdef", "rev": "1-112233445566" },
+    { "id": "h:fedcba9876543210", "rev": "1-665544332211" }
+  ]
+}
+```
+
+#### Completed plan page (`_local/livesync-gc-plan:<runId>:0`)
 
 ```json
 {
   "_id": "_local/livesync-gc-plan:run-7c8d9e0f:0",
   "_rev": "0-2",
-  "candidates": [
-    { "id": "h:0123456789abcdef", "rev": "1-112233445566" },
-    { "id": "h:fedcba9876543210", "rev": "1-665544332211" }
-  ],
+  "candidates": [],
   "done": true
 }
 ```
@@ -257,8 +288,10 @@ resumed run skips already processed pages without re-creating the plan.
 ## Summary Pin and History Pin Behaviour
 
 Enrolled devices publish Pins to CouchDB only while the remote control document
-is in the `open` state and the local database's `remoteId` and `databaseId`
-match its enrolled membership.
+is in the `open` state, the local position's `remoteId` matches the connected
+remote, its `databaseId` matches the physical local database, and its
+`(deviceId, databaseId)` pair is enrolled in the control document's `members`
+list.
 
 | Aspect | Summary Pin | History Pin |
 | --- | --- | --- |
@@ -268,10 +301,12 @@ match its enrolled membership.
 | Missing or unreadable behaviour | Marks contribution `partial` and blocks collection from deleting Chunks (fail-closed) | Marks contribution `partial` without blocking collection; expired entries (`expiresAt <= now`) are ignored and pruned on update |
 | Purpose | Protects Chunks still required by offline or lagging enrolled devices, including conflict branches | Gives recent superseded revisions a bounded seven-day grace period for Document History inspection and conflict diagnosis |
 
-When a member publishes a new Summary Pin, any `{ id, rev }` pair present in
-its previous Summary Pin and absent from the new scan is appended to its
-History Pin with an expiry seven days in the future. If nothing was superseded,
-the member still prunes already expired entries from its History Pin.
+When a member publishes a new Summary Pin, it attempts to append any
+`{ id, rev }` pair present in its previous Summary Pin and absent from the new
+scan to its History Pin with an expiry seven days in the future. If nothing was
+superseded, it still attempts to prune already expired entries from its History
+Pin. Because History Pin maintenance is best-effort, a failure during History
+Pin update or pruning is logged without failing the Summary Pin publication.
 
 ## Future Outlook
 

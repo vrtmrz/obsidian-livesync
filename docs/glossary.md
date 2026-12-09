@@ -315,8 +315,10 @@ Replicator retirement, or operation-admission fence.
 ### Naming verbs
 
 Consistent function and method verbs help reviewers distinguish side effects,
-ownership, and error contracts without reading every call site. Exact existing
-identifiers are preserved unless a refactor specifically updates them.
+ownership, and error contracts without reading every call site. This table
+serves as a guideline for new naming; exact existing identifiers (including
+historical `get*` helpers which perform storage I/O or `use*` utilities outside
+`serviceFeatures`) are preserved unless a refactor specifically updates them.
 
 | Verb | Meaning and contract |
 | --- | --- |
