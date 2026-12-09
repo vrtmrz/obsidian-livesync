@@ -285,6 +285,8 @@ Choose **… → Forget device record…** on another device's row to review the
 
 On a CouchDB remote where [Coordinated Garbage Collection](#coordinated-garbage-collection-couchdb-only) is set up, enrolled devices also display a **Coordinated GC** badge. Choose **… → Remove from Coordinated GC…** on another device's row to withdraw that device from Coordinated GC membership so its local references no longer protect Chunks during future collections. Removing a device from Coordinated GC is separate from **Forget device record** and leaves the device's participation record intact. Devices which remain in Coordinated GC membership after their participation record was forgotten still appear in the list so they can be removed. If the separate Coordinated GC inspection fails, the ordinary device list remains visible with a notice recommending a refresh.
 
+If this device has not enabled **Use Coordinated Garbage Collection** while connected to a CouchDB remote where Coordinated Garbage Collection is active, the **Joined devices** dialogue can still be opened, but reading the remote device list is refused with the settings-incompatibility explanation and automatic version Notices are skipped until **Use Coordinated Garbage Collection** is enabled. Remotes without Coordinated Garbage Collection remain unaffected.
+
 ### 2. Notification
 
 #### Notify when the estimated remote storage size exceeds on start up
