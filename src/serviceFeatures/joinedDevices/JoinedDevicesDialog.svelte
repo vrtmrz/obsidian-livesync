@@ -4,7 +4,7 @@
     import DialogHeader from "@/modules/services/LiveSyncUI/components/DialogHeader.svelte";
     import { Menu } from "@/deps";
     import { GCLockConflictError } from "@vrtmrz/livesync-commonlib/replication";
-    import { joinedDeviceActions, type JoinedDeviceAction } from "./view";
+    import { joinedDeviceActions, joinedDevicesLoadError, type JoinedDeviceAction } from "./view";
     import InfoNote from "@/modules/services/LiveSyncUI/components/InfoNote.svelte";
     import { $msg as translate } from "@/common/translation";
     import type {
@@ -86,11 +86,11 @@
             const refreshedView = await dialogOptions.refresh();
             if (disposed) return;
             view = refreshedView;
-        } catch {
+        } catch (error) {
             if (!disposed) {
-                errorMessage = translate(
+                errorMessage = joinedDevicesLoadError(error, () => translate(
                     "The device information could not be loaded. Close this dialogue and open Joined devices again if the remote configuration has changed."
-                );
+                ));
             }
         } finally {
             if (!disposed) isRefreshing = false;

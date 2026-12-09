@@ -326,7 +326,7 @@ describe("runCommand abnormal cases", () => {
             true
         );
 
-        expect(createMaintenance).toHaveBeenCalledOnce();
+        expect(createMaintenance).toHaveBeenCalledExactlyOnceWith(core);
         expect(operations.checkStatus).toHaveBeenCalledOnce();
         expect(maintenance.close).toHaveBeenCalledOnce();
         expect(core.services.context.standardIo.writeStdout).toHaveBeenCalledWith(

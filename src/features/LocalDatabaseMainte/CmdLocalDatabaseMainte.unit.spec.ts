@@ -460,7 +460,8 @@ describe("LocalDatabaseMaintenance Garbage Collection V3", () => {
     });
 
     it.each([
-        "remote",
+        "remote control",
+        "remote admission",
         "applied",
         "applying",
         "owner",
@@ -482,7 +483,7 @@ describe("LocalDatabaseMaintenance Garbage Collection V3", () => {
                     });
                 const optInDuringConfirmation = binding === "opt-in during confirmation";
                 const late = optInDuringConfirmation;
-                if (binding === "remote") {
+                if (binding === "remote control" || binding === "remote admission") {
                     await enableGC();
                 } else if (!late) {
                     await local.put({
@@ -497,7 +498,7 @@ describe("LocalDatabaseMaintenance Garbage Collection V3", () => {
                 }
                 const close = vi.fn(async () => {});
                 const open = vi.fn(async (settings: typeof DEFAULT_SETTINGS) => {
-                    if (!settings.useCoordinatedGC && (await readCouchDBGCControl(remote))) {
+                    if (binding === "remote admission" && !settings.useCoordinatedGC && (await readCouchDBGCControl(remote))) {
                         return "The remote requires Coordinated GC.";
                     }
                     return { db: remote, close };
@@ -544,13 +545,21 @@ describe("LocalDatabaseMaintenance Garbage Collection V3", () => {
                 await maintenance.gcv3();
 
                 await expect(local.get(leaf._id)).resolves.toMatchObject({ _rev: rev, data: leaf.data });
-                if (!optInDuringConfirmation) {
+                if (binding === "remote admission") {
+                    expect(notice).toHaveBeenCalledWith("The remote requires Coordinated GC.");
+                } else if (!optInDuringConfirmation) {
                     expect(notice).toHaveBeenCalledWith(
                         "Legacy garbage collection is unavailable when Coordinated GC is enabled. Please use 'Collect unused Chunks' in Coordinated garbage collection instead."
                     );
                 }
-                expect(open).toHaveBeenCalledTimes(binding === "remote" || late ? 1 : 0);
-                expect(close).toHaveBeenCalledTimes(binding === "remote" || late ? 1 : 0);
+                if (binding === "remote control" || binding === "remote admission" || late) {
+                    expect(open).toHaveBeenCalledExactlyOnceWith(
+                        { ...settings, useCoordinatedGC: false }, false, false, true
+                    );
+                } else {
+                    expect(open).not.toHaveBeenCalled();
+                }
+                expect(close).toHaveBeenCalledTimes(binding === "remote control" || late ? 1 : 0);
                 expect(replicate).toHaveBeenCalledTimes(late ? 1 : 0);
                 if (late) expect(replicate).toHaveBeenCalledWith(expect.anything(), false, false, "sync");
                 expect(scan).not.toHaveBeenCalled();

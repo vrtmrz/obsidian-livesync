@@ -1,5 +1,10 @@
-import type { GCDeviceIdentity, JoinedDevice, JoinedDevicesSnapshot } from "@vrtmrz/livesync-commonlib/replication";
+import { GCSettingsIncompatibleError, type GCDeviceIdentity, type JoinedDevice, type JoinedDevicesSnapshot } from "@vrtmrz/livesync-commonlib/replication";
 import type { JoinedDeviceGCRemoval, JoinedDeviceRow, JoinedDevicesGCState, JoinedDevicesView } from "./types";
+
+/** Use the opt-in guidance for a Coordinated GC settings failure. */
+export function joinedDevicesLoadError(error: unknown, fallback: () => string): string {
+    return error instanceof GCSettingsIncompatibleError ? error.message : fallback();
+}
 
 /** Compare recognised SemVer values; unknown development labels have no ordering. */
 export function comparePluginVersions(left: string, right: string): number | undefined {

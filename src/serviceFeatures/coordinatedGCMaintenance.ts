@@ -22,8 +22,7 @@ import {
     type GCControlExpectation,
     type GCDeviceIdentity,
 } from "@vrtmrz/livesync-commonlib/replication";
-import { REMOTE_COUCHDB, type RemoteDBSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { LOG_LEVEL_VERBOSE, Logger } from "@vrtmrz/livesync-commonlib/compat/common/logger";
+import { LOG_LEVEL_VERBOSE } from "@vrtmrz/livesync-commonlib/compat/common/logger";
 
 type Settings = CouchDBGCSettings & { useCoordinatedGC: boolean } & Parameters<typeof createGCPinCodecForSettings>[0];
 type Connection = Parameters<typeof verifyCouchDBGCAcceptance>[0];
@@ -51,7 +50,7 @@ export type MaintenanceTarget = {
     pauseP2P: GCCollectorContext["pauseP2P"];
     stopLocalTransfers: GCCollectorContext["stopLocalTransfers"];
     applyCatchUp(request: CatchUpTarget): Promise<number>;
-    log?: GCCollectorContext["log"];
+    log: NonNullable<GCCollectorContext["log"]>;
     runCollection(request: GCCollectionRequest): Promise<GCCollectionResult>;
 };
 
@@ -63,7 +62,7 @@ const TARGET_CHANGED = "The Coordinated GC target changed. Please refresh the st
 const STATUS_CHANGED = "The Coordinated GC status changed. Please refresh and try again.";
 const membershipOperations = { enrol: enrolGCDevice, rejoin: rejoinGCDevice };
 
-function sameDevice(left: GCDeviceIdentity, right: GCDeviceIdentity): boolean {
+function isSameDevice(left: GCDeviceIdentity, right: GCDeviceIdentity): boolean {
     return left.deviceId === right.deviceId && left.databaseId === right.databaseId;
 }
 
@@ -113,7 +112,7 @@ async function readStatus(connection: Connection, target: SelectedTarget) {
     const position = await readLocalGCPosition(local);
     throwIfAborted(signal);
     const registration = control?.members.find(({ deviceId }) => deviceId === member.deviceId);
-    const enrolled = registration !== undefined && sameDevice(registration, member);
+    const enrolled = registration !== undefined && isSameDevice(registration, member);
     return {
         remoteId: observed?.remoteId,
         hasRemoteMilestone: observed !== undefined,
@@ -123,7 +122,7 @@ async function readStatus(connection: Connection, target: SelectedTarget) {
         memberCount: control?.members.length ?? 0,
         enrolled,
         rejoinRequired: registration !== undefined && !enrolled,
-        ownedUnfinishedRun: !!control && control.state !== "open" && sameDevice(control.owner, member),
+        ownedUnfinishedRun: !!control && control.state !== "open" && isSameDevice(control.owner, member),
         lastAppliedGC: position?.lastAppliedGC ?? 0,
         applyingGeneration: position?.applyingGeneration,
         activeRun: position?.activeRun !== undefined,
@@ -140,7 +139,7 @@ export type CoordinatedGCStatus = Awaited<ReturnType<typeof readStatus>>;
 
 function logMaintenanceFailure(error: unknown, log: MaintenanceTarget["log"]): void {
     try {
-        (log ?? Logger)(error, LOG_LEVEL_VERBOSE);
+        log(error, LOG_LEVEL_VERBOSE);
     } catch {
         // Diagnostics must preserve the operation's result or error.
     }
@@ -182,90 +181,106 @@ function collectionRequest(target: SelectedTarget, { remoteId, expectedControl }
     } satisfies GCCollectionRequest;
 }
 
+/** Resolve the physical member and verify any target the user has already reviewed. */
+function select<T>(
+    withTarget: WithMaintenanceTarget,
+    work: (target: SelectedTarget) => Promise<T>,
+    expected?: ObservedGCTarget
+): Promise<T> {
+    return withTarget(async (target) => {
+        const member = {
+            deviceId: target.deviceId,
+            databaseId: await physicalDatabaseId(target.local),
+        };
+        throwIfAborted(target.signal);
+        if (expected && (target.configurationIdentity !== expected.configurationIdentity || !isSameDevice(member, expected))) {
+            throw new GCRemoteMismatchError(TARGET_CHANGED);
+        }
+        return await work({ ...target, member });
+    });
+}
+
+/** Change the remote membership and bind the local position for later synchronisation. */
+function changeMembership(
+    withTarget: WithMaintenanceTarget,
+    operation: keyof typeof membershipOperations,
+    expected: ObservedGCTarget
+): Promise<void> {
+    return select(withTarget, (target) => withConnection(target, async (connection) => {
+        const { local, settings, member, signal } = target;
+        const { remoteId, expectedControl } = expected;
+        await membershipOperations[operation](
+            { remote: connection.db, remoteId, local, ...settings, expectedControl, signal }, member
+        );
+        // Bind the newly enrolled local database to the verified remote for later synchronisation.
+        throwIfAborted(signal);
+        const checked = await verifyCouchDBGCAcceptance(connection, settings, local, member.deviceId);
+        throwIfAborted(signal);
+        if (checked.gcRemoteId !== remoteId) {
+            throw new GCRemoteMismatchError(TARGET_CHANGED);
+        }
+        await checked.bindGCPosition?.(signal);
+    }), expected);
+}
+
+/** Collect unused Chunks and attempt to apply the completed generation locally. */
+function requestCollection(
+    withTarget: WithMaintenanceTarget,
+    expected: ObservedGCTarget,
+    operation: "collect" | "resume"
+) {
+    const { expectedControl, remoteId } = expected;
+    return select(withTarget, async (target) => {
+        if (!expectedControl.exists || (operation === "resume") !== (expectedControl.runId !== undefined)) {
+            throw new GCLockConflictError(STATUS_CHANGED);
+        }
+        const result = await withConnection(target, (connection) =>
+            target.runCollection(collectionRequest(target, expected, connection))
+        );
+        if (result.status === "skipped") {
+            return result;
+        }
+        try {
+            const applied = await target.applyCatchUp({ remoteId, member: target.member, completedGeneration: result.generation });
+            return { ...result, appliedLocally: applied === result.generation };
+        } catch (error) {
+            logMaintenanceFailure(error, target.log);
+            return { ...result, appliedLocally: false };
+        }
+    }, expected);
+}
+
+/** Apply the generation identified by the reviewed open control revision. */
+function catchUp(withTarget: WithMaintenanceTarget, expected: ObservedGCTarget): Promise<number> {
+    const { expectedControl, remoteId } = expected;
+    return select(withTarget, (target) => {
+        if (!expectedControl.exists || expectedControl.runId !== undefined) {
+            throw new GCLockConflictError(STATUS_CHANGED);
+        }
+        return target.applyCatchUp({ remoteId, member: target.member, expectedControlRev: expectedControl.rev });
+    }, expected);
+}
+
 /**
  * Operate on the physical device and reviewed remote through the host's reserved target.
  * @param withTarget - The owned session which supplies a ready database and an abort signal.
  * @returns Shared Coordinated GC and member-management operations.
  */
 export function createCoordinatedGCMaintenance(withTarget: WithMaintenanceTarget) {
-    function select<T>(work: (target: SelectedTarget) => Promise<T>, expected?: ObservedGCTarget): Promise<T> {
-        return withTarget(async (target) => {
-            const member = {
-                deviceId: target.deviceId,
-                databaseId: await physicalDatabaseId(target.local),
-            };
-            throwIfAborted(target.signal);
-            if (expected && (target.configurationIdentity !== expected.configurationIdentity || !sameDevice(member, expected))) {
-                throw new GCRemoteMismatchError(TARGET_CHANGED);
-            }
-            return await work({ ...target, member });
-        });
-    }
-
-    function changeMembership(operation: keyof typeof membershipOperations, expected: ObservedGCTarget): Promise<void> {
-        return select((target) => withConnection(target, async (connection) => {
-            const { local, settings, member, signal } = target;
-            const { remoteId, expectedControl } = expected;
-            await membershipOperations[operation](
-                { remote: connection.db, remoteId, local, ...settings, expectedControl, signal }, member
-            );
-            // Bind the newly enrolled local database to the verified remote for later synchronisation.
-            throwIfAborted(signal);
-            const checked = await verifyCouchDBGCAcceptance(connection, settings, local, member.deviceId);
-            throwIfAborted(signal);
-            if (checked.gcRemoteId !== remoteId) {
-                throw new GCRemoteMismatchError(TARGET_CHANGED);
-            }
-            await checked.bindGCPosition?.(signal);
-        }), expected);
-    }
-
-    function requestCollection(expected: ObservedGCTarget, operation: "collect" | "resume") {
-        const { expectedControl, remoteId } = expected;
-        return select(async (target) => {
-            if (!expectedControl.exists || (operation === "resume") !== (expectedControl.runId !== undefined)) {
-                throw new GCLockConflictError(STATUS_CHANGED);
-            }
-            const result = await withConnection(target, (connection) =>
-                target.runCollection(collectionRequest(target, expected, connection))
-            );
-            if (result.status === "skipped") {
-                return result;
-            }
-            try {
-                const applied = await target.applyCatchUp({ remoteId, member: target.member, completedGeneration: result.generation });
-                return { ...result, appliedLocally: applied === result.generation };
-            } catch (error) {
-                logMaintenanceFailure(error, target.log);
-                return { ...result, appliedLocally: false };
-            }
-        }, expected);
-    }
-
-    function catchUp(expected: ObservedGCTarget): Promise<number> {
-        const { expectedControl, remoteId } = expected;
-        return select((target) => {
-            if (!expectedControl.exists || expectedControl.runId !== undefined) {
-                throw new GCLockConflictError(STATUS_CHANGED);
-            }
-            return target.applyCatchUp({ remoteId, member: target.member, expectedControlRev: expectedControl.rev });
-        }, expected);
-    }
-
     return {
-        checkStatus: () => select((target) => withConnection(target, (connection) => readStatus(connection, target), INSPECTION_SETTINGS)),
-        enrol: (expected: ObservedGCTarget) => changeMembership("enrol", expected),
-        rejoin: (expected: ObservedGCTarget) => changeMembership("rejoin", expected),
-        collect: (expected: ObservedGCTarget) => requestCollection(expected, "collect"),
-        resume: (expected: ObservedGCTarget) => requestCollection(expected, "resume"),
-        catchUp,
-        readMembership: () => select((target) => withConnection(target, async (connection) => {
+        checkStatus: () => select(withTarget, (target) => withConnection(target, (connection) => readStatus(connection, target), INSPECTION_SETTINGS)),
+        enrol: (expected: ObservedGCTarget) => changeMembership(withTarget, "enrol", expected),
+        rejoin: (expected: ObservedGCTarget) => changeMembership(withTarget, "rejoin", expected),
+        collect: (expected: ObservedGCTarget) => requestCollection(withTarget, expected, "collect"),
+        resume: (expected: ObservedGCTarget) => requestCollection(withTarget, expected, "resume"),
+        catchUp: (expected: ObservedGCTarget) => catchUp(withTarget, expected),
+        readMembership: () => select(withTarget, (target) => withConnection(target, async (connection) => {
             const { observed, control, incompatibility } = await inspect(connection, target);
             if (observed && control) {
                 return { target: observed, control, settingsAllowChanges: incompatibility === undefined };
             }
         }, INSPECTION_SETTINGS)),
-        removeMember: (expected: ObservedGCTarget, member: GCDeviceIdentity) => select((target) =>
+        removeMember: (expected: ObservedGCTarget, member: GCDeviceIdentity) => select(withTarget, (target) =>
             withConnection(target, (connection) => removeGCDevice({
                 ...target.settings,
                 remote: connection.db,
@@ -275,13 +290,4 @@ export function createCoordinatedGCMaintenance(withTarget: WithMaintenanceTarget
                 signal: target.signal,
             }, member)), expected),
     };
-}
-
-/**
- * Allow read-only inspection regardless of the local GC opt-in and Chunk settings.
- * @param settings - The configured remote settings.
- * @returns A settings snapshot suitable for inspection.
- */
-export function coordinatedGCInspectionSettings(settings: RemoteDBSettings): RemoteDBSettings {
-    return settings.remoteType === REMOTE_COUCHDB ? { ...settings, ...INSPECTION_SETTINGS } : settings;
 }

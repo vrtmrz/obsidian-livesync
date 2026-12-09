@@ -23,7 +23,6 @@ import {
     readLocalGCPosition,
     type ReplicatorInstance,
 } from "@vrtmrz/livesync-commonlib/replication";
-import { coordinatedGCInspectionSettings } from "@/serviceFeatures/coordinatedGCMaintenance.ts";
 import { getCouchDBReplicatorConfigurationIdentity } from "@/common/core/replication/configurationIdentity";
 import { delay } from "@vrtmrz/livesync-commonlib/compat/common/utils";
 import { isNotFoundError, isSuccessfulBulkDocResult } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
@@ -666,12 +665,7 @@ Success: ${successCount}, Errored: ${errored}`;
                 this._notice(LEGACY_GC_UNAVAILABLE);
                 return false;
             }
-            const connection = await replicator.connectRemoteCouchDBWithSetting(
-                coordinatedGCInspectionSettings(settings),
-                false,
-                false,
-                true
-            );
+            const connection = await replicator.connectRemoteCouchDBWithSetting(settings, false, false, true);
             if (typeof connection === "string") {
                 this._notice(connection);
                 return false;

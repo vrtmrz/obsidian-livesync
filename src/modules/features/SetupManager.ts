@@ -499,6 +499,7 @@ export class SetupManager extends AbstractModule {
         activate: boolean = true,
         extra: () => void = () => {}
     ): Promise<boolean> {
+        // Pass the unadjusted candidate so SettingService shows automatic adjustment Notices only when saving.
         const rawCandidate = copySettingsForRemoteProfileUpdate({ ...this.settings, ...newConf });
         const previewCandidate = copySettingsForRemoteProfileUpdate(rawCandidate);
         newConf = await this.services.setting.adjustSettings({ ...previewCandidate });

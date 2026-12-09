@@ -1,10 +1,9 @@
-import type { ObsidianLiveSyncSettingTab } from "@/modules/features/SettingDialogue/ObsidianLiveSyncSettingTab";
-import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
+import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import CoordinatedGCDialog from "./CoordinatedGCDialog.svelte";
 import type { CoordinatedGCDialogOptions } from "./dialogView.ts";
-import { createCoordinatedGCForHost } from "./maintenanceHost.ts";
+import { createCoordinatedGCForHost, type CoordinatedGCMaintenanceHost } from "./maintenanceHost.ts";
 
-type MaintenanceHost = Pick<ObsidianLiveSyncSettingTab, "services">;
+type MaintenanceHost = CoordinatedGCMaintenanceHost & NecessaryServices<"UI", never>;
 
 /**
  * Open a dialogue over one maintenance session and settle it after the dialogue closes.
@@ -13,17 +12,14 @@ type MaintenanceHost = Pick<ObsidianLiveSyncSettingTab, "services">;
  * @param featureLifetime - The lifetime of the feature that opened the dialogue.
  */
 export async function openCoordinatedGCDialog(
-    { services }: MaintenanceHost,
+    host: MaintenanceHost,
     initialNotice: string | undefined,
     featureLifetime: AbortSignal
 ) {
-    const maintenance = createCoordinatedGCForHost(services, {
-        signal: featureLifetime,
-        log: createInstanceLogFunction("SF:CoordinatedGC", services.API),
-    });
+    const maintenance = createCoordinatedGCForHost(host, featureLifetime);
     try {
         if (!maintenance.signal.aborted) {
-            await services.UI.dialogManager.open<"close", CoordinatedGCDialogOptions>(CoordinatedGCDialog, {
+            await host.services.UI.dialogManager.open<"close", CoordinatedGCDialogOptions>(CoordinatedGCDialog, {
                 ...maintenance, initialNotice, closeSignal: maintenance.signal,
             });
         }

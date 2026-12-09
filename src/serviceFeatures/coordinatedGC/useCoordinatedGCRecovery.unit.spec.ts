@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { LOG_LEVEL_NOTICE, Logger } from "@vrtmrz/livesync-commonlib/compat/common/logger";
+import { LOG_LEVEL_NOTICE } from "@vrtmrz/livesync-commonlib/compat/common/logger";
 import { DEFAULT_SETTINGS, REMOTE_COUCHDB, REMOTE_MINIO } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { handlers } from "@vrtmrz/livesync-commonlib/compat/services/lib/HandlerUtils";
 import {
@@ -12,25 +12,32 @@ import {
     type ReplicationFailureRequest,
 } from "@vrtmrz/livesync-commonlib/replication";
 import { UICommandRegistry } from "@vrtmrz/livesync-commonlib/ui-commands";
+import { getCouchDBReplicatorConfigurationIdentity } from "@/common/core/replication/configurationIdentity.ts";
 import { OPEN_COORDINATED_GC } from "./command.ts";
 import { openCoordinatedGCDialog } from "./openCoordinatedGCDialog.ts";
 import { useCoordinatedGCRecovery } from "./useCoordinatedGCRecovery.ts";
 
 vi.mock("./openCoordinatedGCDialog.ts", () => ({ openCoordinatedGCDialog: vi.fn() }));
-vi.mock("@vrtmrz/livesync-commonlib/compat/common/logger", async (original) => ({
-    ...(await original<object>()),
-    Logger: vi.fn(),
-}));
 
 function fixture() {
     const onReplicationFailed =
         handlers<{ onReplicationFailed(request: ReplicationFailureRequest): Promise<boolean> }>()
             .bailFirstFailure("onReplicationFailed");
-    const failedContext = { configurationIdentity: "failed" } as ActiveReplicatorContext;
+    const failedSetting = {
+        ...DEFAULT_SETTINGS,
+        remoteType: REMOTE_COUCHDB,
+        couchDB_URI: "https://example.test",
+        couchDB_DBNAME: "vault",
+        useCoordinatedGC: true,
+        useEden: false,
+    };
+    const failedContext = {
+        configurationIdentity: getCouchDBReplicatorConfigurationIdentity(failedSetting),
+    } as ActiveReplicatorContext;
     let publication = failedContext;
-    let setting = { ...DEFAULT_SETTINGS, useCoordinatedGC: false };
+    let setting: typeof DEFAULT_SETTINGS = { ...failedSetting };
     const central = vi.fn(async () => false);
-    vi.mocked(Logger).mockClear();
+    const addLog = vi.fn();
     const openDialogue = vi.mocked(openCoordinatedGCDialog);
     openDialogue.mockReset().mockResolvedValue(undefined);
     onReplicationFailed.addHandler(central);
@@ -41,7 +48,7 @@ function fixture() {
     const commands = new UICommandRegistry();
     const host = {
         services: {
-            API: { addCommand },
+            API: { addCommand, addLog },
             database: { isDatabaseReady },
             UI: { commands },
             appLifecycle: { onInitialise, onUnload },
@@ -56,7 +63,7 @@ function fixture() {
         return onReplicationFailed({
             context: failedContext,
             outcome: replicationFailed(error),
-            setting: { ...DEFAULT_SETTINGS, useCoordinatedGC: false },
+            setting: failedSetting,
             progressPresentation: REPLICATION_PROGRESS_PRESENTATIONS.NOTICE,
             interaction,
         });
@@ -70,6 +77,7 @@ function fixture() {
         onInitialise,
         onUnload,
         addCommand,
+        addLog,
         isDatabaseReady,
         setRemote: (remoteType: typeof DEFAULT_SETTINGS.remoteType) => { setting = { ...setting, remoteType }; },
         configureCouchDB: (couchDB_URI = "https://example.test", couchDB_DBNAME = "vault") => {
@@ -77,7 +85,7 @@ function fixture() {
         },
         setGCEnabled: (useCoordinatedGC: boolean) => { setting = { ...setting, useCoordinatedGC }; },
         replacePublication: () => { publication = { ...failedContext }; },
-        changeSettings: () => { setting = { ...setting, useEden: !setting.useEden }; },
+        toggleEden: () => { setting = { ...setting, useEden: !setting.useEden }; },
     };
 }
 
@@ -92,12 +100,14 @@ it("runs GC recovery before a central handler that stops the chain and passes un
     expect(openDialogue).toHaveBeenCalledOnce();
 });
 
-it.each(["forbidden", "no permission", "new publication", "changed settings"] as const)(
+it.each(["forbidden", "no permission", "new publication", "new remote", "new remote type", "opt-out"] as const)(
     "does not open recovery after a GC veto with %s",
     async (reason) => {
-        const { dispatch, openDialogue, central, replacePublication, changeSettings } = fixture();
+        const { dispatch, openDialogue, central, replacePublication, configureCouchDB, setRemote, setGCEnabled } = fixture();
         if (reason === "new publication") replacePublication();
-        if (reason === "changed settings") changeSettings();
+        if (reason === "new remote") configureCouchDB("https://example.test", "replacement");
+        if (reason === "new remote type") setRemote(REMOTE_MINIO);
+        if (reason === "opt-out") setGCEnabled(false);
         const interaction = reason === "forbidden" ? NO_INTERACTION : {
             ...USER_INITIATED_REPLICATION_AUTHORITY,
             permissions: { ...USER_INITIATED_REPLICATION_AUTHORITY.permissions, failureRecovery: reason !== "no permission" },
@@ -108,6 +118,17 @@ it.each(["forbidden", "no permission", "new publication", "changed settings"] as
     }
 );
 
+
+it("opens recovery for the current publication after only Eden changes", async () => {
+    const { dispatch, openDialogue, host, toggleEden } = fixture();
+    toggleEden();
+    const error = new GCCatchUpRequiredError("Apply the newer Coordinated GC generation.");
+
+    await expect(dispatch(error)).resolves.toBe(false);
+
+    expect(openDialogue).toHaveBeenCalledExactlyOnceWith(host, error.message, expect.any(AbortSignal));
+    expect(host.services.setting.currentSettings().useEden).toBe(true);
+});
 
 it("unregisters maintenance and recovery and signals the open dialogue when the host unloads", async () => {
     const { dispatch, commands, onUnload, openDialogue, central } = fixture();
@@ -154,7 +175,7 @@ it("requires opt-in, a configured CouchDB remote, and a ready database for the p
     const [{ checkCallback }] = addCommand.mock.calls[0];
     setRemote(REMOTE_MINIO);
     expect(checkCallback(true)).toBe(false);
-    setRemote(REMOTE_COUCHDB);
+    configureCouchDB("", "");
     setGCEnabled(true);
     expect(checkCallback(true)).toBe(false);
     expect(checkCallback(false)).toBe(false);
@@ -180,7 +201,7 @@ it("requires opt-in, a configured CouchDB remote, and a ready database for the p
 });
 
 it("logs palette invocation failures as Notices", async () => {
-    const { addCommand, onInitialise, openDialogue, configureCouchDB, setGCEnabled } = fixture();
+    const { addCommand, addLog, onInitialise, openDialogue, configureCouchDB, setGCEnabled } = fixture();
     configureCouchDB();
     setGCEnabled(true);
     const failure = new Error("Could not open the Coordinated GC dialogue.");
@@ -189,5 +210,5 @@ it("logs palette invocation failures as Notices", async () => {
     expect(addCommand).toHaveBeenCalledOnce();
     const [{ checkCallback }] = addCommand.mock.calls[0];
     expect(checkCallback(false)).toBe(true);
-    await vi.waitFor(() => expect(Logger).toHaveBeenCalledExactlyOnceWith(failure, LOG_LEVEL_NOTICE));
+    await vi.waitFor(() => expect(addLog).toHaveBeenCalledExactlyOnceWith(failure.message, LOG_LEVEL_NOTICE, ""));
 });

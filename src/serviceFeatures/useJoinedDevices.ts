@@ -18,7 +18,6 @@ import { $msg } from "@/common/translation";
 import { OPEN_JOINED_DEVICES } from "./joinedDevices/command";
 import { differentDeviceVersions, joinedDevicesView } from "./joinedDevices/view";
 import { createCoordinatedGCForHost } from "@/serviceFeatures/coordinatedGC/maintenanceHost.ts";
-import { coordinatedGCInspectionSettings } from "@/serviceFeatures/coordinatedGCMaintenance.ts";
 import type { JoinedDevicesDialogOptions, JoinedDevicesGCState } from "./joinedDevices/types";
 
 type JoinedDevicesHost = NecessaryServices<
@@ -114,24 +113,26 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
 
     type JoinedDevicesOperations = JoinedDevicesDialogOptions & { close(): Promise<void> };
     const createOperations = (controller: AbortController, includeGC = true): JoinedDevicesOperations => {
-        const settings = { ...services.setting.currentSettings() };
+        const settings = services.setting.currentSettings();
         const identity = remoteIdentity(settings);
         const database = services.database.localDatabase;
         const assertCurrent = () => {
+            const currentSettings = services.setting.currentSettings();
             if (
                 disposed ||
                 controller.signal.aborted ||
                 !identity ||
-                identity !== remoteIdentity(services.setting.currentSettings()) ||
+                identity !== remoteIdentity(currentSettings) ||
                 !services.database.isDatabaseReady() ||
                 services.database.localDatabase !== database
             ) {
                 throw new Error("Joined devices are no longer available for this dialogue");
             }
+            return currentSettings;
         };
         const gc =
             includeGC && settings.remoteType === REMOTE_COUCHDB
-                ? createCoordinatedGCForHost(services, { signal: controller.signal })
+                ? createCoordinatedGCForHost(host, controller.signal)
                 : undefined;
         const ownId = async () => {
             assertCurrent();
@@ -159,9 +160,10 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
             },
             refresh: async () => {
                 const id = await ownId();
+                const currentSettings = assertCurrent();
                 const resource = await services.replicator.createRemoteResource(
                     REMOTE_RESOURCE_KINDS.JOINED_DEVICES,
-                    coordinatedGCInspectionSettings(settings)
+                    currentSettings
                 );
                 if (!resource) throw new Error("Joined devices are unavailable");
                 const snapshot = await withOwnedRemoteResource(resource, async (ownedResource) => {
@@ -209,9 +211,10 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
             },
             forget: async (id) => {
                 if (id === (await ownId())) throw new Error("This device cannot be forgotten");
+                const currentSettings = assertCurrent();
                 const resource = await services.replicator.createRemoteResource(
                     REMOTE_RESOURCE_KINDS.JOINED_DEVICES,
-                    settings
+                    currentSettings
                 );
                 if (!resource) throw new Error("Joined devices are unavailable");
                 return withOwnedRemoteResource(resource, async (ownedResource) => {

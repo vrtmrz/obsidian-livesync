@@ -30,7 +30,7 @@ import {
 import { withOwnedRemoteResource } from "@/common/core/replication/ownedRemoteResource";
 import { runJournalSkipCommand } from "./journalSkip";
 import { runCoordinatedGCCommand } from "./coordinatedGC";
-import { createCoordinatedGCForHost } from "@/serviceFeatures/coordinatedGC/maintenanceHost.ts";
+import { createCoordinatedGCForHost, type CoordinatedGCMaintenanceHost } from "@/serviceFeatures/coordinatedGC/maintenanceHost.ts";
 import { runInfoCommand } from "./info";
 import { runResolveCommand } from "./resolve";
 import {
@@ -39,7 +39,7 @@ import {
 } from "./centralRemoteAdministration";
 
 type CoordinatedGCFactory = (
-    services: Parameters<typeof createCoordinatedGCForHost>[0]
+    host: CoordinatedGCMaintenanceHost
 ) => CLIGCCommandOperations & { close(): Promise<void> };
 
 function redactConnectionString(uri: string): string {
@@ -223,7 +223,7 @@ export async function runCommand(
     }
 
     if (isCoordinatedGCCommand(options.command)) {
-        const maintenance = createCoordinatedGC(core.services);
+        const maintenance = createCoordinatedGC(core);
         return await runCoordinatedGCCommand(options.command, options.commandArgs, {
             standardIo,
             operations: maintenance,

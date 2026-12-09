@@ -1,4 +1,4 @@
-import { runCoordinatedGCCollection, useCoordinatedGCFeature } from "@vrtmrz/livesync-commonlib/replication";
+import { GCRemoteMismatchError, runCoordinatedGCCollection, useCoordinatedGCFeature } from "@vrtmrz/livesync-commonlib/replication";
 import PouchDB from "pouchdb-core";
 import MemoryAdapter from "pouchdb-adapter-memory";
 import { UICommandRegistry } from "@vrtmrz/livesync-commonlib/ui-commands";
@@ -528,12 +528,29 @@ it.each(["physical database", "remote configuration"])(
                 info: await currentRemote.info(),
             });
         }
-        await expect(maintenance.collect(target)).rejects.toThrow("database or settings changed");
+        await expect(maintenance.collect(target)).rejects.toBeInstanceOf(GCRemoteMismatchError);
 
         expect(await readCouchDBGCControl(currentRemote)).toMatchObject({ members: [currentMember] });
         expect(open).not.toHaveBeenCalled();
     }
 );
+
+it("refreshes from the current settings and physical database for each operation", async () => {
+    const { settings, owner, openMaintenance, services } = await createCoordinatedPane();
+    const maintenance = await openMaintenance();
+    const initial = await maintenance.checkStatus();
+    expect(initial).toMatchObject({ useEden: false, enrolled: true });
+
+    settings.useEden = true;
+    await services.setting.onSettingChanged.fire(settings);
+    owner.localDatabase = openGCDatabase();
+    const databaseId = await physicalDatabaseId(owner.localDatabase);
+    const refreshed = await maintenance.checkStatus();
+
+    expect(refreshed).toMatchObject({ useEden: true, enrolled: false, target: { databaseId } });
+    expect(refreshed.guidance).toEqual([expect.stringContaining("Incubate Chunks in Document")]);
+    expect(refreshed.target?.databaseId).not.toBe(initial.target?.databaseId);
+});
 
 it("cancels membership before its write when settings are about to be saved", async () => {
     const { remote, remoteId, member, openMaintenance, services, settings } = await createCoordinatedPane();
