@@ -6,6 +6,14 @@ Use the [documentation index](docs/README.md) to find implementation references,
 
 Self-hosted LiveSync is an Obsidian plugin for synchronising vaults across devices using CouchDB, MinIO/S3, or peer-to-peer WebRTC. The codebase uses a modular architecture with TypeScript, Svelte, and PouchDB.
 
+## Design principles
+
+- An operation derives its legitimacy from the user's decision. Each decision represents a single outcome.
+  - An automatic operation may trigger another automatic operation only if the user explicitly chooses the next operation at that point.
+  - A scheduled operation may trigger another scheduled operation only if the user explicitly chooses the next operation at that point.
+- When choosing between competing versions requires a judgement about the user's intent, preserve the alternatives until the user decides which changes to keep or a policy they explicitly selected resolves the conflict. [Conflict merge policy](#conflict-merge-policy)
+- Preserve edits even when their history is incomplete. Attribute an edit to an earlier version only when their relationship can be established. [Revision provenance](docs/specs_conflict_resolution.md#file-saving-and-reflection-guarantees)
+
 ## Build & Development Workflow
 
 ### Environment Setup
