@@ -147,6 +147,8 @@ This return leaves any database opened during load in place. Main ready exits be
 
 These phases describe one plug-in load. Disabling and enabling the plug-in creates a new composition. A DB reopen or a settings save can repeat narrower hooks on the same composition. [Configured start-up admission](https://github.com/vrtmrz/obsidian-livesync/blob/70899e2fd44277e564173d2c45ee7fde6f499185/src/serviceFeatures/startupLifecycle/startupLifecycle.ts) · [Load and ready tests](https://github.com/vrtmrz/obsidian-livesync/blob/70899e2fd44277e564173d2c45ee7fde6f499185/src/modules/main/ModuleLiveSyncMain.unit.spec.ts)
 
+See the [feature registration tables](#feature-registrations-during-start-up-and-foreground-recovery) to compare handlers across start-up and DB recovery.
+
 ### Disabling during start-up
 
 Disabling the plug-in can finish while `control.onLoad()` is still pending. If that call later succeeds, the old instance registers its workspace layout callback. A second ordering is possible at cold start. The instance registers the callback while the layout is pending, Obsidian disables the plug-in, and the workspace then delivers the queued callback. [Obsidian entry points][host] · [Control sequence][control]
@@ -218,6 +220,53 @@ stateDiagram-v2
 - **Readable connection.** With no dispatch hold to release, an active host calls `onAfterDatabaseRecovery` on the existing connection, whereas a background host returns success without invoking that hook. A probe that returns `false`, for example because close has begun, ends the check. A rejected read on the still-current connection starts replacement.
 - **Replacement.** The host stops new read waits, pauses file dispatch, requests suspension and Replicator retirement, and waits for work already dispatched. File events can still be admitted while dispatch is paused. A background host defers reopening until it becomes active. The host allows one reopen attempt between foreground returns, consuming that allowance before asking the DB Service to reopen (so a refused reopen still counts). If an explicit open wins the race, recovery checks the new owner before releasing the hold.
 - **Return to service.** After reopening, the host releases file dispatch so the captured work can run. It awaits `commitPendingFileEvents()`, then `onAfterDatabaseRecovery`. A failed commit pauses dispatch again; because the flush path has already cleared the lost-database reference, that failure does not automatically retry on the next foreground return. A veto from the recovery hook reports failure after the flush while leaving dispatch released. Replication resumes only on an eligible path while the host is active and the application allows it. [Recovery and resumption order][recovery] · [Dispatch and admission][storage-manager]
+
+## Feature registrations during start-up and foreground recovery
+
+These tables cover selected participants in the Obsidian host at 1.0.54 (`48249603`) with Commonlib 0.9.1 (`9111fcf`). Each cell names the work a feature registers for that hook. A dash means the feature has no handler there. Numbers in the layout column are dispatch priorities, lowest first. [Handler dispatch][dispatch-current]
+
+### Application start-up
+
+| Feature | `onSettingLoaded` | `onLoaded` | `onLayoutReady` | `onFirstInitialise` |
+| --- | --- | --- | --- | --- |
+| [Key-value store][matrix-kv] | Open the store for the selected settings | — | — | — |
+| [Control Service][matrix-activated] | — | Resolve `activated` | — | — |
+| [P2P UI][matrix-p2p-ui] | Update the ribbon | — | 0 · Migrate legacy panes | — |
+| [Language selection][matrix-language] | — | — | 0 · Select the display language if none is saved | — |
+| [Workspace events][matrix-workspace] | — | — | 0 · Register listeners | — |
+| Start-up feature | — | — | 1 · Admit a configured Vault or offer onboarding | Run configured start-up checks |
+| Flag files | — | — | 5 · SCRAM, 10 · Fetch, 20 · Rebuild | — |
+| Compatibility review | Evaluate compatibility | — | 30 · Launch any pending review | — |
+| Incoming replication | Initialise automatic replication triggers | — | — | — |
+| Vault file access | — | — | — | Call `beginWatch()` |
+
+The first physical DB open is attempted between `onSettingLoaded` and `onLoaded`. If the Vault is unconfigured, the priority-1 handler returns `false` before the SCRAM, Fetch, or Rebuild handlers can check for a flag file. A scheduled Fetch can therefore remain on disk without reaching its confirmation. In a configured Vault, each later layout handler runs only if the preceding handlers allow the chain to continue. [Load sequence][startup-current] · [Layout admission][startup-admission-current] · [Flag priorities and dispatch][matrix-flag-dispatch] · [Compatibility review][matrix-review]
+
+On the ordinary path, Vault file access runs before the configured checks at `onFirstInitialise`. A refusal by those checks stops settings application. The application is already ready, and any Vault listeners registered by `beginWatch()` remain active. [Registration order and watch conditions](#local-database-and-vault)
+
+### Physical open and Vault preparation
+
+| Feature | `database.onOpenDatabase` | `onDatabaseInitialisation` | `onDatabaseHasReady` | `onDatabaseInitialised` |
+| --- | --- | --- | --- | --- |
+| [Obsidian DB Service][matrix-stores] | Initialise stores by Vault name | — | — | — |
+| Key-value store | — | Open the selected store | — | — |
+| [Replicator Service][matrix-replicator] | — | Retire the active Replicator | Reinitialise the Replicator | Reinitialise the Replicator |
+| [P2P transport][matrix-p2p-db] | — | Close the P2P connection | — | — |
+| [Target file filter][matrix-target] | — | — | Release checks waiting for the DB | — |
+| [Incoming replication][matrix-incoming-startup] | — | — | — | Start restoring queued documents |
+
+Both the first open and a replacement use the first three hooks. At `onOpenDatabase` the wrapper is selected and the physical Pouch handle has yet to be created. The caller proceeds even if this hook returns `false`. It then creates the Pouch and constructs `LiveSyncManagers`. During construction, `ChangeManager` subscribes to live changes. **There is no lifecycle hook between obtaining the Pouch handle and starting that subscription.** By `onDatabaseInitialisation` a refusal can roll back the open, but the subscription has already started. The last column belongs to Vault preparation after the scan. Reopening the connection alone does not dispatch it. [DB selection][db-open-current] · [Physical initialisation][local-db-current] · [Manager construction][managers-current] · [Change subscription][change-manager-current] · [Vault preparation][prepare-current]
+
+### Foreground connection check
+
+| Feature | `onBeforeDatabaseResume` | `onBeforeDatabaseRecovery` | `onAfterDatabaseRecovery` |
+| --- | --- | --- | --- |
+| [DB connection recovery][matrix-resume] | Probe the current connection or replace a known lost connection | — | — |
+| Incoming replication | — | Pause reflection | Release the recovery hold and retry eligible reflections |
+
+On an eligible foreground return, the visibility handler awaits the resume check. If the active, unpaused connection is readable, recovery calls `onAfterDatabaseRecovery` on the existing connection. The visibility handler then proceeds to its pending-file flush. A probe returning `false` ends the check. [Visibility handler][visibility-current] · [Probe and recovery][recovery-current]
+
+If the read throws on the still-current connection, recovery takes the replacement path. `onBeforeDatabaseRecovery` can stop replacement after the old wrapper has stopped accepting reads. After a successful reopen, recovery releases file dispatch and flushes pending file events before calling `onAfterDatabaseRecovery`. A refusal there reports failure after the replacement has taken place. [Reopen decision][db-reopen-current] · [Recovery flush][matrix-recovery-flush] · [Reflection handlers][incoming-replication-current]
 
 ## File events
 
@@ -404,3 +453,24 @@ Use `appLifecycle.onBeforeUnload` for work that must finish before Control cance
 [storage-watch-current]: https://github.com/vrtmrz/livesync-commonlib/blob/9111fcfd8135dd8ea5cdc7dba7a37745ab448631/src/managers/StorageEventManager.ts#L747-L763
 [reset-current]: https://github.com/vrtmrz/livesync-commonlib/blob/9111fcfd8135dd8ea5cdc7dba7a37745ab448631/src/pouchdb/LiveSyncLocalDB.ts#L460-L469
 [reset-service-current]: https://github.com/vrtmrz/livesync-commonlib/blob/9111fcfd8135dd8ea5cdc7dba7a37745ab448631/src/services/base/DatabaseService.ts#L316-L343
+[matrix-flag-dispatch]: https://github.com/vrtmrz/obsidian-livesync/blob/48249603a6c0477141c8f905d17bb15d7b013bb1/src/serviceFeatures/redFlag.ts#L565-L609
+[matrix-review]: https://github.com/vrtmrz/obsidian-livesync/blob/48249603a6c0477141c8f905d17bb15d7b013bb1/src/serviceFeatures/compatibilityReview.ts#L177-L187
+[db-open-current]: https://github.com/vrtmrz/livesync-commonlib/blob/9111fcfd8135dd8ea5cdc7dba7a37745ab448631/src/services/base/DatabaseService.ts#L228-L265
+[managers-current]: https://github.com/vrtmrz/livesync-commonlib/blob/9111fcfd8135dd8ea5cdc7dba7a37745ab448631/src/managers/LiveSyncManagers.ts#L46-L93
+[change-manager-current]: https://github.com/vrtmrz/livesync-commonlib/blob/9111fcfd8135dd8ea5cdc7dba7a37745ab448631/src/managers/ChangeManager.ts#L34-L106
+[visibility-current]: https://github.com/vrtmrz/obsidian-livesync/blob/48249603a6c0477141c8f905d17bb15d7b013bb1/src/serviceFeatures/obsidianVisibilityLifecycle.ts#L194-L252
+[recovery-current]: https://github.com/vrtmrz/obsidian-livesync/blob/48249603a6c0477141c8f905d17bb15d7b013bb1/src/serviceFeatures/databaseConnectionRecovery.ts#L118-L206
+[db-reopen-current]: https://github.com/vrtmrz/livesync-commonlib/blob/9111fcfd8135dd8ea5cdc7dba7a37745ab448631/src/services/base/DatabaseService.ts#L164-L199
+[matrix-recovery-flush]: https://github.com/vrtmrz/obsidian-livesync/blob/48249603a6c0477141c8f905d17bb15d7b013bb1/src/serviceFeatures/databaseConnectionRecovery.ts#L79-L105
+[incoming-replication-current]: https://github.com/vrtmrz/obsidian-livesync/blob/48249603a6c0477141c8f905d17bb15d7b013bb1/src/serviceFeatures/replication/index.ts#L100-L118
+[matrix-kv]: https://github.com/vrtmrz/livesync-commonlib/blob/9111fcfd8135dd8ea5cdc7dba7a37745ab448631/src/services/base/KeyValueDBService.ts#L114-L132
+[matrix-activated]: https://github.com/vrtmrz/livesync-commonlib/blob/9111fcfd8135dd8ea5cdc7dba7a37745ab448631/src/services/base/ControlService.ts#L47-L64
+[matrix-p2p-ui]: https://github.com/vrtmrz/obsidian-livesync/blob/48249603a6c0477141c8f905d17bb15d7b013bb1/src/serviceFeatures/useP2PReplicatorUI.ts#L111-L215
+[matrix-workspace]: https://github.com/vrtmrz/obsidian-livesync/blob/48249603a6c0477141c8f905d17bb15d7b013bb1/src/modules/essentialObsidian/ModuleObsidianEvents.ts#L250-L258
+[matrix-stores]: https://github.com/vrtmrz/obsidian-livesync/blob/48249603a6c0477141c8f905d17bb15d7b013bb1/src/modules/services/ObsidianDatabaseService.ts#L7-L15
+[matrix-replicator]: https://github.com/vrtmrz/livesync-commonlib/blob/9111fcfd8135dd8ea5cdc7dba7a37745ab448631/src/services/base/ReplicatorService.ts#L87-L93
+[matrix-p2p-db]: https://github.com/vrtmrz/livesync-commonlib/blob/9111fcfd8135dd8ea5cdc7dba7a37745ab448631/src/replication/trystero/useP2PReplicatorFeature.ts#L158-L165
+[matrix-target]: https://github.com/vrtmrz/livesync-commonlib/blob/9111fcfd8135dd8ea5cdc7dba7a37745ab448631/src/serviceFeatures/targetFilter.ts#L52-L70
+[matrix-incoming-startup]: https://github.com/vrtmrz/obsidian-livesync/blob/48249603a6c0477141c8f905d17bb15d7b013bb1/src/serviceFeatures/replication/index.ts#L165-L173
+[matrix-resume]: https://github.com/vrtmrz/obsidian-livesync/blob/48249603a6c0477141c8f905d17bb15d7b013bb1/src/serviceFeatures/databaseConnectionRecovery.ts#L319-L329
+[matrix-language]: https://github.com/vrtmrz/obsidian-livesync/blob/48249603a6c0477141c8f905d17bb15d7b013bb1/src/main.ts#L201-L205
