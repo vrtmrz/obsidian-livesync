@@ -3,8 +3,9 @@
 Keep work within the agreed scope and preserve existing user changes. Use the
 [documentation index](docs/README.md) to select relevant implementation
 references, ADRs, proposals, and historical records. When a recorded status
-changes, update its publication note and supporting references. Preserve the
-original decision date, reviewed-version baseline, and follow-ups. Mark frozen
+changes, update its publication note and supporting references in the same
+change. Preserve the original decision date, reviewed-version baseline, and
+follow-ups. Mark frozen
 or superseded documents at their entry point, link the maintained reference,
 distinguish history from current instructions, and preserve existing links.
 
