@@ -31,6 +31,7 @@ const focusedScenarios = new Set([
     "fetch-on-demand-chunks",
     "chunk-fetch-retry",
     "couchdb-manual-setup-workflow",
+    "wizard-reservation",
     "cli-to-obsidian-sync",
     "minio-upload",
     "journal-nfc-resend",

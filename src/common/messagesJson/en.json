@@ -1523,6 +1523,7 @@
     "Ui.SetupWizard.SelectNew.SetupUriOption": "Use a Setup URI (Recommended)",
     "Ui.SetupWizard.SelectNew.SetupUriOptionDesc": "A Setup URI is a single string containing connection and authentication details. When one is available from a setup script, it provides a simple and secure configuration method.",
     "Ui.SetupWizard.SelectNew.Title": "Connection Method",
+    "Ui.SetupWizard.SettingsTurnedOff": "Setup turned off ${confs}.",
     "Ui.SetupWizard.SetupRemote.BucketOption": "S3-compatible Object Storage",
     "Ui.SetupWizard.SetupRemote.BucketOptionDesc": "Synchronisation using journal files. You must already have an S3-compatible Object Storage service set up, such as Amazon S3, MinIO, or Cloudflare R2.",
     "Ui.SetupWizard.SetupRemote.CouchDbOptionDesc": "This is the most suitable synchronisation method for the current design. All features are available. You must already have a CouchDB instance set up.",

@@ -14618,6 +14618,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "连接方式",
         "zh-tw": "連線方式",
     },
+    "Ui.SetupWizard.SettingsTurnedOff": {
+        def: "Setup turned off ${confs}.",
+    },
     "Ui.SetupWizard.SetupRemote.BucketOption": {
         def: "S3-compatible Object Storage",
         es: "Almacenamiento de objetos compatible con S3",
