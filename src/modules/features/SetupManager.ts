@@ -1,5 +1,6 @@
 import {
     type BucketSyncSetting,
+    type EncryptionSettings,
     type ObsidianLiveSyncSettings,
     type P2PSyncSetting,
     LOG_LEVEL_NOTICE,
@@ -9,8 +10,15 @@ import {
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { normaliseAcceptUnencryptedContent } from "@vrtmrz/livesync-commonlib/settings";
 import { createNewVaultSettings } from "@/common/core/settings/newVaultSettings";
-import { upsertRemoteConfigurationInPlace } from "@vrtmrz/livesync-commonlib/remote-configurations";
-import { isObjectDifferent } from "@vrtmrz/livesync-commonlib/compat/common/utils";
+import { prepareManualP2PProfile, prepareManualStorageProfile } from "./SetupWizard/manualRemoteSettings";
+import {
+    disabledSetupSettings,
+    enablesUnencryptedContent,
+    isDirectSetupEdit,
+    needsSetupConfirmation,
+    prepareWizardSettings,
+    type PreparedWizardSettings,
+} from "./SetupWizard/setupConfirmation";
 import Intro from "./SetupWizard/dialogs/Intro.svelte";
 import SelectMethodNewUser from "./SetupWizard/dialogs/SelectMethodNewUser.svelte";
 import SelectMethodExisting from "./SetupWizard/dialogs/SelectMethodExisting.svelte";
@@ -25,7 +33,9 @@ import SetupRemoteCouchDB from "./SetupWizard/dialogs/SetupRemoteCouchDB.svelte"
 import SetupRemoteBucket from "./SetupWizard/dialogs/SetupRemoteBucket.svelte";
 import SetupRemoteP2P from "./SetupWizard/dialogs/SetupRemoteP2P.svelte";
 import SetupRemoteE2EE from "./SetupWizard/dialogs/SetupRemoteE2EE.svelte";
-import { decodeSettingsFromQRCodeData } from "@vrtmrz/livesync-commonlib/compat/API/processSetting";
+import { decodeQRCodeSettingsInput } from "@vrtmrz/livesync-commonlib/setup-uri";
+import { mergeSetupSettings, normaliseSetupImport } from "./SetupWizard/setupSettings";
+import { getConfName, type AllBooleanItemKey } from "./SettingDialogue/settingConstants";
 import { AbstractModule } from "@/modules/AbstractModule.ts";
 import { $msg } from "@/common/translation";
 import type {
@@ -47,7 +57,6 @@ import type {
     OutroApplyInitialData,
 } from "./SetupWizard/dialogs/setupDialogTypes.ts";
 import {
-    applySettingsAndFetchOnActivation,
     applySettingsWithScheduledInitialisation,
     type SetupInitialisationMode,
 } from "@/serviceFeatures/setupObsidian/setupActivationLifecycle.ts";
@@ -55,32 +64,6 @@ import { isP2PMainRemote } from "@/common/core/settings/remoteConfiguration.ts";
 import { REMOTE_RESOURCE_KINDS } from "@vrtmrz/livesync-commonlib/replication";
 import { resolveInitialPathIdentity } from "@/common/core/replication/initialPathIdentity";
 import type { P2PConnectionProbeAdmission } from "@vrtmrz/livesync-commonlib/p2p";
-
-function copySettingsForRemoteProfileUpdate(settings: ObsidianLiveSyncSettings): ObsidianLiveSyncSettings {
-    return {
-        ...settings,
-        remoteConfigurations: { ...(settings.remoteConfigurations ?? {}) },
-    };
-}
-
-function normaliseCompleteImportedSettings(settings: ObsidianLiveSyncSettings): ObsidianLiveSyncSettings {
-    // Setup URIs are complete imports even when their encoder omitted default-valued fields.
-    // Fill each missing half so a receiving device cannot supply the unrelated saved key.
-    return {
-        ...settings,
-        pathNormalizationVersion: Object.prototype.hasOwnProperty.call(settings, "pathNormalizationVersion")
-            ? settings.pathNormalizationVersion
-            : 0,
-        idDerivationVersion: Object.prototype.hasOwnProperty.call(settings, "idDerivationVersion")
-            ? settings.idDerivationVersion
-            : 0,
-        idDerivationKey: Object.prototype.hasOwnProperty.call(settings, "idDerivationKey")
-            ? settings.idDerivationKey
-            : "",
-        // Do not inherit a destination's preference when a complete import omits this newer field.
-        acceptUnencryptedContent: normaliseAcceptUnencryptedContent(settings.acceptUnencryptedContent),
-    };
-}
 
 /**
  * User modes for onboarding and setup
@@ -103,6 +86,13 @@ export const enum UserMode {
      */
     // eslint-disable-next-line @typescript-eslint/no-duplicate-enum-values -- Update is a semantic alias for the unknown setup mode.
     Update = "unknown", // Alias for Unknown for better readability
+}
+
+type SetupOperation = SetupInitialisationMode | "apply" | "restore";
+
+/** Whether the wizard is setting up a new device or adding a device to an existing remote. */
+function isNewOrExistingUserMode(mode: UserMode): boolean {
+    return mode === UserMode.NewUser || mode === UserMode.ExistingUser;
 }
 
 export type SettingsInitialisationApplicationResult =
@@ -243,20 +233,22 @@ export class SetupManager extends AbstractModule {
             return false;
         }
         this._log("Setup URI dialog closed.", LOG_LEVEL_VERBOSE);
-        return await this.onConfirmApplySettingsFromWizard(normaliseCompleteImportedSettings(newSetting), userMode);
+        return await this.confirmImportedSettings(newSetting, userMode);
     }
 
     /**
-     * Handles manual setup for CouchDB
-     * @param userMode
-     * @param currentSetting
-     * @param activate  Whether to activate the CouchDB as remote type
-     * @returns Promise that resolves to true if setup completed successfully, false otherwise
+     * Review a manual CouchDB connection and pass the accepted form fields to confirmation.
+     * @param userMode The device setup or settings-editing mode.
+     * @param currentSetting The settings preview used to populate the connection form.
+     * @param activate Whether to select this profile as the main remote.
+     * @param encryption Fields accepted in the preceding encryption dialogue, when it was shown.
+     * @returns Whether the wizard completed in the current process.
      */
     async onCouchDBManualSetup(
         userMode: UserMode,
         currentSetting: ObsidianLiveSyncSettings,
-        activate = true
+        activate = true,
+        encryption?: EncryptionSettings
     ): Promise<boolean> {
         const couchConf = await this.dialogManager.openWithExplicitCancel<
             SetupRemoteCouchDBResultType,
@@ -274,29 +266,29 @@ export class SetupManager extends AbstractModule {
             this._log("Manual configuration cancelled.", LOG_LEVEL_NOTICE);
             return await this.onOnboard(userMode);
         }
-        const newSetting = {
-            ...copySettingsForRemoteProfileUpdate(currentSetting),
-            ...couchConf,
-        } as ObsidianLiveSyncSettings;
-        if (activate) {
-            newSetting.remoteType = REMOTE_COUCHDB;
-        }
-        if (!(await this.selectInitialPathIdentity(newSetting, userMode, activate))) return false;
-        upsertRemoteConfigurationInPlace(newSetting, "couchdb", { activate });
-        return await this.onConfirmApplySettingsFromWizard(newSetting, userMode, activate);
+        return await this.confirmManualStorageSetup(
+            currentSetting,
+            couchConf,
+            "couchdb",
+            userMode,
+            activate,
+            encryption
+        );
     }
 
     /**
-     * Handles manual setup for S3-compatible bucket
-     * @param userMode
-     * @param currentSetting
-     * @param activate Whether to activate the Bucket as remote type
-     * @returns Promise that resolves to true if setup completed successfully, false otherwise
+     * Review a manual S3-compatible bucket connection and pass the accepted form fields to confirmation.
+     * @param userMode The device setup or settings-editing mode.
+     * @param currentSetting The settings preview used to populate the connection form.
+     * @param activate Whether to select this profile as the main remote.
+     * @param encryption Fields accepted in the preceding encryption dialogue, when it was shown.
+     * @returns Whether the wizard completed in the current process.
      */
     async onBucketManualSetup(
         userMode: UserMode,
         currentSetting: ObsidianLiveSyncSettings,
-        activate = true
+        activate = true,
+        encryption?: EncryptionSettings
     ): Promise<boolean> {
         const bucketConf = await this.dialogManager.openWithExplicitCancel<
             SetupRemoteBucketResultType,
@@ -306,24 +298,11 @@ export class SetupManager extends AbstractModule {
             this._log("Manual configuration cancelled.", LOG_LEVEL_NOTICE);
             return await this.onOnboard(userMode);
         }
-        const newSetting = {
-            ...copySettingsForRemoteProfileUpdate(currentSetting),
-            ...bucketConf,
-        } as ObsidianLiveSyncSettings;
-        if (activate) {
-            newSetting.remoteType = REMOTE_MINIO;
-        }
-        if (!(await this.selectInitialPathIdentity(newSetting, userMode, activate))) return false;
-        upsertRemoteConfigurationInPlace(newSetting, "s3", { activate });
-        return await this.onConfirmApplySettingsFromWizard(newSetting, userMode, activate);
+        return await this.confirmManualStorageSetup(currentSetting, bucketConf, "s3", userMode, activate, encryption);
     }
 
-    private async selectInitialPathIdentity(
-        settings: ObsidianLiveSyncSettings,
-        userMode: UserMode,
-        activate: boolean
-    ): Promise<boolean> {
-        if (!activate || (userMode !== UserMode.NewUser && userMode !== UserMode.ExistingUser)) return true;
+    /** Resolve the selected remote's path identity before adding its initial profile to the draft. */
+    private async selectInitialPathIdentity(settings: ObsidianLiveSyncSettings): Promise<boolean> {
         try {
             const probe = await this.services.replicator.createRemoteResource(
                 REMOTE_RESOURCE_KINDS.CONNECTION,
@@ -345,32 +324,53 @@ export class SetupManager extends AbstractModule {
     }
 
     /**
-     * Handles manual setup for P2P
-     * @param userMode
-     * @param currentSetting
-     * @param activate Whether to activate the P2P as remote type (as P2P Only setup)
-     * @returns Promise that resolves to true if setup completed successfully, false otherwise
+     * Review a manual P2P connection and pass the accepted form fields to confirmation.
+     * @param userMode The device setup or settings-editing mode.
+     * @param currentSetting The settings preview used to populate the connection form.
+     * @param activate Whether to select this profile as the main remote.
+     * @param encryption Fields accepted in the preceding encryption dialogue, when it was shown.
+     * @returns Whether the wizard completed in the current process.
      */
     async onP2PManualSetup(
         userMode: UserMode,
         currentSetting: ObsidianLiveSyncSettings,
-        activate = true
+        activate = true,
+        encryption?: EncryptionSettings
     ): Promise<boolean> {
         const p2pConf = await this.openP2PSetup(currentSetting);
         if (p2pConf === "cancelled") {
             this._log("Manual configuration cancelled.", LOG_LEVEL_NOTICE);
             return await this.onOnboard(userMode);
         }
-        const newSetting = {
-            ...copySettingsForRemoteProfileUpdate(currentSetting),
-            ...p2pConf,
-        } as ObsidianLiveSyncSettings;
-        upsertRemoteConfigurationInPlace(newSetting, "p2p", {
-            id: newSetting.P2P_ActiveRemoteConfigurationId || undefined,
+        // P2P uses the draft's path identity here. CouchDB and bucket setup probe the remote in confirmManualStorageSetup.
+        const accepted = prepareManualP2PProfile(
+            mergeSetupSettings(currentSetting, p2pConf),
+            currentSetting.P2P_ActiveRemoteConfigurationId,
+            p2pConf.P2P_DevicePeerName,
             activate,
-            activateForP2P: true,
-        });
-        return await this.onConfirmApplySettingsFromWizard(newSetting, userMode, activate);
+            isNewOrExistingUserMode(userMode),
+            encryption
+        );
+        return this.onConfirmApplySettingsFromWizard(accepted, userMode, activate);
+    }
+
+    /** Probe the initial CouchDB or bucket remote, then pass the accepted form fields to confirmation. */
+    private async confirmManualStorageSetup(
+        current: ObsidianLiveSyncSettings,
+        connection: Partial<ObsidianLiveSyncSettings>,
+        type: "couchdb" | "s3",
+        userMode: UserMode,
+        activate: boolean,
+        encryption?: EncryptionSettings
+    ): Promise<boolean> {
+        const draft = mergeSetupSettings(current, connection);
+        const deviceSetup = isNewOrExistingUserMode(userMode);
+        if (activate) {
+            draft.remoteType = type === "couchdb" ? REMOTE_COUCHDB : REMOTE_MINIO;
+            if (deviceSetup && !(await this.selectInitialPathIdentity(draft))) return false;
+        }
+        const accepted = prepareManualStorageProfile(draft, type, activate, deviceSetup, encryption);
+        return this.onConfirmApplySettingsFromWizard(accepted, userMode, activate);
     }
 
     /**
@@ -423,18 +423,12 @@ export class SetupManager extends AbstractModule {
                 partial.encryptInternalMetadata = e2eeConf.encryptInternalMetadata;
             }
             if (plaintextReceiptPreferenceChanged) {
-                partial.acceptUnencryptedContent = normaliseAcceptUnencryptedContent(
-                    e2eeConf.acceptUnencryptedContent
-                );
+                partial.acceptUnencryptedContent = normaliseAcceptUnencryptedContent(e2eeConf.acceptUnencryptedContent);
             }
             await this.services.setting.applyPartial(partial, true);
             return true;
         }
-        const newSetting = {
-            ...currentSetting,
-            ...e2eeConf,
-        } as ObsidianLiveSyncSettings;
-        return await this.onConfirmApplySettingsFromWizard(newSetting, userMode);
+        return await this.onConfirmApplySettingsFromWizard(e2eeConf, userMode);
     }
 
     /**
@@ -456,23 +450,28 @@ export class SetupManager extends AbstractModule {
             ...originalSetting,
             ...e2eeConf,
         } as ObsidianLiveSyncSettings;
-        return await this.onSelectServer(currentSetting, userMode);
+        return await this.onSelectServer(currentSetting, userMode, e2eeConf);
     }
 
     /**
-     * Handles server selection during manual configuration
-     * @param currentSetting
-     * @param userMode
-     * @returns
+     * Open the connection form for the selected remote type.
+     * @param currentSetting The settings preview passed to the selected form.
+     * @param userMode The device setup or settings-editing mode.
+     * @param encryption Fields accepted in the preceding encryption dialogue, when it was shown.
+     * @returns Whether the wizard completed in the current process.
      */
-    async onSelectServer(currentSetting: ObsidianLiveSyncSettings, userMode: UserMode): Promise<boolean> {
+    async onSelectServer(
+        currentSetting: ObsidianLiveSyncSettings,
+        userMode: UserMode,
+        encryption?: EncryptionSettings
+    ): Promise<boolean> {
         const method = await this.dialogManager.openWithExplicitCancel<SetupRemoteResultType>(SetupRemote);
         if (method === "couchdb") {
-            return await this.onCouchDBManualSetup(userMode, currentSetting, true);
+            return await this.onCouchDBManualSetup(userMode, currentSetting, true, encryption);
         } else if (method === "bucket") {
-            return await this.onBucketManualSetup(userMode, currentSetting, true);
+            return await this.onBucketManualSetup(userMode, currentSetting, true, encryption);
         } else if (method === "p2p") {
-            return await this.onP2PManualSetup(userMode, currentSetting, true);
+            return await this.onP2PManualSetup(userMode, currentSetting, true, encryption);
         } else if (method === "cancelled") {
             this._log("Manual configuration cancelled.", LOG_LEVEL_NOTICE);
             if (userMode !== UserMode.Unknown) {
@@ -482,111 +481,143 @@ export class SetupManager extends AbstractModule {
         // Should not reach here.
         return false;
     }
+
     /**
-     * Confirms and applies settings obtained from the wizard
-     * @param newConf
-     * @param _userMode
-     * @param activate Whether to activate the remote type in the new settings
-     * @param extra  Extra function to run before applying settings
-     * @returns Promise that resolves to true if settings applied successfully, false otherwise
+     * Resolve Setup URI or QR connections against local profiles, then ask how to apply the import.
+     * @param input The fields supplied by the decoded URI or QR code.
+     * @param userMode The entry mode that determines which confirmation the wizard shows.
+     * @returns True for an immediate application or an unchanged import. Cancellation and the
+     * Fetch or Rebuild reservation paths return false.
      */
-    async onConfirmApplySettingsFromWizard(
-        newConf: ObsidianLiveSyncSettings,
-        _userMode: UserMode,
-        activate: boolean = true,
-        extra: () => void = () => {}
+    private async confirmImportedSettings(
+        input: Partial<ObsidianLiveSyncSettings>,
+        userMode: UserMode
     ): Promise<boolean> {
-        newConf = await this.services.setting.adjustSettings(
-            copySettingsForRemoteProfileUpdate({ ...this.settings, ...newConf })
+        const settings = await normaliseSetupImport(input, this.settings.remoteConfigurations, (draft) =>
+            this.services.setting.adjustSettings(draft)
         );
-        const enableUnencryptedContent =
-            newConf.encrypt === true &&
-            normaliseAcceptUnencryptedContent(newConf.acceptUnencryptedContent) &&
-            !(this.settings.encrypt === true && normaliseAcceptUnencryptedContent(this.settings.acceptUnencryptedContent));
-        let userMode = _userMode;
-        if (userMode === UserMode.Unknown) {
-            if (isObjectDifferent(this.settings, newConf, true) === false) {
-                this._log("No changes in settings detected. Skipping applying settings from wizard.", LOG_LEVEL_NOTICE);
-                return true;
-            }
-            // const patch = generatePatchObj(this.settings, newConf);
-            // console.log(`Changes:`);
-            // console.dir(patch);
-            if (!activate) {
-                extra();
-                const applied = await this.applySettingAndScheduleFetchOnActivation(newConf, UserMode.ExistingUser);
-                if (applied) this._log("Setting Applied", LOG_LEVEL_NOTICE);
-                return applied;
-            }
-            // Check virtual changes
-            const original = { ...this.settings, P2P_DevicePeerName: "" } as ObsidianLiveSyncSettings;
-            const modified = { ...newConf, P2P_DevicePeerName: "" } as ObsidianLiveSyncSettings;
-            const isOnlyVirtualChange = isObjectDifferent(original, modified, true) === false;
-            if (isOnlyVirtualChange) {
-                extra();
-                const applied = await this.applySettingAndScheduleFetchOnActivation(newConf, UserMode.ExistingUser);
-                if (applied) this._log("Settings from wizard applied.", LOG_LEVEL_NOTICE);
-                return applied;
-            } else {
-                const userModeResult = await this.dialogManager.openWithExplicitCancel<
-                    OutroAskUserModeResultType,
-                    OutroApplyInitialData
-                >(OutroAskUserMode, { isP2P: isP2PMainRemote(newConf), enableUnencryptedContent });
-                if (userModeResult === "new-user") {
-                    userMode = UserMode.NewUser;
-                } else if (userModeResult === "existing-user") {
-                    userMode = UserMode.ExistingUser;
-                } else if (userModeResult === "compatible-existing-user") {
-                    extra();
-                    const applied = await this.applySettingAndScheduleFetchOnActivation(newConf, UserMode.ExistingUser);
-                    if (applied) this._log("Settings from wizard applied.", LOG_LEVEL_NOTICE);
-                    return applied;
-                } else if (userModeResult === "cancelled") {
-                    this._log("User cancelled applying settings from wizard.", LOG_LEVEL_NOTICE);
-                    return false;
-                }
-            }
+        return await this.onConfirmApplySettingsFromWizard(settings, userMode, true, undefined, true);
+    }
+
+    /** Review the accepted input and commit the operation chosen in the wizard. */
+    async onConfirmApplySettingsFromWizard(
+        input: Partial<ObsidianLiveSyncSettings>,
+        mode: UserMode,
+        activate: boolean = true,
+        extra: () => void = () => {},
+        imported = false
+    ): Promise<boolean> {
+        const current = this.settings;
+        const prepared = await prepareWizardSettings(current, input, imported, isNewOrExistingUserMode(mode), (draft) =>
+            this.services.setting.adjustSettings(draft)
+        );
+        if (mode === UserMode.Unknown && !needsSetupConfirmation(current, prepared, imported)) {
+            this._log("No changes in settings detected. Skipping applying settings from wizard.", LOG_LEVEL_NOTICE);
+            return true;
         }
-        const initialData = { isP2P: isP2PMainRemote(newConf), enableUnencryptedContent };
-        const confirm =
-            userMode === UserMode.NewUser
-                ? await this.dialogManager.openWithExplicitCancel<OutroNewUserResultType, OutroApplyInitialData>(
-                      OutroNewUser,
-                      initialData
-                  )
-                : await this.confirmAdditionalDeviceRestart(initialData);
-        if (confirm === "cancelled") {
-            this._log("User cancelled applying settings from wizard..", LOG_LEVEL_NOTICE);
+
+        const { preview } = prepared;
+        const initialData = {
+            isP2P: isP2PMainRemote(preview),
+            enableUnencryptedContent: enablesUnencryptedContent(current, preview),
+        };
+        const operation = await this.chooseSetupOperation(
+            mode,
+            initialData,
+            isDirectSetupEdit(current, preview, activate, imported)
+        );
+        if (!operation) {
+            this._log("User cancelled applying settings from wizard.", LOG_LEVEL_NOTICE);
             return false;
         }
-        if (confirm) {
-            extra();
-            if (userMode === UserMode.NewUser) {
-                // Reserve Rebuild before enabling the imported settings, so
-                // the current runtime cannot begin ordinary processing first.
-                await applySettingsWithScheduledInitialisation(this.core.rebuilder, "rebuild", async () => {
-                    await this.applySetting(newConf, userMode);
-                });
-            } else {
-                // Existing data must be fetched before the ordinary startup scan.
-                await applySettingsWithScheduledInitialisation(this.core.rebuilder, "fetch", async () => {
-                    await this.applySetting(newConf, userMode);
-                });
-            }
+
+        extra();
+        return this.applySetupOperation(operation, prepared, imported);
+    }
+
+    /** Route each entry mode to the confirmation for the operation it can authorise. */
+    private chooseSetupOperation(
+        mode: UserMode,
+        initialData: OutroApplyInitialData,
+        directEdit: boolean
+    ): Promise<SetupOperation | false> {
+        if (mode === UserMode.NewUser) return this.confirmNewDeviceRebuild(initialData);
+        if (mode === UserMode.ExistingUser) return this.confirmAdditionalDeviceFetch(initialData);
+        if (directEdit) return Promise.resolve("apply");
+        return this.chooseImportedOrEditedSetup(initialData);
+    }
+
+    /** For an import or edit, let the user choose restoration or the matching device confirmation. */
+    private async chooseImportedOrEditedSetup(initialData: OutroApplyInitialData): Promise<SetupOperation | false> {
+        const choice = await this.dialogManager.openWithExplicitCancel<
+            OutroAskUserModeResultType,
+            OutroApplyInitialData
+        >(OutroAskUserMode, initialData);
+        switch (choice) {
+            case "new-user":
+                return this.confirmNewDeviceRebuild(initialData);
+            case "existing-user":
+                return this.confirmAdditionalDeviceFetch(initialData);
+            case "compatible-existing-user":
+                return "restore";
+            case "cancelled":
+                return false;
         }
-        // Settings applied, but may require rebuild to take effect.
+    }
+
+    /** Return the Rebuild choice only when the user confirms the new-device setup. */
+    private async confirmNewDeviceRebuild(initialData: OutroApplyInitialData): Promise<"rebuild" | false> {
+        const choice = await this.dialogManager.openWithExplicitCancel<OutroNewUserResultType, OutroApplyInitialData>(
+            OutroNewUser,
+            initialData
+        );
+        if (choice === "apply") return "rebuild";
         return false;
     }
 
-    private async confirmAdditionalDeviceRestart(
-        initialData: OutroApplyInitialData
-    ): Promise<OutroExistingUserResultType> {
+    /** A reservation owns its save and restart. An immediate edit or restoration can finish in this process. */
+    private async applySetupOperation(
+        operation: SetupOperation,
+        prepared: PreparedWizardSettings,
+        imported: boolean
+    ): Promise<boolean> {
+        if (operation === "fetch" || operation === "rebuild") {
+            await applySettingsWithScheduledInitialisation(this.core.rebuilder, operation, () =>
+                this.saveWizardSettings(prepared, true)
+            );
+            return false;
+        }
+        const restoreUnconfiguredVault = operation === "restore" && imported && !this.settings.isConfigured;
+        await this.saveWizardSettings(prepared, restoreUnconfiguredVault);
+        return true;
+    }
+
+    /** Compare against the current device immediately before saving, then report what the successful save disabled. */
+    private async saveWizardSettings(prepared: PreparedWizardSettings, markConfigured: boolean): Promise<void> {
+        const disabled = disabledSetupSettings(this.settings, prepared);
+        if (markConfigured) {
+            await this.services.setting.saveAcceptedSetupSettings({ ...prepared.accepted, isConfigured: true });
+        } else {
+            await this.applySetting(prepared.accepted);
+        }
+        this.reportDisabledSettings(disabled);
+    }
+
+    /** Logs the setting names that the setup safety filter turned off. */
+    private reportDisabledSettings(keys: AllBooleanItemKey[]): void {
+        if (!keys.length) return;
+        const confs = keys.map((key) => getConfName(key)).join(", ");
+        this._log($msg("Ui.SetupWizard.SettingsTurnedOff", { confs }), LOG_LEVEL_NOTICE);
+    }
+
+    /** Return Fetch only after both the additional-device review and the restart confirmation. */
+    private async confirmAdditionalDeviceFetch(initialData: OutroApplyInitialData): Promise<"fetch" | false> {
         const review = await this.dialogManager.openWithExplicitCancel<
             OutroExistingUserResultType,
             OutroApplyInitialData
         >(OutroExistingUser, initialData);
         if (review !== "apply") {
-            return "cancelled";
+            return false;
         }
 
         const title = $msg("Ui.SetupWizard.OutroExistingUser.RestartConfirmationTitle");
@@ -597,7 +628,8 @@ export class SetupManager extends AbstractModule {
         );
         const restart = $msg(initialData.isP2P ? "Restart and Select Source Device" : "Restart and Fetch Data");
         const action = await this.core.confirm.confirmWithMessage(title, message, [restart, $msg("Cancel")], restart);
-        return action === restart ? "apply" : "cancelled";
+        if (action === restart) return "fetch";
+        return false;
     }
 
     /**
@@ -620,40 +652,29 @@ export class SetupManager extends AbstractModule {
      * @returns Promise that resolves to true if settings applied successfully, false otherwise
      */
     async decodeQR(qr: string) {
-        let newSettings: ObsidianLiveSyncSettings;
+        let newSettings: Partial<ObsidianLiveSyncSettings>;
         try {
-            newSettings = normaliseCompleteImportedSettings(decodeSettingsFromQRCodeData(qr));
+            newSettings = decodeQRCodeSettingsInput(qr);
         } catch {
             this._log("The QR configuration could not be decoded or contains unsupported settings.", LOG_LEVEL_NOTICE);
             return false;
         }
-        return await this.onConfirmApplySettingsFromWizard(newSettings, UserMode.Unknown);
+        return await this.confirmImportedSettings(newSettings, UserMode.Unknown);
     }
 
     /**
-     * Applies the new settings to the core settings and saves them
-     * @param newConf
-     * @param userMode
-     * @returns Promise that resolves to true if settings applied successfully, false otherwise
+     * Save the accepted fields through the ordinary settings-change path, retaining other profile rows.
      */
-    async applySetting(newConf: ObsidianLiveSyncSettings, userMode: UserMode) {
-        this.services.setting.clearUsedPassphrase();
-        await this.services.setting.applyExternalSettings(newConf, true);
-        return true;
-    }
-
-    private async applySettingAndScheduleFetchOnActivation(
-        newConf: ObsidianLiveSyncSettings,
-        userMode: UserMode
-    ): Promise<boolean> {
-        const wasConfigured = this.settings.isConfigured;
-        return await applySettingsAndFetchOnActivation(
-            this.core.rebuilder,
-            wasConfigured,
-            newConf.isConfigured,
-            async () => {
-                await this.applySetting(newConf, userMode);
-            }
+    private async applySetting(accepted: Partial<ObsidianLiveSyncSettings>): Promise<void> {
+        const { remoteConfigurations, ...fields } = accepted;
+        await this.services.setting.applyExternalSettings(
+            {
+                ...fields,
+                ...(remoteConfigurations
+                    ? { remoteConfigurations: { ...this.settings.remoteConfigurations, ...remoteConfigurations } }
+                    : {}),
+            },
+            true
         );
     }
 }

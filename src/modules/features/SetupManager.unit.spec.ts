@@ -15,6 +15,11 @@ import type {
     P2PConnectionProbeAdmissionResult,
     P2PConnectionProbeSettings,
 } from "@vrtmrz/livesync-commonlib/p2p";
+import OutroAskUserMode from "./SetupWizard/dialogs/OutroAskUserMode.svelte";
+import OutroExistingUser from "./SetupWizard/dialogs/OutroExistingUser.svelte";
+import OutroNewUser from "./SetupWizard/dialogs/OutroNewUser.svelte";
+import UseSetupURI from "./SetupWizard/dialogs/UseSetupURI.svelte";
+import { getConfName } from "./SettingDialogue/settingConstants";
 
 vi.mock("./SetupWizard/dialogs/Intro.svelte", () => ({ default: {} }));
 vi.mock("./SetupWizard/dialogs/SelectMethodNewUser.svelte", () => ({ default: {} }));
@@ -31,19 +36,22 @@ vi.mock("./SetupWizard/dialogs/SetupRemoteBucket.svelte", () => ({ default: {} }
 vi.mock("./SetupWizard/dialogs/SetupRemoteP2P.svelte", () => ({ default: {} }));
 vi.mock("./SetupWizard/dialogs/SetupRemoteE2EE.svelte", () => ({ default: {} }));
 
-vi.mock("@vrtmrz/livesync-commonlib/compat/API/processSetting", () => ({
-    decodeSettingsFromQRCodeData: vi.fn(),
+vi.mock("@vrtmrz/livesync-commonlib/setup-uri", () => ({
+    decodeQRCodeSettingsInput: vi.fn(),
 }));
 
-import { decodeSettingsFromQRCodeData } from "@vrtmrz/livesync-commonlib/compat/API/processSetting";
+import { decodeQRCodeSettingsInput } from "@vrtmrz/livesync-commonlib/setup-uri";
 import { SetupManager, UserMode } from "./SetupManager";
 
 class TestSettingService extends SettingService<ServiceContext> {
-    protected saveData(_setting: ObsidianLiveSyncSettings): Promise<void> {
+    private stored?: ObsidianLiveSyncSettings;
+
+    protected saveData(settings: ObsidianLiveSyncSettings): Promise<void> {
+        this.stored = structuredClone(settings);
         return Promise.resolve();
     }
     protected loadData(): Promise<ObsidianLiveSyncSettings | undefined> {
-        return Promise.resolve(undefined);
+        return Promise.resolve(structuredClone(this.stored));
     }
 }
 
@@ -58,6 +66,14 @@ function createLegacyRemoteSetting(): ObsidianLiveSyncSettings {
         couchDB_PASSWORD: "password",
         couchDB_DBNAME: "vault",
     };
+}
+
+/** Return setup-disabled warning messages recorded by the test API log spy. */
+function getSetupDisabledSettingsReports(logCalls: readonly unknown[][]): readonly unknown[][] {
+    return logCalls.filter((call) => {
+        const message = call[0];
+        return typeof message === "string" && message.startsWith("Setup turned off ");
+    });
 }
 
 function createSetupManager() {
@@ -263,7 +279,76 @@ describe("SetupManager", () => {
         });
         await manager.onCouchDBManualSetup(mode, createLegacyRemoteSetting(), activate);
         expect(core.services.replicator.createRemoteResource).not.toHaveBeenCalled();
-        expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ pathNormalizationVersion: 0 }), mode, activate);
+        expect(confirm).toHaveBeenCalledWith(expect.any(Object), mode, activate);
+        expect(confirm.mock.calls[0]?.[0]).not.toHaveProperty("pathNormalizationVersion");
+    });
+
+    it.each([UserMode.ExistingUser, UserMode.NewUser])(
+        "commits the accepted manual connection after reserving %s without replacing unrelated preferences",
+        async (mode) => {
+            const { manager, setting, dialogManager, core } = createSetupManager();
+            const preserved = {
+                isConfigured: false,
+                additionalSuffixOfDatabaseName: "device-suffix",
+                useIndexedDBAdapter: true,
+                showVerboseLog: true,
+                customChunkSize: 60,
+            } as const;
+            Object.assign(setting.settings, preserved);
+            const original = mode === UserMode.NewUser ? createNewVaultSettings() : setting.currentSettings();
+            dialogManager.openWithExplicitCancel
+                .mockResolvedValueOnce({ encrypt: false })
+                .mockResolvedValueOnce("couchdb")
+                .mockResolvedValueOnce({
+                    couchDB_URI: "https://couch.example",
+                    couchDB_DBNAME: "notes",
+                    couchDB_USER: "alice",
+                    couchDB_PASSWORD: "secret",
+                })
+                .mockResolvedValueOnce("apply");
+            core.confirm.confirmWithMessage.mockResolvedValueOnce("Restart and Fetch Data");
+            const schedule = mode === UserMode.NewUser ? core.rebuilder.scheduleRebuild : core.rebuilder.scheduleFetch;
+            schedule.mockImplementationOnce(async (prepare: () => Promise<void>) => {
+                expect(setting.currentSettings()).toMatchObject(preserved);
+                await prepare();
+                return true;
+            });
+
+            await manager.onConfigureManually(original, mode);
+
+            expect(schedule).toHaveBeenCalledOnce();
+            expect(setting.currentSettings()).toMatchObject({
+                ...preserved,
+                isConfigured: true,
+                couchDB_DBNAME: "notes",
+            });
+        }
+    );
+
+    it("keeps device settings and identity when accepting an appearance-only Setup URI", async () => {
+        const { manager, setting, dialogManager, core } = createSetupManager();
+        const saved = {
+            isConfigured: true,
+            writeCredentialsForSettingSync: true,
+            additionalSuffixOfDatabaseName: "device-suffix",
+            pathNormalizationVersion: 1,
+            idDerivationVersion: 1,
+            idDerivationKey: "a4".repeat(32),
+        } as const;
+        Object.assign(setting.settings, saved);
+        dialogManager.openWithExplicitCancel
+            .mockResolvedValueOnce({
+                displayLanguage: "ja",
+                additionalSuffixOfDatabaseName: "other-device-suffix",
+                isConfigured: false,
+            })
+            .mockResolvedValueOnce("compatible-existing-user");
+
+        await manager.onUseSetupURI(UserMode.Unknown);
+
+        expect(setting.currentSettings()).toMatchObject({ ...saved, displayLanguage: "ja" });
+        expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+        expect(core.rebuilder.scheduleRebuild).not.toHaveBeenCalled();
     });
 
     it("starts manual new-user setup from the recommended new-Vault settings", async () => {
@@ -291,6 +376,86 @@ describe("SetupManager", () => {
             "sls+http://user:password@localhost:5984"
         );
         expect(setting.currentSettings().activeConfigurationId).toBe("legacy-couchdb");
+    });
+
+    it("keeps a distinct legacy CouchDB profile and reuses the imported connection on a second import", async () => {
+        const { manager, setting, dialogManager } = createSetupManager();
+        const previous = {
+            id: "legacy-couchdb",
+            name: "Original CouchDB",
+            uri: "sls+https://old:secret@previous.example/?db=old-vault",
+            isEncrypted: false,
+        };
+        Object.assign(setting.settings, {
+            remoteConfigurations: { [previous.id]: previous },
+            activeConfigurationId: previous.id,
+            isConfigured: true,
+        });
+        const imported = { ...createLegacyRemoteSetting(), couchDB_URI: "https://incoming.example" };
+        dialogManager.openWithExplicitCancel
+            .mockResolvedValueOnce(imported)
+            .mockResolvedValueOnce("compatible-existing-user");
+
+        await expect(manager.onUseSetupURI(UserMode.Unknown)).resolves.toBe(true);
+
+        const current = setting.currentSettings();
+        expect(current.remoteConfigurations[previous.id]).toEqual(previous);
+        expect(Object.keys(current.remoteConfigurations)).toHaveLength(2);
+        const selected = current.activeConfigurationId;
+        expect(selected).not.toBe(previous.id);
+        expect(current.remoteConfigurations[selected]?.uri).toContain("incoming.example");
+        expect(current.couchDB_URI).toBe("https://incoming.example");
+
+        dialogManager.openWithExplicitCancel.mockResolvedValueOnce(imported);
+        await expect(manager.onUseSetupURI(UserMode.Unknown)).resolves.toBe(true);
+
+        expect(dialogManager.openWithExplicitCancel).toHaveBeenCalledTimes(3);
+        expect(setting.currentSettings().activeConfigurationId).toBe(selected);
+        expect(setting.currentSettings().remoteConfigurations).toEqual(current.remoteConfigurations);
+    });
+
+    it("remaps both selected IDs when a legacy QR contains a distinct Object Storage and P2P connection", async () => {
+        const { manager, setting, dialogManager } = createSetupManager();
+        const existing = {
+            "legacy-s3": {
+                id: "legacy-s3",
+                name: "Original Object Storage",
+                uri: "sls+s3://key:secret@previous.example/?bucket=original&region=auto",
+                isEncrypted: false,
+            },
+            "legacy-p2p": {
+                id: "legacy-p2p",
+                name: "Original P2P",
+                uri: "sls+p2p://:secret@previous-room",
+                isEncrypted: false,
+            },
+        };
+        Object.assign(setting.settings, {
+            remoteConfigurations: existing,
+            activeConfigurationId: "legacy-s3",
+            P2P_ActiveRemoteConfigurationId: "legacy-p2p",
+            isConfigured: true,
+        });
+        vi.mocked(decodeQRCodeSettingsInput).mockReturnValue({
+            remoteType: REMOTE_MINIO,
+            endpoint: "https://incoming.example",
+            accessKey: "key",
+            secretKey: "secret",
+            bucket: "new-vault",
+            P2P_roomID: "incoming-room",
+            P2P_passphrase: "passphrase",
+        });
+        dialogManager.openWithExplicitCancel.mockResolvedValueOnce("compatible-existing-user");
+
+        await expect(manager.decodeQR("qr-data")).resolves.toBe(true);
+
+        const current = setting.currentSettings();
+        expect(current.remoteConfigurations).toMatchObject(existing);
+        expect(Object.keys(current.remoteConfigurations)).toHaveLength(4);
+        expect(current.remoteConfigurations[current.activeConfigurationId]?.uri).toContain("incoming.example");
+        expect(current.remoteConfigurations[current.P2P_ActiveRemoteConfigurationId]?.uri).toContain("incoming-room");
+        expect(current.endpoint).toBe("https://incoming.example");
+        expect(current.P2P_roomID).toBe("incoming-room");
     });
 
     it("compatibility: treats omitted identity fields in a Setup URI as legacy defaults", async () => {
@@ -353,13 +518,13 @@ describe("SetupManager", () => {
 
     it("compatibility: normalises imported flat remote settings from QR data before applying", async () => {
         const { manager, setting, dialogManager } = createSetupManager();
-        vi.mocked(decodeSettingsFromQRCodeData).mockReturnValue(createLegacyRemoteSetting());
+        vi.mocked(decodeQRCodeSettingsInput).mockReturnValue(createLegacyRemoteSetting());
         dialogManager.openWithExplicitCancel.mockResolvedValueOnce("compatible-existing-user");
 
         const result = await manager.decodeQR("qr-data");
 
         expect(result).toBe(true);
-        expect(decodeSettingsFromQRCodeData).toHaveBeenCalledWith("qr-data");
+        expect(decodeQRCodeSettingsInput).toHaveBeenCalledWith("qr-data");
         expect(setting.currentSettings().remoteConfigurations["legacy-couchdb"]?.uri).toContain(
             "sls+http://user:password@localhost:5984"
         );
@@ -378,7 +543,7 @@ describe("SetupManager", () => {
         const imported = { ...createLegacyRemoteSetting(), isConfigured: true } as Partial<ObsidianLiveSyncSettings>;
         delete imported.idDerivationVersion;
         delete imported.idDerivationKey;
-        vi.mocked(decodeSettingsFromQRCodeData).mockReturnValue(imported as ObsidianLiveSyncSettings);
+        vi.mocked(decodeQRCodeSettingsInput).mockReturnValue(imported as ObsidianLiveSyncSettings);
         vi.spyOn(setting, "adjustSettings").mockImplementation((settings) => Promise.resolve(settings));
         dialogManager.openWithExplicitCancel.mockResolvedValueOnce("cancelled");
 
@@ -411,7 +576,7 @@ describe("SetupManager", () => {
             dialogManager.openWithExplicitCancel.mockResolvedValueOnce(imported).mockResolvedValueOnce("cancelled");
             await manager.onUseSetupURI(UserMode.Unknown, "mock-config://enabled-plaintext-policy");
         } else {
-            vi.mocked(decodeSettingsFromQRCodeData).mockReturnValue(imported);
+            vi.mocked(decodeQRCodeSettingsInput).mockReturnValue(imported);
             dialogManager.openWithExplicitCancel.mockResolvedValueOnce("cancelled");
             await manager.decodeQR("qr-data");
         }
@@ -444,7 +609,10 @@ describe("SetupManager", () => {
             acceptUnencryptedContent: false,
         });
         const imported = { ...setting.currentSettings(), acceptUnencryptedContent: true };
-        dialogManager.openWithExplicitCancel.mockResolvedValueOnce("compatible-existing-user");
+        dialogManager.openWithExplicitCancel.mockImplementationOnce(async (dialog) => {
+            expect(dialog).toBe(OutroAskUserMode);
+            return "compatible-existing-user";
+        });
 
         await expect(manager.onConfirmApplySettingsFromWizard(imported, UserMode.Unknown)).resolves.toBe(true);
 
@@ -464,25 +632,33 @@ describe("SetupManager", () => {
             couchDB_DBNAME: "imported-vault",
             acceptUnencryptedContent: true,
         };
-        dialogManager.openWithExplicitCancel.mockResolvedValueOnce("new-user").mockResolvedValueOnce("cancelled");
+        dialogManager.openWithExplicitCancel.mockImplementation(async (dialog) => {
+            if (dialog === OutroAskUserMode) return "new-user";
+            if (dialog === OutroNewUser) return "cancelled";
+            throw new Error("Unexpected setup dialogue");
+        });
 
         await expect(manager.onConfirmApplySettingsFromWizard(imported, UserMode.Unknown)).resolves.toBe(false);
 
+        expect(dialogManager.openWithExplicitCancel.mock.calls.map(([dialog]) => dialog)).toEqual([
+            OutroAskUserMode,
+            OutroNewUser,
+        ]);
         expect(dialogManager.openWithExplicitCancel).toHaveBeenNthCalledWith(
             1,
-            expect.anything(),
+            OutroAskUserMode,
             expect.objectContaining({ enableUnencryptedContent: true })
         );
         expect(dialogManager.openWithExplicitCancel).toHaveBeenNthCalledWith(
             2,
-            expect.anything(),
+            OutroNewUser,
             expect.objectContaining({ enableUnencryptedContent: true })
         );
     });
 
     it("rejects invalid QR settings before applying them", async () => {
         const { manager, setting } = createSetupManager();
-        vi.mocked(decodeSettingsFromQRCodeData).mockImplementationOnce(() => {
+        vi.mocked(decodeQRCodeSettingsInput).mockImplementationOnce(() => {
             throw new Error("Invalid ID derivation key");
         });
         const applyExternalSettings = vi.spyOn(setting, "applyExternalSettings");
@@ -531,8 +707,14 @@ describe("SetupManager", () => {
     it("reserves Rebuild before saving a new-user configuration", async () => {
         const { manager, setting, dialogManager, core } = createSetupManager();
         setting.settings = { ...setting.currentSettings(), isConfigured: false };
-        const applyExternalSettings = vi.spyOn(setting, "applyExternalSettings");
-        dialogManager.openWithExplicitCancel.mockResolvedValueOnce(true);
+        const saveAcceptedSetupSettings = vi.spyOn(setting, "saveAcceptedSetupSettings");
+        dialogManager.openWithExplicitCancel.mockImplementationOnce(async (dialog) => {
+            expect(dialog).toBe(OutroNewUser);
+            expect(core.rebuilder.scheduleRebuild).not.toHaveBeenCalled();
+            expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+            expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+            return "apply";
+        });
 
         await manager.onConfirmApplySettingsFromWizard(
             { ...createLegacyRemoteSetting(), isConfigured: true },
@@ -541,15 +723,19 @@ describe("SetupManager", () => {
 
         expect(core.rebuilder.scheduleRebuild).toHaveBeenCalledWith(expect.any(Function));
         expect(core.rebuilder.scheduleRebuild.mock.invocationCallOrder[0]).toBeLessThan(
-            applyExternalSettings.mock.invocationCallOrder[0]
+            saveAcceptedSetupSettings.mock.invocationCallOrder[0]
         );
+        expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
         expect(setting.currentSettings().isConfigured).toBe(true);
     });
 
     it("identifies P2P when opening the new-user initialisation confirmation", async () => {
         const { manager, setting, dialogManager } = createSetupManager();
         setting.settings = { ...setting.currentSettings(), isConfigured: false };
-        dialogManager.openWithExplicitCancel.mockResolvedValueOnce(true);
+        dialogManager.openWithExplicitCancel.mockImplementationOnce(async (dialog) => {
+            expect(dialog).toBe(OutroNewUser);
+            return "apply";
+        });
         const p2pProfileId = "p2p-profile";
 
         await manager.onConfirmApplySettingsFromWizard(
@@ -572,7 +758,7 @@ describe("SetupManager", () => {
             UserMode.NewUser
         );
 
-        expect(dialogManager.openWithExplicitCancel).toHaveBeenCalledWith(expect.anything(), {
+        expect(dialogManager.openWithExplicitCancel).toHaveBeenCalledWith(OutroNewUser, {
             isP2P: true,
             enableUnencryptedContent: false,
         });
@@ -601,14 +787,28 @@ describe("SetupManager", () => {
         "waits for the restart confirmation before reserving Fetch for $name",
         async ({ remoteType, restart, settingsPage }) => {
             const { manager, setting, dialogManager, core } = createSetupManager();
-            const applyExternalSettings = vi.spyOn(setting, "applyExternalSettings");
+            const saveAcceptedSetupSettings = vi.spyOn(setting, "saveAcceptedSetupSettings");
             const extra = vi.fn();
-            dialogManager.openWithExplicitCancel.mockResolvedValueOnce("apply");
+            dialogManager.openWithExplicitCancel.mockImplementationOnce(async (dialog) => {
+                expect(dialog).toBe(OutroExistingUser);
+                expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+                expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+                expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+                expect(extra).not.toHaveBeenCalled();
+                return "apply";
+            });
             core.confirm.confirmWithMessage.mockImplementationOnce(async () => {
                 expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
-                expect(applyExternalSettings).not.toHaveBeenCalled();
+                expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+                expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
                 expect(extra).not.toHaveBeenCalled();
                 return restart;
+            });
+            core.rebuilder.scheduleFetch.mockImplementationOnce(async (prepareBeforeRestart?: () => Promise<void>) => {
+                expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+                expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+                await prepareBeforeRestart?.();
+                return true;
             });
 
             await manager.onConfirmApplySettingsFromWizard(
@@ -625,64 +825,413 @@ describe("SetupManager", () => {
                 restart
             );
             expect(core.rebuilder.scheduleFetch).toHaveBeenCalledOnce();
-            expect(applyExternalSettings).toHaveBeenCalledOnce();
+            expect(saveAcceptedSetupSettings).toHaveBeenCalledOnce();
+            expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
             expect(extra).toHaveBeenCalledOnce();
         }
     );
 
-    it.each(["Cancel", false])("leaves settings and Fetch alone when the restart dialogue returns %s", async (action) => {
-        const { manager, setting, dialogManager, core } = createSetupManager();
-        const applyExternalSettings = vi.spyOn(setting, "applyExternalSettings");
-        const extra = vi.fn();
-        dialogManager.openWithExplicitCancel.mockResolvedValueOnce("apply");
-        core.confirm.confirmWithMessage.mockResolvedValueOnce(action);
+    it.each(["Cancel", false])(
+        "leaves settings and Fetch alone when the restart dialogue returns %s",
+        async (action) => {
+            const { manager, setting, dialogManager, core } = createSetupManager();
+            setting.settings = { ...setting.currentSettings(), isConfigured: true, syncInternalFiles: true };
+            const before = structuredClone(setting.currentSettings());
+            const saveAcceptedSetupSettings = vi.spyOn(setting, "saveAcceptedSetupSettings");
+            const extra = vi.fn();
+            dialogManager.openWithExplicitCancel.mockImplementationOnce(async (dialog) => {
+                expect(dialog).toBe(OutroExistingUser);
+                expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+                expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+                expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+                return "apply";
+            });
+            core.confirm.confirmWithMessage.mockResolvedValueOnce(action);
 
-        await expect(
-            manager.onConfirmApplySettingsFromWizard(
-                { ...createLegacyRemoteSetting(), isConfigured: true },
-                UserMode.ExistingUser,
-                true,
-                extra
-            )
-        ).resolves.toBe(false);
+            await expect(
+                manager.onConfirmApplySettingsFromWizard(
+                    { ...createLegacyRemoteSetting(), isConfigured: true, syncInternalFiles: true },
+                    UserMode.ExistingUser,
+                    true,
+                    extra
+                )
+            ).resolves.toBe(false);
 
-        expect(dialogManager.openWithExplicitCancel).toHaveBeenCalledOnce();
-        expect(core.confirm.confirmWithMessage).toHaveBeenCalledOnce();
-        expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
-        expect(applyExternalSettings).not.toHaveBeenCalled();
-        expect(extra).not.toHaveBeenCalled();
-    });
+            expect(dialogManager.openWithExplicitCancel).toHaveBeenCalledOnce();
+            expect(dialogManager.openWithExplicitCancel).toHaveBeenCalledWith(
+                OutroExistingUser,
+                expect.objectContaining({ isP2P: false })
+            );
+            expect(core.confirm.confirmWithMessage).toHaveBeenCalledOnce();
+            expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+            expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+            expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+            expect(extra).not.toHaveBeenCalled();
+            expect(setting.currentSettings()).toEqual(before);
+        }
+    );
 
     it("does not add a migrated remote profile to the current settings when cancelling a legacy Setup URI", async () => {
         const { manager, setting, dialogManager, core } = createSetupManager();
+        setting.settings = { ...setting.currentSettings(), syncInternalFiles: true };
         const before = structuredClone(setting.currentSettings());
-        dialogManager.openWithExplicitCancel
-            .mockResolvedValueOnce({ isConfigured: true, remoteType: REMOTE_COUCHDB, couchDB_URI: "http://localhost:5984" })
-            .mockResolvedValueOnce("apply");
-        core.confirm.confirmWithMessage.mockResolvedValueOnce("Cancel");
+        const saveAcceptedSetupSettings = vi.spyOn(setting, "saveAcceptedSetupSettings");
+        const imported = {
+            isConfigured: true,
+            remoteType: REMOTE_COUCHDB,
+            couchDB_URI: "http://localhost:5984",
+            syncInternalFiles: true,
+        };
+        dialogManager.openWithExplicitCancel.mockImplementation(async (dialog) => {
+            if (dialog === UseSetupURI) return imported;
+            if (dialog === OutroAskUserMode) {
+                expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+                expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+                expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+                return "existing-user";
+            }
+            if (dialog === OutroExistingUser) {
+                expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+                expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+                expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+                return "apply";
+            }
+            throw new Error("Unexpected setup dialogue");
+        });
+        core.confirm.confirmWithMessage.mockImplementationOnce(async () => {
+            expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+            expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+            expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+            return "Cancel";
+        });
 
-        await expect(manager.onUseSetupURI(UserMode.ExistingUser, "mock-config://settings")).resolves.toBe(false);
+        await expect(manager.onUseSetupURI(UserMode.Unknown, "mock-config://settings")).resolves.toBe(false);
 
+        expect(dialogManager.openWithExplicitCancel.mock.calls.map(([dialog]) => dialog)).toEqual([
+            UseSetupURI,
+            OutroAskUserMode,
+            OutroExistingUser,
+        ]);
         expect(setting.currentSettings()).toEqual(before);
         expect(setting.saveSettingData).not.toHaveBeenCalled();
+        expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+        expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
         expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
     });
 
-    it("reserves Fetch when compatible imported settings activate an unconfigured device", async () => {
+    it.each([
+        { source: "setup-uri", sentConfigured: undefined },
+        { source: "setup-uri", sentConfigured: true },
+        { source: "qr", sentConfigured: false },
+        { source: "qr", sentConfigured: true },
+    ] as const)(
+        "restores settings from $source without reserving initialisation (sender isConfigured: $sentConfigured)",
+        async ({ source, sentConfigured }) => {
+            const { manager, setting, dialogManager, core } = createSetupManager();
+            setting.settings = { ...setting.currentSettings(), isConfigured: false };
+            const saveAcceptedSetupSettings = vi.spyOn(setting, "saveAcceptedSetupSettings");
+            const onSaved = vi.fn(() => Promise.resolve(true));
+            setting.onSettingSaved.addHandler(onSaved);
+            const imported = { ...createLegacyRemoteSetting(), isConfigured: sentConfigured };
+            if (source === "qr") {
+                vi.mocked(decodeQRCodeSettingsInput).mockReturnValue(imported);
+            }
+            dialogManager.openWithExplicitCancel.mockImplementation(async (dialog) => {
+                if (source === "setup-uri" && dialog === UseSetupURI) return imported;
+                if (dialog === OutroAskUserMode) {
+                    expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+                    expect(core.rebuilder.scheduleRebuild).not.toHaveBeenCalled();
+                    expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+                    expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+                    return "compatible-existing-user";
+                }
+                throw new Error("Unexpected setup dialogue");
+            });
+
+            const result = await (source === "setup-uri"
+                ? manager.onUseSetupURI(UserMode.Unknown)
+                : manager.decodeQR("qr-data"));
+
+            expect(result).toBe(true);
+            expect(dialogManager.openWithExplicitCancel.mock.calls.map(([dialog]) => dialog)).toEqual(
+                source === "setup-uri" ? [UseSetupURI, OutroAskUserMode] : [OutroAskUserMode]
+            );
+            expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+            expect(core.rebuilder.scheduleRebuild).not.toHaveBeenCalled();
+            expect(saveAcceptedSetupSettings).toHaveBeenCalledOnce();
+            expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+            expect(setting.currentSettings().isConfigured).toBe(true);
+            expect(setting.currentSettings().couchDB_DBNAME).toBe("vault");
+            expect(onSaved).not.toHaveBeenCalled();
+            await setting.loadSettings();
+            expect(setting.currentSettings().isConfigured).toBe(true);
+            expect(setting.currentSettings().couchDB_DBNAME).toBe("vault");
+        }
+    );
+
+    it("can restore an unconfigured Vault which already contains the imported connection", async () => {
+        const { manager, setting, dialogManager, core } = createSetupManager();
+        const profile = {
+            id: "same",
+            name: "Current CouchDB",
+            uri: "sls+http://user:password@localhost:5984/?db=vault",
+            isEncrypted: false,
+        };
+        setting.settings = {
+            ...createLegacyRemoteSetting(),
+            remoteConfigurations: { same: profile },
+            activeConfigurationId: "same",
+            isConfigured: false,
+        };
+        const saveAcceptedSetupSettings = vi.spyOn(setting, "saveAcceptedSetupSettings");
+        const imported = { remoteConfigurations: { same: profile }, activeConfigurationId: "same" };
+        dialogManager.openWithExplicitCancel.mockImplementation(async (dialog) => {
+            if (dialog === UseSetupURI) return imported;
+            if (dialog === OutroAskUserMode) {
+                expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+                expect(core.rebuilder.scheduleRebuild).not.toHaveBeenCalled();
+                expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+                expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+                return "compatible-existing-user";
+            }
+            throw new Error("Unexpected setup dialogue");
+        });
+
+        await expect(manager.onUseSetupURI(UserMode.Unknown)).resolves.toBe(true);
+
+        expect(dialogManager.openWithExplicitCancel).toHaveBeenCalledTimes(2);
+        expect(dialogManager.openWithExplicitCancel.mock.calls.map(([dialog]) => dialog)).toEqual([
+            UseSetupURI,
+            OutroAskUserMode,
+        ]);
+        expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+        expect(core.rebuilder.scheduleRebuild).not.toHaveBeenCalled();
+        expect(saveAcceptedSetupSettings).toHaveBeenCalledOnce();
+        expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+        expect(setting.currentSettings()).toMatchObject({ activeConfigurationId: "same", isConfigured: true });
+    });
+
+    it("reserves Fetch and completes setup when choosing to join after importing a Setup URI", async () => {
         const { manager, setting, dialogManager, core } = createSetupManager();
         setting.settings = { ...setting.currentSettings(), isConfigured: false };
-        const applyExternalSettings = vi.spyOn(setting, "applyExternalSettings");
-        dialogManager.openWithExplicitCancel
-            .mockResolvedValueOnce({ ...createLegacyRemoteSetting(), isConfigured: true })
-            .mockResolvedValueOnce("compatible-existing-user");
+        const saveAcceptedSetupSettings = vi.spyOn(setting, "saveAcceptedSetupSettings");
+        const imported = { ...createLegacyRemoteSetting(), isConfigured: false };
+        dialogManager.openWithExplicitCancel.mockImplementation(async (dialog) => {
+            if (dialog === UseSetupURI) return imported;
+            if (dialog === OutroAskUserMode) {
+                expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+                expect(core.rebuilder.scheduleRebuild).not.toHaveBeenCalled();
+                expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+                expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+                return "existing-user";
+            }
+            if (dialog === OutroExistingUser) {
+                expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+                expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+                expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+                return "apply";
+            }
+            throw new Error("Unexpected setup dialogue");
+        });
+        core.confirm.confirmWithMessage.mockImplementationOnce(async () => {
+            expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+            expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+            expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+            return "Restart and Fetch Data";
+        });
+        core.rebuilder.scheduleFetch.mockImplementationOnce(async (prepareBeforeRestart?: () => Promise<void>) => {
+            expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+            expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+            await prepareBeforeRestart?.();
+            return true;
+        });
 
-        await manager.onUseSetupURI(UserMode.Unknown, "mock-config://settings");
+        await manager.onUseSetupURI(UserMode.Unknown);
 
+        expect(dialogManager.openWithExplicitCancel.mock.calls.map(([dialog]) => dialog)).toEqual([
+            UseSetupURI,
+            OutroAskUserMode,
+            OutroExistingUser,
+        ]);
+        expect(core.confirm.confirmWithMessage).toHaveBeenCalledOnce();
         expect(core.rebuilder.scheduleFetch).toHaveBeenCalledWith(expect.any(Function));
         expect(core.rebuilder.scheduleFetch.mock.invocationCallOrder[0]).toBeLessThan(
-            applyExternalSettings.mock.invocationCallOrder[0]
+            saveAcceptedSetupSettings.mock.invocationCallOrder[0]
         );
+        expect(saveAcceptedSetupSettings).toHaveBeenCalledOnce();
+        expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
         expect(setting.currentSettings().isConfigured).toBe(true);
+    });
+
+    it("reports a safety-disabled setting only after its accepted settings have been saved", async () => {
+        const { manager, setting, dialogManager, core } = createSetupManager();
+        setting.settings = {
+            ...setting.currentSettings(),
+            isConfigured: false,
+            syncInternalFiles: true,
+        };
+        const imported = { ...createLegacyRemoteSetting(), isConfigured: true, syncInternalFiles: true };
+        const saveSettings = setting.saveAcceptedSetupSettings.bind(setting);
+        let releaseSave!: () => void;
+        let markSaveStarted!: () => void;
+        const saveGate = new Promise<void>((resolve) => {
+            releaseSave = resolve;
+        });
+        const saveStarted = new Promise<void>((resolve) => {
+            markSaveStarted = resolve;
+        });
+        const saveAcceptedSetupSettings = vi
+            .spyOn(setting, "saveAcceptedSetupSettings")
+            .mockImplementation(async (settings) => {
+                markSaveStarted();
+                await saveGate;
+                await saveSettings(settings);
+            });
+        dialogManager.openWithExplicitCancel.mockImplementation(async (dialog) => {
+            if (dialog === UseSetupURI) return imported;
+            if (dialog === OutroAskUserMode) {
+                expect(core.rebuilder.scheduleRebuild).not.toHaveBeenCalled();
+                expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+                expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+                return "new-user";
+            }
+            if (dialog === OutroNewUser) {
+                expect(core.rebuilder.scheduleRebuild).not.toHaveBeenCalled();
+                expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+                expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+                return "apply";
+            }
+            throw new Error("Unexpected setup dialogue");
+        });
+
+        const applying = manager.onUseSetupURI(UserMode.Unknown);
+        await saveStarted;
+
+        expect(dialogManager.openWithExplicitCancel.mock.calls.map(([dialog]) => dialog)).toEqual([
+            UseSetupURI,
+            OutroAskUserMode,
+            OutroNewUser,
+        ]);
+        expect(core.rebuilder.scheduleRebuild).toHaveBeenCalledOnce();
+        expect(saveAcceptedSetupSettings).toHaveBeenCalledOnce();
+        expect(setting.currentSettings().syncInternalFiles).toBe(true);
+        expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+
+        releaseSave();
+        await applying;
+
+        expect(setting.currentSettings().syncInternalFiles).toBe(false);
+        const [report] = getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls);
+        expect(report?.[0]).toBe(`Setup turned off ${getConfName("syncInternalFiles")}.`);
+        const reportCallIndex = core.services.API.addLog.mock.calls.findIndex(
+            (call: unknown[]) => typeof call[0] === "string" && call[0].startsWith("Setup turned off ")
+        );
+        expect(reportCallIndex).toBeGreaterThanOrEqual(0);
+        expect(saveAcceptedSetupSettings.mock.invocationCallOrder[0]).toBeLessThan(
+            core.services.API.addLog.mock.invocationCallOrder[reportCallIndex]!
+        );
+    });
+
+    it("does not report a safety-disabled setting when saving accepted setup settings fails", async () => {
+        const { manager, setting, dialogManager, core } = createSetupManager();
+        setting.settings = {
+            ...setting.currentSettings(),
+            isConfigured: false,
+            syncInternalFiles: true,
+        };
+        const failure = new Error("save failed");
+        const saveAcceptedSetupSettings = vi.spyOn(setting, "saveAcceptedSetupSettings").mockRejectedValueOnce(failure);
+        dialogManager.openWithExplicitCancel.mockImplementationOnce(async (dialog) => {
+            expect(dialog).toBe(OutroNewUser);
+            expect(core.rebuilder.scheduleRebuild).not.toHaveBeenCalled();
+            expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+            expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+            return "apply";
+        });
+
+        await expect(
+            manager.onConfirmApplySettingsFromWizard(
+                { ...createLegacyRemoteSetting(), isConfigured: true, syncInternalFiles: true },
+                UserMode.NewUser
+            )
+        ).rejects.toBe(failure);
+
+        expect(dialogManager.openWithExplicitCancel.mock.calls.map(([dialog]) => dialog)).toEqual([OutroNewUser]);
+        expect(core.rebuilder.scheduleRebuild).toHaveBeenCalledOnce();
+        expect(saveAcceptedSetupSettings).toHaveBeenCalledOnce();
+        expect(setting.currentSettings().syncInternalFiles).toBe(true);
+        expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+    });
+
+    it("removes permission to write credentials to settings Markdown when importing an unselected profile", async () => {
+        const { manager, setting, dialogManager } = createSetupManager();
+        const config = {
+            writeCredentialsForSettingSync: true,
+            configPassphraseStore: "LOCALSTORAGE",
+            P2P_DevicePeerName: "Receiver only",
+        } as const;
+        Object.assign(setting.settings, config);
+        await setting.deviceValues.setValue("ls-setting-passphrase", "receiver-configuration-passphrase");
+        const inactive = {
+            id: "inactive",
+            name: "Archive",
+            uri: "sls+https://user:secret@couch.example/?db=archive",
+            isEncrypted: false,
+        };
+        dialogManager.openWithExplicitCancel
+            .mockResolvedValueOnce({
+                remoteConfigurations: { inactive },
+                configPassphraseStore: "",
+                P2P_DevicePeerName: "Sender only",
+            })
+            .mockResolvedValueOnce("compatible-existing-user");
+
+        await manager.onUseSetupURI(UserMode.Unknown);
+
+        expect(setting.currentSettings()).toMatchObject({
+            ...config,
+            writeCredentialsForSettingSync: false,
+            remoteConfigurations: { inactive },
+        });
+        expect(setting.currentSettings().activeConfigurationId).toBe("");
+    });
+
+    it("keeps credentials permission when the same Setup URI supplies no change", async () => {
+        const { manager, setting, dialogManager } = createSetupManager();
+        const current = setting.currentSettings();
+        current.writeCredentialsForSettingSync = true;
+        const inactive = {
+            id: "inactive",
+            name: "Archive",
+            uri: "sls+https://user:secret@couch.example/?db=archive",
+            isEncrypted: false,
+        };
+        current.remoteConfigurations.inactive = inactive;
+        dialogManager.openWithExplicitCancel.mockResolvedValueOnce({ remoteConfigurations: { inactive } });
+
+        await expect(manager.onUseSetupURI(UserMode.Unknown)).resolves.toBe(true);
+
+        expect(setting.currentSettings().writeCredentialsForSettingSync).toBe(true);
+        expect(setting.saveSettingData).not.toHaveBeenCalled();
+        expect(dialogManager.openWithExplicitCancel).toHaveBeenCalledOnce();
+    });
+
+    it("supplies an empty E2EE passphrase for a compatible legacy Setup URI that omits it", async () => {
+        const { manager, setting, dialogManager } = createSetupManager();
+        Object.assign(setting.settings, { isConfigured: true, encrypt: true, passphrase: "receiver-passphrase" });
+        const imported = {
+            ...createLegacyRemoteSetting(),
+            encrypt: true,
+            permitEmptyPassphrase: true,
+        } as Partial<ObsidianLiveSyncSettings>;
+        delete imported.passphrase;
+        dialogManager.openWithExplicitCancel
+            .mockResolvedValueOnce(imported)
+            .mockResolvedValueOnce("compatible-existing-user");
+
+        await manager.onUseSetupURI(UserMode.Unknown);
+
+        expect(setting.currentSettings()).toMatchObject({ encrypt: true, passphrase: "" });
     });
 
     it("applies compatible settings to an already configured device without scheduling Fetch", async () => {
@@ -700,19 +1249,27 @@ describe("SetupManager", () => {
 
     it("does not enable imported settings when the initialisation flag cannot be reserved", async () => {
         const { manager, setting, dialogManager, core } = createSetupManager();
-        setting.settings = { ...setting.currentSettings(), isConfigured: false };
-        const applyExternalSettings = vi.spyOn(setting, "applyExternalSettings");
+        setting.settings = { ...setting.currentSettings(), isConfigured: false, syncInternalFiles: true };
+        const saveAcceptedSetupSettings = vi.spyOn(setting, "saveAcceptedSetupSettings");
         core.rebuilder.scheduleRebuild.mockResolvedValueOnce(false);
-        dialogManager.openWithExplicitCancel.mockResolvedValueOnce(true);
+        dialogManager.openWithExplicitCancel.mockImplementationOnce(async (dialog) => {
+            expect(dialog).toBe(OutroNewUser);
+            expect(core.rebuilder.scheduleRebuild).not.toHaveBeenCalled();
+            expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+            expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+            return "apply";
+        });
 
         await manager.onConfirmApplySettingsFromWizard(
-            { ...createLegacyRemoteSetting(), isConfigured: true },
+            { ...createLegacyRemoteSetting(), isConfigured: true, syncInternalFiles: true },
             UserMode.NewUser
         );
 
         expect(core.rebuilder.scheduleRebuild).toHaveBeenCalledWith(expect.any(Function));
-        expect(applyExternalSettings).not.toHaveBeenCalled();
+        expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
+        expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
         expect(setting.currentSettings().isConfigured).toBe(false);
+        expect(setting.currentSettings().syncInternalFiles).toBe(true);
     });
 
     it("reports cancellation separately when applying settings which require initialisation", async () => {
@@ -952,6 +1509,7 @@ describe("SetupManager", () => {
                 P2P_Enabled: true,
                 P2P_roomID: "team-room",
                 P2P_passphrase: "secret",
+                P2P_DevicePeerName: "This Vault",
                 P2P_relays: "wss://relay.example",
                 P2P_AppID: "self-hosted-livesync",
                 P2P_AutoStart: true,
@@ -960,12 +1518,13 @@ describe("SetupManager", () => {
                 P2P_turnUsername: "",
                 P2P_turnCredential: "",
             })
-            .mockResolvedValueOnce(true);
+            .mockResolvedValueOnce("apply");
 
         await manager.onP2PManualSetup(UserMode.NewUser, setting.currentSettings());
 
         const current = setting.currentSettings();
         expect(current.customChunkSize).toBe(0);
+        expect(current.P2P_DevicePeerName).toBe("This Vault");
         expect(Object.keys(current.remoteConfigurations)).toHaveLength(1);
         expect(current.activeConfigurationId).not.toBe("");
         expect(current.P2P_ActiveRemoteConfigurationId).toBe(current.activeConfigurationId);

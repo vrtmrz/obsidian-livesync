@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-    applySettingsAndFetchOnActivation,
     applySettingsWithScheduledInitialisation,
     type SetupInitialisationScheduler,
 } from "./setupActivationLifecycle";
@@ -35,24 +34,6 @@ describe("setup activation lifecycle", () => {
         await expect(applySettingsWithScheduledInitialisation(scheduler, mode, applySettings)).resolves.toBe(true);
 
         expect(events).toEqual([reservedEvent, "settings-applied"]);
-    });
-
-    it("reserves Fetch when existing settings activate an unconfigured device", async () => {
-        const { applySettings, events, scheduler } = createScheduler();
-
-        await expect(applySettingsAndFetchOnActivation(scheduler, false, true, applySettings)).resolves.toBe(true);
-
-        expect(events).toEqual(["fetch-reserved", "settings-applied"]);
-    });
-
-    it("applies an ordinary configured-device edit without scheduling initialisation", async () => {
-        const { applySettings, events, scheduler } = createScheduler();
-
-        await expect(applySettingsAndFetchOnActivation(scheduler, true, true, applySettings)).resolves.toBe(true);
-
-        expect(events).toEqual(["settings-applied"]);
-        expect(scheduler.scheduleFetch).not.toHaveBeenCalled();
-        expect(scheduler.scheduleRebuild).not.toHaveBeenCalled();
     });
 
     it("does not apply settings when the scheduler cannot reserve its flag", async () => {
