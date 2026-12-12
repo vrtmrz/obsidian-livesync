@@ -356,7 +356,7 @@
         <InfoNote error visible={idDerivationError !== ""}>{idDerivationError}</InfoNote>
     {/if}
 
-    <InputRow label="Encrypt internal file Properties">
+    <InputRow label={translateMessage("Encrypt internal file Properties")}>
         <input
             type="checkbox"
             bind:checked={encryptionSettings.encryptInternalMetadata}
@@ -364,14 +364,17 @@
         />
     </InputRow>
     <InfoNote>
-        This option encrypts file properties used by Hidden File Sync and Customisation Sync.
+        {translateMessage(
+            "This option encrypts file properties used by Hidden File Sync and Customisation Sync."
+        )}
         <br />
-        It applies only to CouchDB and requires End-to-End Encryption, the V2 algorithm, and Property Encryption
-        (Obfuscate Properties). The remote type is selected later in this setup wizard.
+        {translateMessage(
+            "It applies only to CouchDB and requires End-to-End Encryption, the V2 algorithm, and Property Encryption (Obfuscate Properties). The remote type is selected later in this setup wizard."
+        )}
         <br />
-        It protects properties written after the option is enabled; existing properties are not rewritten. A manual remote
-        Rebuild is strongly recommended to protect existing properties. Update every other synchronising device to a compatible
-        version before enabling this option, including devices currently running LiveSync.
+        {translateMessage(
+            "It protects properties written after the option is enabled; existing properties are not rewritten. A manual remote Rebuild is strongly recommended to protect existing properties. Update every other synchronising device to a compatible version before enabling this option, including devices currently running LiveSync."
+        )}
     </InfoNote>
 
     <ExtraItems title={translateMessage("Advanced")}>

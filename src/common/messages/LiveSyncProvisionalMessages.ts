@@ -223,29 +223,6 @@ export const liveSyncProvisionalEnglishMessages = {
     "TURN Key API Token must use Bearer token syntax.": "TURN Key API Token must use Bearer token syntax.",
     "The selected TURN configuration is not supported.": "The selected TURN configuration is not supported.",
 
-    "Setup Complete: Preparing to Fetch from Another Device": "Setup Complete: Preparing to Fetch from Another Device",
-    "The P2P connection has been configured successfully. The initial synchronisation data must now be fetched from an online source device.":
-        "The P2P connection has been configured successfully. The initial synchronisation data must now be fetched from an online source device.",
-    "After restarting, select an online source device for the initial Fetch. The local LiveSync database on this device will be rebuilt from that source. Unsynchronised files in this Vault may conflict with the fetched data.":
-        "After restarting, select an online source device for the initial Fetch. The local LiveSync database on this device will be rebuilt from that source. Unsynchronised files in this Vault may conflict with the fetched data.",
-    "Restart this device, then choose the source device when P2P Rebuild opens.":
-        "Restart this device, then choose the source device when P2P Rebuild opens.",
-    "Restart and Select Source Device": "Restart and Select Source Device",
-    "P2P Status pane": "P2P Status pane",
-    "No central data-storage server is required, but a signalling relay is required for peer discovery. Both devices must be online at the same time. Vault data travels through the encrypted P2P connection, not through the signalling relay. Some features may be limited.":
-        "No central data-storage server is required, but a signalling relay is required for peer discovery. Both devices must be online at the same time. Vault data travels through the encrypted P2P connection, not through the signalling relay. Some features may be limited.",
-    "P2P requires no central data-storage server, but it still uses a signalling relay for peer discovery.":
-        "P2P requires no central data-storage server, but it still uses a signalling relay for peer discovery.",
-    "Signalling relay URLs": "Signalling relay URLs",
-    "Peer discovery uses Nostr-compatible signalling relays.":
-        "Peer discovery uses Nostr-compatible signalling relays.",
-    "Use the project's public signalling relay": "Use the project's public signalling relay",
-    "The project's public signalling relay is a best-effort convenience operated by the project author. It does not store Vault contents, but signalling metadata may be visible to the relay. Availability and log retention are not guaranteed. You can replace it with your own Nostr-compatible relay.":
-        "The project's public signalling relay is a best-effort convenience operated by the project author. It does not store Vault contents, but signalling metadata may be visible to the relay. Availability and log retention are not guaranteed. You can replace it with your own Nostr-compatible relay.",
-    "Learn more about P2P connections": "Learn more about P2P connections",
-    "Learn more about signalling and TURN": "Learn more about signalling and TURN",
-    "WebRTC encrypts data between your devices, including when it passes through TURN. The TURN provider cannot read the transferred data. It can see network addresses and traffic volume.":
-        "WebRTC encrypts data between your devices, including when it passes through TURN. The TURN provider cannot read the transferred data. It can see network addresses and traffic volume.",
     "Connection compatibility": "Connection compatibility",
     "P2P message size": "P2P message size",
     Standard: "Standard",
@@ -273,18 +250,6 @@ export const liveSyncProvisionalEnglishMessages = {
     "Follow whenever this device connects": "Follow whenever this device connects",
     "Include in the P2P synchronisation command": "Include in the P2P synchronisation command",
     "More actions for ${DEVICE}": "More actions for ${DEVICE}",
-    "Use this device's settings": "Use this device's settings",
-    Retry: "Retry",
-    "No Synchronisation Settings Found": "No Synchronisation Settings Found",
-    "The selected remote has no saved synchronisation settings. This is normal for a new remote. Use this device's settings, or cancel if you expected existing settings.":
-        "The selected remote has no saved synchronisation settings. This is normal for a new remote. Use this device's settings, or cancel if you expected existing settings.",
-    "Could Not Read Synchronisation Settings": "Could Not Read Synchronisation Settings",
-    "Could not read the remote's synchronisation settings. Check the connection and credentials, then retry.":
-        "Could not read the remote's synchronisation settings. Check the connection and credentials, then retry.",
-    "Could not read the remote's synchronisation settings. Retry, or continue the overwrite with this device's settings. A working connection is still required.":
-        "Could not read the remote's synchronisation settings. Retry, or continue the overwrite with this device's settings. A working connection is still required.",
-    "Skips checking and applying synchronisation settings from the remote.":
-        "Skips checking and applying synchronisation settings from the remote.",
     "Change CouchDB server setting": "Change CouchDB server setting",
     "Change CouchDB server setting '${SETTING}' to '${VALUE}'?":
         "Change CouchDB server setting '${SETTING}' to '${VALUE}'?",
@@ -401,57 +366,6 @@ export const liveSyncProvisionalEnglishMessages = {
         "Repair failed before the source was removed. Run inspection again before retrying.",
     "Connection settings": "Connection settings",
     "Saved connections": "Saved connections",
-    "ID generation": "ID generation",
-    "Accept unencrypted content": "Accept unencrypted content",
-    "Enabled. Third-party tools can add content without the E2EE passphrase. Anyone with database write access can inject plaintext; content sent by this plug-in remains encrypted.":
-        "Enabled. Third-party tools can add content without the E2EE passphrase. Anyone with database write access can inject plaintext; content sent by this plug-in remains encrypted.",
-    "With this option enabled, third-party tools can add content without the E2EE passphrase. Anyone with database write access can inject plaintext. This affects received content only; content sent by this plug-in remains encrypted.":
-        "With this option enabled, third-party tools can add content without the E2EE passphrase. Anyone with database write access can inject plaintext. This affects received content only; content sent by this plug-in remains encrypted.",
-    "Accepting unencrypted content will be enabled. Third-party tools can add content without the E2EE passphrase. Anyone with database write access can inject plaintext. This affects received content only; content sent by this plug-in remains encrypted.":
-        "Accepting unencrypted content will be enabled. Third-party tools can add content without the E2EE passphrase. Anyone with database write access can inject plaintext. This affects received content only; content sent by this plug-in remains encrypted.",
-    "Keep current configuration": "Keep current configuration",
-    "Set an ID key": "Set an ID key",
-    "Current configuration: a saved ID key is used.": "Current configuration: a saved ID key is used.",
-    "Current configuration: the saved ID key is retained while E2EE is off.":
-        "Current configuration: the saved ID key is retained while E2EE is off.",
-    "Current configuration: no ID key is saved. With E2EE enabled, keeping it uses legacy IDs tied to the E2EE passphrase.":
-        "Current configuration: no ID key is saved. With E2EE enabled, keeping it uses legacy IDs tied to the E2EE passphrase.",
-    "Changing the E2EE passphrase changes IDs generated by the legacy configuration.":
-        "Changing the E2EE passphrase changes IDs generated by the legacy configuration.",
-    "This uses a saved key for new Chunk IDs and obfuscated Metadata document IDs, so changing the E2EE passphrase does not derive a new key automatically.":
-        "This uses a saved key for new Chunk IDs and obfuscated Metadata document IDs, so changing the E2EE passphrase does not derive a new key automatically.",
-    Configured: "Configured",
-    "The saved ID key is configured. Its source cannot be shown again.":
-        "The saved ID key is configured. Its source cannot be shown again.",
-    "Leave this input empty to keep the saved ID key.": "Leave this input empty to keep the saved ID key.",
-    "Generate a random ID key": "Generate a random ID key",
-    "How to set the ID key": "How to set the ID key",
-    "Derive from current E2EE passphrase": "Derive from current E2EE passphrase",
-    "Enter an ID source": "Enter an ID source",
-    "Import an ID recovery code": "Import an ID recovery code",
-    "ID source": "ID source",
-    "ID recovery code": "ID recovery code",
-    "Enter an ID recovery code": "Enter an ID recovery code",
-    "Choose a long, unpredictable source. It is used once and cannot be shown again after saving. A recovery code can be displayed on this device later. This input also accepts a tagged recovery code.":
-        "Choose a long, unpredictable source. It is used once and cannot be shown again after saving. A recovery code can be displayed on this device later. This input also accepts a tagged recovery code.",
-    "Paste a tagged recovery code from an existing device to restore the same ID key.":
-        "Paste a tagged recovery code from an existing device to restore the same ID key.",
-    "For recovery after losing every device, save the recovery code after setup or choose an ID source you can reproduce.":
-        "For recovery after losing every device, save the recovery code after setup or choose an ID source you can reproduce.",
-    "Show current recovery code": "Show current recovery code",
-    "Hide current recovery code": "Hide current recovery code",
-    "Current ID recovery code": "Current ID recovery code",
-    "Copy recovery code": "Copy recovery code",
-    "Recovery code copied.": "Recovery code copied.",
-    "The displayed recovery code belongs to the current key. Reopen this dialogue after saving to copy the replacement key.":
-        "The displayed recovery code belongs to the current key. Reopen this dialogue after saving to copy the replacement key.",
-    "The recovery code could not be copied. Select and copy the visible code instead.":
-        "The recovery code could not be copied. Select and copy the visible code instead.",
-    "The ID key is derived from the current E2EE passphrase and saved separately. Changing that passphrase later does not change the saved ID key. To reduce the risk of guessing that passphrase from known IDs, use a separate, unpredictable ID source instead.":
-        "The ID key is derived from the current E2EE passphrase and saved separately. Changing that passphrase later does not change the saved ID key. To reduce the risk of guessing that passphrase from known IDs, use a separate, unpredictable ID source instead.",
-    "An ID source is required to enable this option.": "An ID source is required to enable this option.",
-    "The ID source or recovery code is invalid. Check it and try again.":
-        "The ID source or recovery code is invalid. Check it and try again.",
     "Read normal-file Metadata and current conflicts locally and in CouchDB, then compare content for suspect groups. Choose original names or pseudonyms before starting.":
         "Read normal-file Metadata and current conflicts locally and in CouchDB, then compare content for suspect groups. Choose original names or pseudonyms before starting.",
     Inspect: "Inspect",
@@ -658,29 +572,6 @@ export const liveSyncProvisionalJapaneseMessages: Partial<Record<LiveSyncProvisi
     "TURN Key API Token must use Bearer token syntax.":
         "TURN キー API トークンは Bearer トークン形式で入力してください。",
     "The selected TURN configuration is not supported.": "選択した TURN 設定には対応していません。",
-    "Setup Complete: Preparing to Fetch from Another Device": "セットアップ完了: 別のデバイスから取得する準備中",
-    "The P2P connection has been configured successfully. The initial synchronisation data must now be fetched from an online source device.":
-        "P2P 接続を設定しました。初回の同期を行うため、オンラインのソースデバイスからデータを取得してください。",
-    "After restarting, select an online source device for the initial Fetch. The local LiveSync database on this device will be rebuilt from that source. Unsynchronised files in this Vault may conflict with the fetched data.":
-        "再起動後、初回取得のソースとなるオンラインデバイスを選択してください。このデバイスのローカル LiveSync データベースは、そのソースから再構築されます。この Vault で未同期のファイルは、取得したデータと競合する可能性があります。",
-    "Restart this device, then choose the source device when P2P Rebuild opens.":
-        "このデバイスを再起動してください。P2P 再構築が開いたら、ソースデバイスを選択します。",
-    "Restart and Select Source Device": "再起動してソースデバイスを選択",
-    "P2P Status pane": "P2P ステータスペイン",
-    "No central data-storage server is required, but a signalling relay is required for peer discovery. Both devices must be online at the same time. Vault data travels through the encrypted P2P connection, not through the signalling relay. Some features may be limited.":
-        "中央データストレージサーバーは不要ですが、ピアの検出にはシグナリングリレーが必要です。両方のデバイスが同時にオンラインである必要があります。Vault のデータは暗号化された P2P 接続を通り、シグナリングリレーを経由しません。一部の機能は制限される場合があります。",
-    "P2P requires no central data-storage server, but it still uses a signalling relay for peer discovery.":
-        "P2P には中央データストレージサーバーは不要ですが、ピアの検出にはシグナリングリレーを使用します。",
-    "Signalling relay URLs": "シグナリングリレー URL",
-    "Peer discovery uses Nostr-compatible signalling relays.":
-        "ピアの検出には Nostr 互換のシグナリングリレーを使用します。",
-    "Use the project's public signalling relay": "プロジェクトの公開シグナリングリレーを使用",
-    "The project's public signalling relay is a best-effort convenience operated by the project author. It does not store Vault contents, but signalling metadata may be visible to the relay. Availability and log retention are not guaranteed. You can replace it with your own Nostr-compatible relay.":
-        "プロジェクトの公開シグナリングリレーは、プロジェクト作者が便宜上、可能な範囲で運用しています。Vault の内容は保存されませんが、シグナリングのメタデータはリレーから見える場合があります。稼働状況やログの保存期間は保証されません。独自の Nostr 互換リレーに変更できます。",
-    "Learn more about P2P connections": "P2P 接続について詳しく見る",
-    "Learn more about signalling and TURN": "シグナリングと TURN について詳しく見る",
-    "WebRTC encrypts data between your devices, including when it passes through TURN. The TURN provider cannot read the transferred data. It can see network addresses and traffic volume.":
-        "TURN を経由する場合も含め、WebRTC はデバイス間のデータを暗号化します。TURN プロバイダーは転送データを読み取れませんが、ネットワークアドレスと通信量を確認できます。",
     "Connection compatibility": "接続互換性",
     "P2P message size": "P2P メッセージサイズ",
     Standard: "標準",
@@ -708,18 +599,6 @@ export const liveSyncProvisionalJapaneseMessages: Partial<Record<LiveSyncProvisi
     "Follow whenever this device connects": "このデバイスが接続するたびに変更を受信",
     "Include in the P2P synchronisation command": "P2P 同期コマンドに含める",
     "More actions for ${DEVICE}": "${DEVICE} のその他の操作",
-    "Use this device's settings": "このデバイスの設定を使用",
-    Retry: "再試行",
-    "No Synchronisation Settings Found": "同期設定が見つかりません",
-    "The selected remote has no saved synchronisation settings. This is normal for a new remote. Use this device's settings, or cancel if you expected existing settings.":
-        "選択したリモートには保存済みの同期設定がありません。新しいリモートでは通常の状態です。このデバイスの設定を使用してください。既存の設定があるはずの場合はキャンセルしてください。",
-    "Could Not Read Synchronisation Settings": "同期設定を読み取れませんでした",
-    "Could not read the remote's synchronisation settings. Check the connection and credentials, then retry.":
-        "リモートの同期設定を読み取れませんでした。接続と認証情報を確認してから、もう一度お試しください。",
-    "Could not read the remote's synchronisation settings. Retry, or continue the overwrite with this device's settings. A working connection is still required.":
-        "リモートの同期設定を読み取れませんでした。再試行するか、このデバイスの設定で上書きを続行してください。続行する場合も、接続が機能している必要があります。",
-    "Skips checking and applying synchronisation settings from the remote.":
-        "リモートの同期設定の確認と適用をスキップします。",
     "Change CouchDB server setting": "CouchDB サーバー設定を変更",
     "Change CouchDB server setting '${SETTING}' to '${VALUE}'?":
         "CouchDB サーバー設定「${SETTING}」を「${VALUE}」に変更しますか？",
@@ -842,51 +721,6 @@ export const liveSyncProvisionalJapaneseMessages: Partial<Record<LiveSyncProvisi
     "Repair Metadata document ID": "メタデータドキュメント ID を修復",
     "Connection settings": "接続設定",
     "Saved connections": "保存済みの接続",
-    "ID generation": "ID の生成",
-    "Keep current configuration": "現在の設定を維持",
-    "Set an ID key": "ID キーを設定",
-    "Current configuration: a saved ID key is used.": "現在の設定: 保存済みの ID キーを使用します。",
-    "Current configuration: the saved ID key is retained while E2EE is off.":
-        "現在の設定: E2EE が無効な間も保存済みの ID キーを保持します。",
-    "Current configuration: no ID key is saved. With E2EE enabled, keeping it uses legacy IDs tied to the E2EE passphrase.":
-        "現在の設定: ID キーは保存されていません。E2EE が有効な場合、現在の設定を維持すると E2EE パスフレーズに紐づく旧形式の ID を使用します。",
-    "Changing the E2EE passphrase changes IDs generated by the legacy configuration.":
-        "旧形式の設定では、E2EE パスフレーズを変更すると生成される ID も変わります。",
-    "This uses a saved key for new Chunk IDs and obfuscated Metadata document IDs, so changing the E2EE passphrase does not derive a new key automatically.":
-        "新しいチャンク ID と難読化されたメタデータドキュメント ID に保存済みのキーを使います。そのため、E2EE パスフレーズを変更しても新しいキーは自動導出されません。",
-    Configured: "設定済み",
-    "The saved ID key is configured. Its source cannot be shown again.":
-        "保存済みの ID キーが設定されています。キーの導出元を再表示することはできません。",
-    "Leave this input empty to keep the saved ID key.":
-        "保存済みの ID キーを維持するには、この欄を空のままにしてください。",
-    "Generate a random ID key": "ランダムな ID キーを生成",
-    "How to set the ID key": "ID キーの設定方法",
-    "Derive from current E2EE passphrase": "現在の E2EE パスフレーズから導出",
-    "Enter an ID source": "ID の導出元を入力",
-    "Import an ID recovery code": "ID 復旧コードをインポート",
-    "ID source": "ID の導出元",
-    "ID recovery code": "ID 復旧コード",
-    "Enter an ID recovery code": "ID 復旧コードを入力",
-    "Choose a long, unpredictable source. It is used once and cannot be shown again after saving. A recovery code can be displayed on this device later. This input also accepts a tagged recovery code.":
-        "長く推測されにくい導出元を指定してください。導出元は一度だけ使用され、保存後は再表示できません。復旧コードは後からこのデバイスで表示できます。この入力欄にはタグ付き復旧コードも指定できます。",
-    "Paste a tagged recovery code from an existing device to restore the same ID key.":
-        "既存のデバイスからタグ付き復旧コードを貼り付けると、同じ ID キーを復元できます。",
-    "For recovery after losing every device, save the recovery code after setup or choose an ID source you can reproduce.":
-        "すべてのデバイスを失った場合に備え、セットアップ後に復旧コードを保存するか、再現可能な ID の導出元を選んでください。",
-    "Show current recovery code": "現在の復旧コードを表示",
-    "Hide current recovery code": "現在の復旧コードを隠す",
-    "Current ID recovery code": "現在の ID 復旧コード",
-    "Copy recovery code": "復旧コードをコピー",
-    "Recovery code copied.": "復旧コードをコピーしました。",
-    "The displayed recovery code belongs to the current key. Reopen this dialogue after saving to copy the replacement key.":
-        "表示中の復旧コードは現在のキーに対応しています。キーを置き換えた場合は、保存後にこのダイアログを開き直して新しい復旧コードをコピーしてください。",
-    "The recovery code could not be copied. Select and copy the visible code instead.":
-        "復旧コードをコピーできませんでした。表示されているコードを選択してコピーしてください。",
-    "The ID key is derived from the current E2EE passphrase and saved separately. Changing that passphrase later does not change the saved ID key. To reduce the risk of guessing that passphrase from known IDs, use a separate, unpredictable ID source instead.":
-        "ID キーは現在の E2EE パスフレーズから導出され、別に保存されます。後からパスフレーズを変更しても、保存済みの ID キーは変わりません。既知の ID からパスフレーズを推測されるリスクを下げるには、別の推測されにくい ID の導出元を使用してください。",
-    "An ID source is required to enable this option.": "このオプションを有効にするには、ID の導出元が必要です。",
-    "The ID source or recovery code is invalid. Check it and try again.":
-        "ID の導出元または復旧コードが無効です。確認してもう一度お試しください。",
     "Read normal-file Metadata and current conflicts locally and in CouchDB, then compare content for suspect groups. Choose original names or pseudonyms before starting.":
         "ローカルと CouchDB の通常ファイルのメタデータおよび現在の競合を読み取り、問題が疑われる項目の内容を比較します。開始前に、元の名前を使うか仮名を使うか選択してください。",
     Inspect: "調査",

@@ -217,14 +217,11 @@ Doctor:
     Yes: 确定
   Dialogue:
     Main: |-
-      您好！配置医生已根据您的要求启动(感谢您)！！遗憾的是,检测到部分配置存在潜在问题。请放心,我们将逐一解决这些问题。
+      配置医生已启动，原因是${activateReason}。检测到以下配置可能有问题，可以逐项检查。
 
-      提前告知您,我们将就以下事项进行确认：
+      ${issues}
 
-      为数据块计算修订版本(此前行为)
-      增强块大小
-
-      我们开始处理吗?
+      现在开始检查吗？
     MainFix: |-
 
       ## ${name}
@@ -428,12 +425,12 @@ JWT Key ID (kid): JWT 密钥 ID（kid）
 JWT Subject (sub): JWT 主体（sub）
 K:
   exp: 实验性
-  long_p2p_sync: "%{title_p2p_sync} (%{exp})"
-  P2P: "%{Peer}-to-%{Peer}"
-  Peer: Peer
+  "long_p2p_sync": "%{title_p2p_sync}"
+  P2P: "%{Peer}与%{Peer}直连"
+  "Peer": "对等设备"
   ScanCustomization: 扫描自定义
-  short_p2p_sync: P2P同步(%{exp})
-  title_p2p_sync: Peer-to-Peer 同步
+  short_p2p_sync: P2P 同步
+  "title_p2p_sync": "点对点同步"
 Keep empty folder: 保留空文件夹
 lang_def: 默认
 lang-de: Deutsche
@@ -589,6 +586,10 @@ moduleLiveSyncMain:
 moduleLocalDatabase:
   logWaitingForReady: 等待就绪...
 moduleLog:
+  syncMode:
+    "configured": "已配置自动同步：${modes}。"
+    "manual": "仅限手动同步。自动同步已关闭。"
+    "periodic": "定时同步"
   pathComponentTooLong: 此路径中包含超过 ${maxBytes} 个 UTF-8 字节的文件或文件夹名。在某些 Android 和 Linux 文件系统上可能无法正常工作。
   showLog: 显示日志
 moduleMigration:
@@ -786,7 +787,7 @@ obsidianLiveSyncSettingTab:
   msgConfigCheckFailed: 配置检查失败。仍要继续吗？
   msgConnectionCheck: --连接检查--
   msgConnectionProxyNote: 如果您在连接检查时遇到问题(即使检查了配置后),请检查您的反向代理配置
-  msgCurrentOrigin: "当前源: {origin}"
+  msgCurrentOrigin: "当前源：${origin}"
   msgDiscardConfirmation: 您真的要丢弃现有的设置和数据库吗？
   msgDone: --完成--
   msgEnableCors: 设置 httpd.enable_cors
@@ -808,7 +809,7 @@ obsidianLiveSyncSettingTab:
 
     如果您遇到任何问题,或对此功能有任何想法,请在 GitHub 上创建 issue。
     感谢您的巨大贡献
-  msgOriginCheck: "源检查: {org}"
+  msgOriginCheck: "源检查：${org}"
   msgRebuildRequired: |-
     需要重建数据库以应用更改。请选择应用更改的方法。
 
@@ -921,7 +922,7 @@ obsidianLiveSyncSettingTab:
   titleSyncSettings: 同步设置
   titleSyncSettingsViaMarkdown: 通过 Markdown 同步设置
   titleUpdateThinning: 更新精简
-  warnCorsOriginUnmatched: ⚠ CORS 源不匹配 {from}->{to}
+  warnCorsOriginUnmatched: ⚠ CORS 源不匹配：${from} → ${to}
   warnNoAdmin: ⚠ 您没有管理员权限
 Of course, we can back up the data before proceeding.: 当然，我们可以先备份数据再继续。
 Off: 关闭
@@ -954,32 +955,15 @@ P2P:
   NoAutoSyncPeers: 未找到自动同步的对等方，请在 %{long_p2p_sync} 面板中设置对等方
   NoKnownPeers: 未检测到对等方，正在等待其他对等方的连接...
   Note:
-    description: >2-
-       This replicator allows us to synchronise our vault with other devices
-      using a peer-to-peer connection. We can        use this to synchronise our
-      vault with our other devices without using a cloud service.
+    "description": |-
+      点对点同步可直接在你的设备之间同步库，无需云服务。此复制器基于 Trystero，通过信令服务器交换连接信息。按设计，信令服务器不会读取或存储库数据。
 
-      This replicator is based on Trystero. It also uses a signaling server to
-      establish a connection between devices. The signaling server is used to
-      exchange connection information between devices. It does (or,should) not
-      know or store any of our data.
+      任何人都可以托管信令服务器，它是一个 Nostr 中继。为方便使用和测试，vrtmrz 提供了一个实验性公共中继。你也可以使用其他中继。
 
-
-      The signaling server can be hosted by anyone. This is just a Nostr relay.
-      For the sake of simplicity and checking the behaviour of the replicator,
-      an instance of the signaling server is hosted by vrtmrz. You can use the
-      experimental server provided by vrtmrz, or you can use any other server.
-
-
-      By the way, even if the signaling server does not store our data, it can
-      see the connection information of some of our devices. Please be aware of
-      this. Also, be cautious when using the server provided by someone else.
-    important_note: The Experimental Implementation of the Peer-to-Peer Replicator.
-    important_note_sub: This feature is still in the experimental stage. Please be
-      aware that this feature may not work as expected. Furthermore, it may have
-      some bugs, security issues, and other issues. Please use this feature at
-      your own risk. Please contribute to the development of this feature.
-    Summary: What is this  feature? (and some important notes, please read once)
+      即使信令服务器不存储库数据，它仍能看到部分设备的连接信息。使用他人提供的服务器时，请留意这一点。
+    "important_note": "点对点复制器"
+    "important_note_sub": "此功能仍处于早期阶段，使用前请务必备份数据。欢迎参与开发。"
+    "Summary": "点对点同步如何工作？（请先阅读以下注意事项）"
   NotEnabled: "%{title_p2p_sync} 未启用，无法建立新连接。"
   P2PReplication: "%{P2P} 复制"
   PaneTitle: "%{long_p2p_sync}"
@@ -1137,23 +1121,17 @@ Replicator:
         Fetch: 重置此设备上的同步
         Unlock: 解锁远程数据库
       Message:
-        _value: >
-          Remote database is locked. This is due to a rebuild on one of the
-          terminals.
+        "_value": |
+          有设备重建了远端数据库，远端现已锁定。为避免损坏数据库，本设备已暂停连接。
 
-          The device is therefore asked to withhold the connection to avoid
-          database corruption.
-
-
-          There are three options that we can do:
-
+          请选择下一步操作：
 
           - %{Replicator.Dialogue.Locked.Action.Fetch}
-            The most preferred and reliable way. This will dispose the local database once, and fetch all from the remote database again, In most case, we can perform this safely. However, it takes some time and should be done in stable network.
+            推荐使用，最为可靠。此操作会丢弃本地数据库，再从远端重新获取全部同步信息。大多数情况下可安全执行，但需要一些时间，请确保网络稳定。
           - %{Replicator.Dialogue.Locked.Action.Unlock}
-            This method can only be used if we are already reliably synchronised by other replication methods. This does not simply mean that we have the same files. If you are not sure, you should avoid it.
+            仅当本设备已通过其他复制方式可靠地完成同步时才可解锁。仅凭两端文件相同无法确认这一点。如不确定，请勿解锁。
           - %{Replicator.Dialogue.Locked.Action.Dismiss}
-              This will cancel the operation. And we will asked again on next request.
+            取消本次操作。下次连接时会再次询问。
         Fetch: 已安排获取全部内容。插件将重启以执行该操作。
         Unlocked: 远程数据库已解锁。请重试该操作。
       Title: 已锁定
@@ -1162,8 +1140,7 @@ Replicator:
     InitialiseFatalError: 没有可用的复制器，这是一个致命错误。
     Pending: 部分文件事件仍在等待处理。复制已取消。
     SomeModuleFailed: 由于某个模块出错，复制已取消。
-    VersionUpFlash: An update has been detected. Please open the Settings dialogue
-      and check the Change Log. Replication has been cancelled.
+    "VersionUpFlash": "远端同步已暂停，等待兼容性检查。请运行“Review why synchronisation is paused”命令，查看原因和可执行的操作。"
 Requires restart of Obsidian: 需要重启 Obsidian
 Requires restart of Obsidian.: "需要重启 Obsidian "
 Rerun Onboarding Wizard: 重新运行引导向导
@@ -1379,7 +1356,7 @@ Setup:
     GuidanceLine2: 你可以在命令面板中运行“将设置复制为新的 Setup URI”命令来生成新的 Setup URI。
     InvalidInfo: Setup URI 无效，请检查后重试。
     LabelPassphrase: Vault 密码短语
-    LabelSetupURI: Setup URI
+    "LabelSetupURI": "配置 URI"
     PlaceholderPassphrase: 输入 Vault 密码短语
     Title: 输入 Setup URI
     ValidInfo: Setup URI 有效，可以使用。
@@ -1780,6 +1757,17 @@ Ui:
       Merge: 合并
       Overwrite: 覆盖
   SetupWizard:
+    OutroExistingUser:
+      "FetchSyncGuidance": |-
+        获取数据会关闭本设备的**自动同步**。
+
+        重启后，请按提示获取数据。等文件出现在库中并检查无误后，再到**同步设置**中选择同步模式或触发条件。
+      "Next": "下一步"
+      "P2PFetchSyncGuidance": |-
+        获取数据会关闭本设备的 **P2P 自动启动和变更通知**。
+
+        重启后，请按提示获取数据。等文件出现在库中并检查无误后，在 **P2P 状态**中测试手动同步，再重新启用自动选项。
+      "RestartConfirmationTitle": "重启前须知"
     ApplySettingsInitialisation:
       ApplyWithoutInitialisation: 不初始化直接应用
       Back: 查看其他应用这些设置的方式
@@ -2061,3 +2049,69 @@ Allow sleep during synchronisation on the desktop: 桌面端同步期间允许�
 Desktop only. Allow sleep on this device even when the general option is disabled.: 仅限桌面端。即使通用选项已禁用，也允许此设备进入睡眠。
 Enable advanced mode: 启用高级模式
 Enable power user mode: 启用专家模式
+"Setup Complete: Preparing to Fetch from Another Device": "设置完成：准备从其他设备获取数据"
+"The P2P connection has been configured successfully. The initial synchronisation data must now be fetched from an online source device.": "P2P 连接已配置完成。接下来需要从一台在线的源设备获取初始同步数据。"
+"After restarting, select an online source device for the initial Fetch. The local LiveSync database on this device will be rebuilt from that source. Unsynchronised files in this Vault may conflict with the fetched data.": "重启后，请选择一台在线设备作为首次获取数据的来源。本设备的 LiveSync 本地数据库将根据源设备的数据重建。库中尚未同步的文件可能与获取的数据冲突。"
+"Restart this device, then choose the source device when P2P Rebuild opens.": "请重启本设备，待 P2P 重建窗口打开后选择源设备。"
+"Restart and Select Source Device": "重启并选择源设备"
+"P2P Status pane": "P2P 状态面板"
+"No central data-storage server is required, but a signalling relay is required for peer discovery. Both devices must be online at the same time. Vault data travels through the encrypted P2P connection, not through the signalling relay. Some features may be limited.": "无需中央存储服务器。两台设备必须同时在线，并通过信令中继发现彼此。库数据通过加密的 P2P 连接传输，不经过信令中继。部分功能可能受限。"
+"P2P requires no central data-storage server, but it still uses a signalling relay for peer discovery.": "P2P 无需中央存储服务器，但仍需通过信令中继发现其他设备。"
+"Signalling relay URLs": "信令中继地址"
+"Peer discovery uses Nostr-compatible signalling relays.": "设备通过兼容 Nostr 的信令中继发现彼此。"
+"Use the project's public signalling relay": "使用项目提供的公共信令中继"
+"The project's public signalling relay is a best-effort convenience operated by the project author. It does not store Vault contents, but signalling metadata may be visible to the relay. Availability and log retention are not guaranteed. You can replace it with your own Nostr-compatible relay.": "项目作者提供公共信令中继，方便设备建立连接。中继不存储库内容，但可能看到信令元数据。服务可用性和日志保留时间均无保证。你也可以改用自己的 Nostr 兼容中继。"
+"Learn more about P2P connections": "了解 P2P 连接"
+"Learn more about signalling and TURN": "了解信令和 TURN"
+"WebRTC encrypts data between your devices, including when it passes through TURN. The TURN provider cannot read the transferred data. It can see network addresses and traffic volume.": "WebRTC 会加密设备之间传输的数据，即使经过 TURN 中继也一样。TURN 服务提供方可以看到网络地址和流量大小，但无法读取传输的内容。"
+"Use this device's settings": "使用本设备的设置"
+"Retry": "重试"
+"No Synchronisation Settings Found": "未找到同步设置"
+"The selected remote has no saved synchronisation settings. This is normal for a new remote. Use this device's settings, or cancel if you expected existing settings.": "所选远端尚未保存同步设置。对于新建的远端，这是正常情况。你可以使用本设备的设置。如果你认为远端已有设置，请取消操作。"
+"Could Not Read Synchronisation Settings": "无法读取同步设置"
+"Could not read the remote's synchronisation settings. Check the connection and credentials, then retry.": "无法读取远端的同步设置。请检查连接和凭据，然后重试。"
+"Could not read the remote's synchronisation settings. Retry, or continue the overwrite with this device's settings. A working connection is still required.": "无法读取远端的同步设置。你可以重试，也可以继续使用本设备的设置覆盖远端设置。覆盖操作仍需能正常连接远端。"
+"Skips checking and applying synchronisation settings from the remote.": "跳过检查和应用远端同步设置的步骤。"
+"ID generation": "ID 生成方式"
+"Accept unencrypted content": "接受未加密的内容"
+"Enabled. Third-party tools can add content without the E2EE passphrase. Anyone with database write access can inject plaintext; content sent by this plug-in remains encrypted.": "已启用。第三方工具无需端到端加密口令即可添加内容。任何拥有数据库写入权限的人都可以写入明文。本插件发送的内容仍会加密。"
+"With this option enabled, third-party tools can add content without the E2EE passphrase. Anyone with database write access can inject plaintext. This affects received content only; content sent by this plug-in remains encrypted.": "启用后，第三方工具无需端到端加密口令即可添加内容。任何拥有数据库写入权限的人都可以写入明文。此设置仅影响接收的内容，本插件发送的内容仍会加密。"
+"Accepting unencrypted content will be enabled. Third-party tools can add content without the E2EE passphrase. Anyone with database write access can inject plaintext. This affects received content only; content sent by this plug-in remains encrypted.": "即将启用“接受未加密的内容”。第三方工具无需端到端加密口令即可添加内容。任何拥有数据库写入权限的人都可以写入明文。此设置仅影响接收的内容，本插件发送的内容仍会加密。"
+"Keep current configuration": "保留当前配置"
+"Set an ID key": "设置 ID 密钥"
+"Current configuration: a saved ID key is used.": "当前配置：使用已保存的 ID 密钥。"
+"Current configuration: the saved ID key is retained while E2EE is off.": "当前配置：端到端加密已关闭，已保存的 ID 密钥仍会保留。"
+"Current configuration: no ID key is saved. With E2EE enabled, keeping it uses legacy IDs tied to the E2EE passphrase.": "当前配置：尚未保存 ID 密钥。启用端到端加密后，保留此配置将继续使用根据加密口令生成的旧版 ID。"
+"Changing the E2EE passphrase changes IDs generated by the legacy configuration.": "在旧版配置下，更改端到端加密口令会改变生成的 ID。"
+"This uses a saved key for new Chunk IDs and obfuscated Metadata document IDs, so changing the E2EE passphrase does not derive a new key automatically.": "新数据块的 ID 和经过混淆的元数据文档 ID 都使用已保存的密钥生成。更改端到端加密口令不会自动派生新密钥。"
+"Configured": "已配置"
+"The saved ID key is configured. Its source cannot be shown again.": "已配置 ID 密钥。无法再次显示生成此密钥的原始输入。"
+"Leave this input empty to keep the saved ID key.": "留空可保留已保存的 ID 密钥。"
+"Generate a random ID key": "生成随机 ID 密钥"
+"How to set the ID key": "选择 ID 密钥的设置方式"
+"Derive from current E2EE passphrase": "从当前端到端加密口令派生"
+"Enter an ID source": "输入 ID 密钥的源文本"
+"Import an ID recovery code": "导入 ID 恢复码"
+"ID source": "ID 密钥的源文本"
+"ID recovery code": "ID 恢复码"
+"Enter an ID recovery code": "输入 ID 恢复码"
+"Choose a long, unpredictable source. It is used once and cannot be shown again after saving. A recovery code can be displayed on this device later. This input also accepts a tagged recovery code.": "请输入一段足够长且难以猜测的源文本。它只用于生成密钥，保存后无法再次查看。之后可在此设备上查看恢复码。此处也接受带标记的恢复码。"
+"Paste a tagged recovery code from an existing device to restore the same ID key.": "粘贴已有设备上带标记的恢复码，即可恢复同一把 ID 密钥。"
+"For recovery after losing every device, save the recovery code after setup or choose an ID source you can reproduce.": "为防止所有设备丢失后无法恢复密钥，请在设置完成后保存恢复码，或选择你能够准确重现的源文本。"
+"Show current recovery code": "显示当前恢复码"
+"Hide current recovery code": "隐藏当前恢复码"
+"Current ID recovery code": "当前 ID 恢复码"
+"Copy recovery code": "复制恢复码"
+"Recovery code copied.": "已复制恢复码。"
+"The displayed recovery code belongs to the current key. Reopen this dialogue after saving to copy the replacement key.": "当前显示的是原密钥的恢复码。保存后请重新打开此对话框，复制新密钥的恢复码。"
+"The recovery code could not be copied. Select and copy the visible code instead.": "无法复制恢复码。请选中显示的恢复码并手动复制。"
+"The ID key is derived from the current E2EE passphrase and saved separately. Changing that passphrase later does not change the saved ID key. To reduce the risk of guessing that passphrase from known IDs, use a separate, unpredictable ID source instead.": "ID 密钥从当前端到端加密口令派生，并单独保存。之后更改口令不会改变已保存的 ID 密钥。为降低他人通过已知 ID 猜出口令的风险，请使用独立且难以猜测的源文本。"
+"An ID source is required to enable this option.": "请先输入生成 ID 密钥所需的源文本，再启用此选项。"
+"The ID source or recovery code is invalid. Check it and try again.": "ID 密钥的源文本或恢复码无效。请检查后重试。"
+"This option encrypts file properties used by Hidden File Sync and Customisation Sync.": "此选项会加密隐藏文件同步和自定义同步所用的文件属性。"
+"It applies only to CouchDB and requires End-to-End Encryption, the V2 algorithm, and Property Encryption (Obfuscate Properties). The remote type is selected later in this setup wizard.": "此选项仅适用于 CouchDB，需要启用端到端加密、使用 V2 算法并开启属性加密（混淆属性）。你可以在向导的后续步骤中选择远端类型。"
+"It protects properties written after the option is enabled; existing properties are not rewritten. A manual remote Rebuild is strongly recommended to protect existing properties. Update every other synchronising device to a compatible version before enabling this option, including devices currently running LiveSync.": "只有启用后写入的属性才会受到保护。强烈建议手动重建远端数据库，以便已有属性也得到加密。启用前，请将其他所有参与同步的设备更新至兼容版本，包括当前正在运行 LiveSync 的设备。"
+"CouchDB only. Version 0 preserves legacy path identity; version 1 uses Unicode NFC. Physical file names stay unchanged. Update every device and stop synchronisation, then Rebuild both databases from a complete authoritative Vault and Fetch on the other devices. Resolve colliding file names first. P2P and Object Storage do not support version 1.": "仅适用于 CouchDB。版本 0 沿用旧版路径标识方式，版本 1 使用 Unicode NFC。磁盘上的文件名保持原样。请先解决文件名冲突，更新所有设备并停止同步。然后以一份完整、可作为基准的库为来源重建本地和远端数据库，再在其他设备上获取数据。P2P 和对象存储不支持版本 1。"
+"Legacy path identity": "旧版路径标识"
+"Path identity mode": "路径标识模式"
+"Unicode NFC path identity": "Unicode NFC 路径标识"
