@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import type { P2PServiceViews } from "@vrtmrz/livesync-commonlib/p2p";
+import { REMOTE_COUCHDB, REMOTE_MINIO } from "@vrtmrz/livesync-commonlib/compat/common/models/setting.const";
 import { createServiceContext } from "@vrtmrz/livesync-commonlib/context";
 import { eventHub, EVENT_REQUEST_OPEN_P2P } from "@/common/events";
 
@@ -125,7 +126,7 @@ describe("useP2PReplicatorUI commands", () => {
         });
     });
 
-    it("retains only the current P2P status command and routes existing open requests to it", async () => {
+    it("opens P2P Status from the command and existing requests without a P2P profile", async () => {
         const commands: Array<{
             id: string;
             callback?: () => void;
@@ -156,7 +157,7 @@ describe("useP2PReplicatorUI commands", () => {
                 },
                 setting: {
                     currentSettings: vi.fn(() => ({
-                        remoteType: "COUCHDB",
+                        remoteType: REMOTE_COUCHDB,
                         remoteConfigurations: {},
                     })),
                 },
@@ -169,22 +170,29 @@ describe("useP2PReplicatorUI commands", () => {
         await initialise?.();
 
         expect(commands.map((command) => command.id)).not.toContain("open-p2p-replicator");
-        expect(commands.map((command) => command.id)).toContain("open-p2p-server-status");
-        expect(commands.find((command) => command.id === "open-p2p-server-status")?.checkCallback?.(true)).toBe(false);
+        const status = commands.find(({ id }) => id === "open-p2p-server-status");
+        expect(status?.checkCallback).toBeUndefined();
+        status?.callback?.();
+        expect(showWindowOnRight).toHaveBeenCalledExactlyOnceWith("p2p-status");
+        expect(host.services.replicator.runFiniteReplicationActivity).not.toHaveBeenCalled();
 
+        showWindowOnRight.mockClear();
         eventHub.emitEvent(EVENT_REQUEST_OPEN_P2P);
-        await vi.waitFor(() => expect(showWindowOnRight).toHaveBeenCalledWith("p2p-status"));
-        expect(showWindow).not.toHaveBeenCalledWith("p2p");
+        await vi.waitFor(() => expect(showWindowOnRight).toHaveBeenCalledExactlyOnceWith("p2p-status"));
+        expect(showWindow).not.toHaveBeenCalled();
     });
 
-    it("shows P2P commands only when a P2P configuration exists and their runtime prerequisites are met", async () => {
+    it.each([
+        { remote: "CouchDB", remoteType: REMOTE_COUCHDB },
+        { remote: "S3", remoteType: REMOTE_MINIO },
+    ])("runs configured P2P targets alongside $remote only when a P2P profile is available", async ({ remoteType }) => {
         const commands: Array<{
             id: string;
             checkCallback?: (checking: boolean) => boolean | void;
         }> = [];
         let initialise: (() => Promise<unknown>) | undefined;
         let settings: Record<string, unknown> = {
-            remoteType: "COUCHDB",
+            remoteType,
             remoteConfigurations: {},
         };
         const runFiniteReplicationActivity = vi.fn(async (task: () => unknown) => await task());
@@ -223,12 +231,8 @@ describe("useP2PReplicatorUI commands", () => {
         useP2PReplicatorUI(host, {} as any, p2p, noopOpenInteractiveReplication);
         await initialise?.();
 
-        for (const commandId of [
-            "open-p2p-server-status",
-            "replicate-now-by-p2p-default-peer",
-            "replicate-now-by-p2p",
-            "p2p-sync-targets",
-        ]) {
+        const transferCommands = ["replicate-now-by-p2p-default-peer", "replicate-now-by-p2p", "p2p-sync-targets"];
+        for (const commandId of transferCommands) {
             expect(commands.find(({ id }) => id === commandId)?.checkCallback?.(true)).toBe(false);
         }
 
@@ -243,18 +247,14 @@ describe("useP2PReplicatorUI commands", () => {
                 },
             },
         };
-        for (const commandId of [
-            "open-p2p-server-status",
-            "replicate-now-by-p2p-default-peer",
-            "replicate-now-by-p2p",
-            "p2p-sync-targets",
-        ]) {
+        for (const commandId of transferCommands) {
             expect(commands.find(({ id }) => id === commandId)?.checkCallback?.(true)).toBe(true);
         }
 
         commands.find(({ id }) => id === "p2p-sync-targets")?.checkCallback?.(false);
         await vi.waitFor(() => expect(synchroniseConfiguredTargets).toHaveBeenCalledOnce());
-        expect(runFiniteReplicationActivity).toHaveBeenCalledWith(expect.any(Function), {
+        expect(settings.remoteType).toBe(remoteType);
+        expect(runFiniteReplicationActivity).toHaveBeenCalledExactlyOnceWith(expect.any(Function), {
             label: "replication",
         });
     });
