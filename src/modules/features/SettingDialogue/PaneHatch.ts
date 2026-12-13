@@ -1257,14 +1257,23 @@ export function paneHatch(this: ObsidianLiveSyncSettingTab, paneEl: HTMLElement,
     });
     void addPanel(paneEl, $msg("Reset")).then((paneEl) => {
         new Setting(paneEl).setName($msg("Back to non-configured")).addButton((button) =>
-            button
-                .setButtonText($msg("Back"))
-                .setDisabled(false)
-                .onClick(async () => {
-                    this.editingSettings.isConfigured = false;
-                    await this.saveAllDirtySettings();
-                    this.services.appLifecycle.askRestart();
-                })
+            button.setButtonText($msg("Back")).onClick(async () => {
+                const answer = await this.services.UI.confirm.askYesNoDialog(
+                    [
+                        $msg(
+                            "Return to setup on the next start? Your saved connection details and local database will be kept."
+                        ),
+                        $msg("Unsaved changes will be discarded."),
+                    ].join("\n\n"),
+                    { defaultOption: "No" }
+                );
+                if (answer !== "yes") return;
+
+                this.resetEditingSettings();
+                this.editingSettings.isConfigured = false;
+                await this.saveSettings(["isConfigured"]);
+                this.services.appLifecycle.askRestart();
+            })
         );
 
         new Setting(paneEl).setName($msg("Delete all customization sync data")).addButton((button) =>

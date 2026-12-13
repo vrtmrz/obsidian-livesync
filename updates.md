@@ -27,6 +27,9 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
     - To stop the plug-in before it opens the database, place `redflag.md` at the Vault root while Obsidian is closed. The log and Report remain available during the emergency stop. The two reset actions in **Maintenance** stay disabled while the local database is closed.
     - **Delete** in **Maintenance** keeps the saved record of the previous local database. If we see a database mismatch warning after restarting Obsidian, synchronisation stays paused.
 
+- **Discard** in **Maintenance** now restarts Obsidian after a single confirmation. It discards pending edits and resets the settings and local database. Vault files and remote data stay in place.
+    - To return to setup while keeping saved settings and the local database, use **Back to non-configured** in **Hatch**. Confirming either action discards unsaved edits.
+
 ## 1.0.54
 
 4th December, 2026

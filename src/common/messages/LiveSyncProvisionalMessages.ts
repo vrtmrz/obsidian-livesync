@@ -455,6 +455,19 @@ export const liveSyncProvisionalEnglishMessages = {
     "Read normal-file Metadata and current conflicts locally and in CouchDB, then compare content for suspect groups. Choose original names or pseudonyms before starting.":
         "Read normal-file Metadata and current conflicts locally and in CouchDB, then compare content for suspect groups. Choose original names or pseudonyms before starting.",
     Inspect: "Inspect",
+    "Return to setup on the next start? Your saved connection details and local database will be kept.":
+        "Return to setup on the next start? Your saved connection details and local database will be kept.",
+    "Unsaved changes will be discarded.": "Unsaved changes will be discarded.",
+    "Obsidian will restart immediately. Your Vault files and the remote database will be kept.":
+        "Obsidian will restart immediately. Your Vault files and the remote database will be kept.",
+    "The new settings could not be saved. The local database was left intact. Synchronisation is paused.":
+        "The new settings could not be saved. The local database was left intact. Synchronisation is paused.",
+    "Settings have been reset, but the local database may still contain data. Obsidian will restart when you close this message.":
+        "Settings have been reset, but the local database may still contain data. Obsidian will restart when you close this message.",
+    "Both reset actions require an open local database.": "Both reset actions require an open local database.",
+    "This leaves your Vault files and settings in place. If you see a database mismatch warning after restarting Obsidian, synchronisation stays paused.":
+        "This leaves your Vault files and settings in place. If you see a database mismatch warning after restarting Obsidian, synchronisation stays paused.",
+    "The local database reset did not complete.": "The local database reset did not complete.",
     "The local database must be open to inspect its integrity or usage. The log and Report are available while it is closed.":
         "The local database must be open to inspect its integrity or usage. The log and Report are available while it is closed.",
     "Inspect database integrity": "Inspect database integrity",

@@ -291,6 +291,11 @@ from the command palette. Its `recentLog` includes recent verbose entries even w
 verbose display is off. The settings entry reads `Unavailable: closed` after the
 database closes.
 
+If you used **Delete** under **Maintenance** to reset the local database, the
+new database is empty and the saved record still identifies the previous one.
+Restarting Obsidian repeats the same check. Choose **Close and stay paused**
+while you [decide which copy to keep](recovery.md#first-choose-the-authoritative-copy).
+
 If you deliberately copied or restored this plug-in's `data.json`, the record
 can refer to another database. If you recognise the local database you intend
 to keep, back up the Vault first. **Use this local database** saves its identity
