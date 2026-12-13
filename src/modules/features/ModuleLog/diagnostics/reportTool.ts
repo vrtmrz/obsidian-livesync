@@ -8,7 +8,8 @@ import { LOG_LEVEL_VERBOSE, Logger } from "@vrtmrz/livesync-commonlib/compat/com
 import { isCloudantURI } from "@vrtmrz/livesync-commonlib/compat/pouchdb/utils_couchdb";
 import { compatGlobal } from "@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions";
 import { manifestVersion, packageVersion } from "@vrtmrz/livesync-commonlib/compat/common/coreEnvVars";
-import type { LiveSyncBaseCore } from "@/LiveSyncBaseCore";
+import type { NecessaryServicesInterfaces } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
+
 function redactObject(obj: Record<string, unknown>, dotted: string, redactedValue = "REDACTED") {
     const keys = dotted.split(".");
     let current = obj;
@@ -25,15 +26,23 @@ function redactObject(obj: Record<string, unknown>, dotted: string, redactedValu
     }
     return obj;
 }
-export async function generateReport(settings: ObsidianLiveSyncSettings, core: LiveSyncBaseCore) {
+/** Format the settings and the host's diagnostic observations for the full Report. */
+export async function generateReport(host: NecessaryServicesInterfaces<"setting" | "vault" | "database", never>) {
+    // Both the comparison and the redacted length must describe the settings before any await.
+    const pluginConfig = JSON.parse(
+        JSON.stringify(host.services.setting.currentSettings())
+    ) as ObsidianLiveSyncSettings;
+    const identitySource = pluginConfig.localDatabaseIdentity;
+    const fileSystem = host.services.vault.isStorageInsensitive() ? "insensitive" : "sensitive";
+    const identityComparison = await host.services.database.compareSavedIdentity();
     let responseConfig: Record<string, unknown> = {};
     const REDACTED = "𝑅𝐸𝐷𝐴𝐶𝑇𝐸𝐷";
-    if (settings.remoteType == REMOTE_COUCHDB) {
+    if (pluginConfig.remoteType == REMOTE_COUCHDB) {
         try {
-            const credential = generateCredentialObject(settings);
-            const customHeaders = parseHeaderValues(settings.couchDB_CustomHeaders);
+            const credential = generateCredentialObject(pluginConfig);
+            const customHeaders = parseHeaderValues(pluginConfig.couchDB_CustomHeaders);
             const r = await requestToCouchDBWithCredentials(
-                settings.couchDB_URI,
+                pluginConfig.couchDB_URI,
                 credential,
                 compatGlobal.origin,
                 undefined,
@@ -56,12 +65,11 @@ export async function generateReport(settings: ObsidianLiveSyncSettings, core: L
                 error: "Requesting information from the remote CouchDB has failed. If you are using IBM Cloudant, this is normal behaviour.",
             };
         }
-    } else if (settings.remoteType == REMOTE_MINIO) {
+    } else if (pluginConfig.remoteType == REMOTE_MINIO) {
         responseConfig = { error: "Object Storage Synchronisation" };
         //
     }
     const defaultKeys = Object.keys(DEFAULT_SETTINGS) as (keyof ObsidianLiveSyncSettings)[];
-    const pluginConfig = JSON.parse(JSON.stringify(settings)) as ObsidianLiveSyncSettings;
     const pluginKeys = Object.keys(pluginConfig);
     for (const key of pluginKeys) {
         if (defaultKeys.includes(key as keyof ObsidianLiveSyncSettings)) continue;
@@ -86,6 +94,11 @@ export async function generateReport(settings: ObsidianLiveSyncSettings, core: L
     pluginConfig.accessKey = REDACTED;
     pluginConfig.secretKey = REDACTED;
     const redact = (source: string) => `${REDACTED}(${source.length} letters)`;
+    if (typeof identitySource !== "string") {
+        delete pluginConfig.localDatabaseIdentity;
+    } else {
+        pluginConfig.localDatabaseIdentity = `${redact(identitySource)} (${identityComparison})`;
+    }
     const toSchemeOnly = (uri: string) => {
         try {
             return `${new URL(uri).protocol}//`;
@@ -131,7 +144,7 @@ export async function generateReport(settings: ObsidianLiveSyncSettings, core: L
     }
     const obsidianInfo = {
         navigator: compatGlobal.navigator.userAgent,
-        fileSystem: core.services.vault.isStorageInsensitive() ? "insensitive" : "sensitive",
+        fileSystem,
     };
     const result = {
         obsidianInfo,

@@ -514,6 +514,29 @@ export const liveSyncProvisionalEnglishMessages = {
     "To:": "To:",
     "Info:": "Info:",
     "To stop the countdown, tap anywhere on the dialogue": "To stop the countdown, tap anywhere on the dialogue",
+    "Local database mismatch detected": "Local database mismatch detected",
+    "Could not verify the local database": "Could not verify the local database",
+    "Could not start the local database": "Could not start the local database",
+    "Close and stay paused": "Close and stay paused",
+    "Restart Obsidian": "Restart Obsidian",
+    "Use this local database": "Use this local database",
+    "We could not match this database to the saved record for this Vault.":
+        "We could not match this database to the saved record for this Vault.",
+    "We could not find a record of which local database this Vault used before.":
+        "We could not find a record of which local database this Vault used before.",
+    "Using this database could apply changes to the wrong version of a note.":
+        "Using this database could apply changes to the wrong version of a note.",
+    "We recommend restarting Obsidian to check the database again.":
+        "We recommend restarting Obsidian to check the database again.",
+    "Self-hosted LiveSync pauses file updates and synchronisation if the local database cannot be verified.":
+        "Self-hosted LiveSync pauses file updates and synchronisation if the local database cannot be verified.",
+    "We recommend restarting Obsidian to try again.": "We recommend restarting Obsidian to try again.",
+    "To see the detailed log first, close this dialogue and run the **Generate full report** command from the command palette.":
+        "To see the detailed log first, close this dialogue and run the **Generate full report** command from the command palette.",
+    "Deliberately copying, editing, or restoring this plug-in's `data.json` can leave a record for a different database. If you know this is the database you intend to keep, back up the Vault, then select **${action}**. This records this database for future checks and restarts Obsidian.":
+        "Deliberately copying, editing, or restoring this plug-in's `data.json` can leave a record for a different database. If you know this is the database you intend to keep, back up the Vault, then select **${action}**. This records this database for future checks and restarts Obsidian.",
+    "The local database does not match the previously used database (${comparison}). Staying paused.":
+        "The local database does not match the previously used database (${comparison}). Staying paused.",
 } as const;
 
 export type LiveSyncProvisionalMessageKey = keyof typeof liveSyncProvisionalEnglishMessages;
