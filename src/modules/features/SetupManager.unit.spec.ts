@@ -2,6 +2,7 @@ import { MemoryValueStore } from "@vrtmrz/value-store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
     DEFAULT_SETTINGS,
+    LOG_LEVEL_NOTICE,
     REMOTE_COUCHDB,
     REMOTE_MINIO,
     REMOTE_P2P,
@@ -19,7 +20,6 @@ import OutroAskUserMode from "./SetupWizard/dialogs/OutroAskUserMode.svelte";
 import OutroExistingUser from "./SetupWizard/dialogs/OutroExistingUser.svelte";
 import OutroNewUser from "./SetupWizard/dialogs/OutroNewUser.svelte";
 import UseSetupURI from "./SetupWizard/dialogs/UseSetupURI.svelte";
-import { getConfName } from "./SettingDialogue/settingConstants";
 
 vi.mock("./SetupWizard/dialogs/Intro.svelte", () => ({ default: {} }));
 vi.mock("./SetupWizard/dialogs/SelectMethodNewUser.svelte", () => ({ default: {} }));
@@ -66,6 +66,13 @@ function createLegacyRemoteSetting(): ObsidianLiveSyncSettings {
         couchDB_PASSWORD: "password",
         couchDB_DBNAME: "vault",
     };
+}
+
+const restoredNotice = "The imported settings have been applied successfully.";
+
+/** Collect the notices in the order in which the wizard presented them. */
+function setupNotices(calls: readonly unknown[][]) {
+    return calls.filter(([, level]) => level === LOG_LEVEL_NOTICE).map(([message]) => message);
 }
 
 /** Return setup-disabled warning messages recorded by the test API log spy. */
@@ -918,6 +925,7 @@ describe("SetupManager", () => {
         expect(saveAcceptedSetupSettings).not.toHaveBeenCalled();
         expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
         expect(core.rebuilder.scheduleFetch).not.toHaveBeenCalled();
+        expect(setupNotices(core.services.API.addLog.mock.calls)).not.toContain(restoredNotice);
     });
 
     it.each([
@@ -961,6 +969,7 @@ describe("SetupManager", () => {
             expect(core.rebuilder.scheduleRebuild).not.toHaveBeenCalled();
             expect(saveAcceptedSetupSettings).toHaveBeenCalledOnce();
             expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+            expect(setupNotices(core.services.API.addLog.mock.calls)).toEqual([restoredNotice]);
             expect(setting.currentSettings().isConfigured).toBe(true);
             expect(setting.currentSettings().couchDB_DBNAME).toBe("vault");
             expect(onSaved).not.toHaveBeenCalled();
@@ -969,6 +978,40 @@ describe("SetupManager", () => {
             expect(setting.currentSettings().couchDB_DBNAME).toBe("vault");
         }
     );
+
+    it.each([true, false])("reports a restore before listing disabled settings (configured: %s)", async (isConfigured) => {
+        const { manager, setting, dialogManager, core } = createSetupManager();
+        Object.assign(setting.settings, {
+            isConfigured,
+            syncInternalFiles: true,
+            usePluginSync: true,
+            writeCredentialsForSettingSync: true,
+        });
+        // Only the connection is supplied. The safety policy turns off all three local settings.
+        dialogManager.openWithExplicitCancel
+            .mockResolvedValueOnce({ couchDB_URI: "http://localhost:5984", couchDB_USER: "user", couchDB_PASSWORD: "secret" })
+            .mockResolvedValueOnce("compatible-existing-user");
+
+        await expect(manager.onUseSetupURI(UserMode.Unknown)).resolves.toBe(true);
+
+        expect(setupNotices(core.services.API.addLog.mock.calls)).toEqual([
+            restoredNotice,
+            "Setup turned off the following settings\n• Hidden file synchronization\n• Enable customization sync\n• Write credentials in the file",
+        ]);
+    });
+
+    it("does not announce a failed restore", async () => {
+        const { manager, setting, dialogManager, core } = createSetupManager();
+        setting.settings.isConfigured = false;
+        vi.spyOn(setting, "saveAcceptedSetupSettings").mockRejectedValueOnce(new Error("save failed"));
+        dialogManager.openWithExplicitCancel
+            .mockResolvedValueOnce(createLegacyRemoteSetting())
+            .mockResolvedValueOnce("compatible-existing-user");
+
+        await expect(manager.onUseSetupURI(UserMode.Unknown)).rejects.toThrow("save failed");
+        expect(setupNotices(core.services.API.addLog.mock.calls)).not.toContain(restoredNotice);
+        expect(getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls)).toHaveLength(0);
+    });
 
     it("can restore an unconfigured Vault which already contains the imported connection", async () => {
         const { manager, setting, dialogManager, core } = createSetupManager();
@@ -1124,7 +1167,8 @@ describe("SetupManager", () => {
 
         expect(setting.currentSettings().syncInternalFiles).toBe(false);
         const [report] = getSetupDisabledSettingsReports(core.services.API.addLog.mock.calls);
-        expect(report?.[0]).toBe(`Setup turned off ${getConfName("syncInternalFiles")}.`);
+        expect(report?.[0]).toBe("Setup turned off the following settings\n• Hidden file synchronization");
+        expect(setupNotices(core.services.API.addLog.mock.calls)).not.toContain(restoredNotice);
         const reportCallIndex = core.services.API.addLog.mock.calls.findIndex(
             (call: unknown[]) => typeof call[0] === "string" && call[0].startsWith("Setup turned off ")
         );
@@ -1199,7 +1243,7 @@ describe("SetupManager", () => {
     });
 
     it("keeps credentials permission when the same Setup URI supplies no change", async () => {
-        const { manager, setting, dialogManager } = createSetupManager();
+        const { manager, setting, dialogManager, core } = createSetupManager();
         const current = setting.currentSettings();
         current.writeCredentialsForSettingSync = true;
         const inactive = {
@@ -1214,6 +1258,7 @@ describe("SetupManager", () => {
         await expect(manager.onUseSetupURI(UserMode.Unknown)).resolves.toBe(true);
 
         expect(setting.currentSettings().writeCredentialsForSettingSync).toBe(true);
+        expect(setupNotices(core.services.API.addLog.mock.calls)).not.toContain(restoredNotice);
         expect(setting.saveSettingData).not.toHaveBeenCalled();
         expect(dialogManager.openWithExplicitCancel).toHaveBeenCalledOnce();
     });

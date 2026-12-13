@@ -18,7 +18,7 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 - The setup wizard opens the selected Fetch or Rebuild confirmation after restart. ([#1407](https://github.com/vrtmrz/obsidian-livesync/issues/1407))
     - When joining an existing remote, we can continue to the Fetch options. When initialising a remote from this Vault, we can review the Rebuild confirmation.
     - If the wizard cannot save the settings, synchronisation stays paused on devices where we had already paused it.
-    - To restore a Setup URI or QR code on a device with compatible synchronisation data, choose **Apply settings only (advanced)**. The wizard saves the settings without scheduling Fetch, Rebuild, or a restart.
+    - To restore a Setup URI or QR code on a device with compatible synchronisation data, choose **Apply settings only (advanced)**. The wizard confirms when it has applied the imported settings and lists any settings it has turned off in a separate notice. It does not schedule Fetch, Rebuild, or a restart.
 
 ### Improved
 

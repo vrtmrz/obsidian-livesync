@@ -317,7 +317,7 @@ describe("paneMaintenance", () => {
         reset.askYesNoDialog.mockResolvedValueOnce("no");
         await reset.discard();
         expect(reset.askYesNoDialog).toHaveBeenCalledExactlyOnceWith(
-            expect.stringMatching(/Unsaved changes will be discarded\.[\s\S]*restart/),
+            expect.stringMatching(/Unsaved changes to settings will be discarded\.[\s\S]*restart/),
             { defaultOption: "No" }
         );
         expect(reset.setSuspended).not.toHaveBeenCalled();

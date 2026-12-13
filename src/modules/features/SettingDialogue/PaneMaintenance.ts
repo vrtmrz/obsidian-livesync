@@ -487,9 +487,9 @@ export function paneMaintenance(
                         const answer = await UI.confirm.askYesNoDialog(
                             [
                                 $msg("obsidianLiveSyncSettingTab.msgDiscardConfirmation"),
-                                $msg("Unsaved changes will be discarded."),
+                                $msg("Unsaved changes to settings will be discarded."),
                                 $msg(
-                                    "Obsidian will restart immediately. Your Vault files and the remote database will be kept."
+                                    "Your Vault files and the remote database will be kept. Obsidian will restart after the reset."
                                 ),
                             ].join("\n\n"),
                             { defaultOption: "No" }

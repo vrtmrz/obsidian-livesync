@@ -9,7 +9,7 @@ import {
 } from "@vrtmrz/livesync-commonlib/compat/pouchdb/localDatabaseIdentity";
 import type { EntryDoc } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
-import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "octagonal-wheels/common/logger";
+import { LOG_LEVEL_INFO, LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "octagonal-wheels/common/logger";
 import { fireAndForget } from "octagonal-wheels/promises";
 import type PouchDB from "pouchdb-core";
 import { $msg } from "@/common/translation";
@@ -43,7 +43,7 @@ async function enterScram(
         await host.services.setting.applyPartial({ suspendFileWatching: true, suspendParseReplicationResult: true }, true);
     } catch (error) {
         // applyPartial has already enabled both switches for this session.
-        log("The suspension settings could not be saved. Staying paused.", LOG_LEVEL_NOTICE);
+        log($msg("Could not save the suspension settings. Staying paused for this session."), LOG_LEVEL_NOTICE);
         log(error, LOG_LEVEL_VERBOSE);
     }
 }
@@ -56,11 +56,11 @@ async function inspectLegacyNode(
 ): Promise<Inspection> {
     const node = await read((pouch) => readNodeId(pouch));
     if (!node) {
-        log("The local database identity could not be confirmed. Staying paused.", LOG_LEVEL_NOTICE);
+        log("The local database identity could not be confirmed. Staying paused.", LOG_LEVEL_INFO);
         return { outcome: "failure" };
     }
     if (node.nodeId === null) {
-        log("The local database has no saved identity to verify against. Staying paused.", LOG_LEVEL_NOTICE);
+        log("The local database has no saved identity to verify against. Staying paused.", LOG_LEVEL_INFO);
         return { outcome: "no-history" };
     }
     return { outcome: "register", encoded: encodeIdentity(observed.name, observed.pouchId) };
@@ -74,12 +74,12 @@ async function inspectSelectedDatabase(
 ): Promise<Inspection> {
     const saved = classifySavedIdentity(savedValue);
     if (saved.state === "malformed") {
-        log("The saved local database identity is malformed. Staying paused.", LOG_LEVEL_NOTICE);
+        log($msg("The saved local database identity is malformed. Staying paused."), LOG_LEVEL_NOTICE);
         return { outcome: "failure" };
     }
     const observed = await read((pouch) => readPouchIdentity(pouch));
     if (!observed) {
-        log("The local database identity could not be confirmed. Staying paused.", LOG_LEVEL_NOTICE);
+        log("The local database identity could not be confirmed. Staying paused.", LOG_LEVEL_INFO);
         return { outcome: "failure" };
     }
     if (saved.state === "absent") return inspectLegacyNode(observed, read, log);
@@ -88,10 +88,10 @@ async function inspectSelectedDatabase(
         return { outcome: "continue" };
     }
     log(
-        $msg("The local database does not match the previously used database (${comparison}). Staying paused.", {
+        $msg("The local database does not match the saved record for this Vault (${comparison}). Staying paused.", {
             comparison,
         }),
-        LOG_LEVEL_NOTICE
+        LOG_LEVEL_INFO
     );
     return { outcome: "mismatch", saved: saved.encoded, observed: encodeIdentity(observed.name, observed.pouchId) };
 }
@@ -112,7 +112,7 @@ async function saveAcceptedIdentity(
     try {
         await host.serviceModules.rebuilder.clearFastFetchCheckpoint();
     } catch (error) {
-        log("The stale initial-fetch checkpoint could not be discarded. Staying paused.", LOG_LEVEL_NOTICE);
+        log($msg("Could not remove the previous Fast Fetch checkpoint. Staying paused."), LOG_LEVEL_NOTICE);
         log(error, LOG_LEVEL_VERBOSE);
         return false;
     }
@@ -121,42 +121,52 @@ async function saveAcceptedIdentity(
         await host.services.setting.savePartialSettings({ localDatabaseIdentity: encoded });
         return true;
     } catch (error) {
-        log("The local database identity could not be saved. Staying paused.", LOG_LEVEL_NOTICE);
+        log($msg("Could not save the local database identity. Staying paused."), LOG_LEVEL_NOTICE);
         log(error, LOG_LEVEL_VERBOSE);
         return false;
     }
 }
 
+/** Describe only what the check established, even when first registration failed. */
+function identityExplanation(reason: Exclude<IdentityDialogueReason, "open-failure">): string {
+    switch (reason) {
+        case "mismatch":
+            return $msg("The local database does not match the saved record for this Vault.");
+        case "no-history":
+            return $msg("We could not find a record of which local database this Vault used before.");
+        case "failure":
+            return $msg("We could not confirm that this is the correct local database for this Vault.");
+    }
+}
+
+/** Give the next action for this failure. Only a readable mismatch can be accepted. */
 function identityDialogueText(reason: IdentityDialogueReason): { title: string; message: string } {
     const pause = $msg(
         "Self-hosted LiveSync pauses file updates and synchronisation if the local database cannot be verified."
     );
-    const report = $msg(
-        "To see the detailed log first, close this dialogue and run the **Generate full report** command from the command palette."
-    );
+    const report = $msg("To see the detailed log, close this dialogue and search for **Generate full report** in the command palette.");
+    const guide = $msg("Please also refer to the troubleshooting guide in the Self-hosted LiveSync repository.");
     if (reason === "open-failure") {
         return {
             title: $msg("Could not start the local database"),
-            message: `${pause}\n\n${$msg("We recommend restarting Obsidian to try again.")} ${report}`,
+            message: `${pause}\n\n${$msg("We recommend restarting Obsidian to try again.")}\n\n${report} ${guide}`,
         };
     }
-    const explanation =
-        reason === "no-history"
-            ? $msg("We could not find a record of which local database this Vault used before.")
-            : $msg("We could not match this database to the saved record for this Vault.");
+    const explanation = identityExplanation(reason);
     const risk = $msg("Using this database could apply changes to the wrong version of a note.");
     const retry = $msg("We recommend restarting Obsidian to check the database again.");
-    const message = `${pause}\n\n${explanation} ${risk}\n\n${retry} ${report}`;
+    const message = `${pause}\n\n${explanation} ${risk}\n\n${retry}`;
     if (reason !== "mismatch") {
-        return { title: $msg("Could not verify the local database"), message };
+        const help = $msg("If the problem persists, stay paused and search for **Generate full report** in the command palette to check the detailed log.");
+        return { title: $msg("Could not verify the local database"), message: `${message}\n\n${help} ${guide}` };
     }
     const adoption = $msg(
-        "Deliberately copying, editing, or restoring this plug-in's `data.json` can leave a record for a different database. If you know this is the database you intend to keep, back up the Vault, then select **${action}**. This records this database for future checks and restarts Obsidian.",
+        "Deliberately copying, editing, or restoring this plug-in's `data.json` can leave a record for a different database. If you know this is the database you intend to keep, back up the Vault, then select **${action}**. This records this database for future checks and restarts Obsidian. After restarting, you may be asked whether to resume file monitoring and apply database changes to your Vault. Resuming these operations requires another restart.",
         { action: $msg("Use this local database") }
     );
     return {
         title: $msg("Local database mismatch detected"),
-        message: `${message}\n\n${adoption}`,
+        message: `${message}\n\n${report} ${guide}\n\n${adoption}`,
     };
 }
 
@@ -187,7 +197,7 @@ export async function reportLocalDatabaseOpenFailure(
 ): Promise<void> {
     if (!isCurrent() || !host.services.setting.currentSettings().isConfigured) return;
     const log = createInstanceLogFunction("SF:LocalDatabaseIdentity", host.services.API);
-    log("Self-hosted LiveSync could not open the local database. Staying paused.", LOG_LEVEL_NOTICE);
+    log("Self-hosted LiveSync could not open the local database. Staying paused.", LOG_LEVEL_INFO);
     log(error, LOG_LEVEL_VERBOSE);
     await enterScram(host, log);
     fireAndForget(openIdentityDialogue(host, "open-failure", isCurrent));

@@ -590,30 +590,45 @@ export class SetupManager extends AbstractModule {
         imported: boolean
     ): Promise<boolean> {
         if (operation === "fetch" || operation === "rebuild") {
-            await this.scheduleInitialisation(operation, () => this.saveConfiguredSetup(prepared));
+            await this.scheduleInitialisation(operation, async () => {
+                const disabled = await this.saveConfiguredSetup(prepared);
+                this.reportDisabledSettings(disabled);
+            });
             return false;
         }
-        if (operation === "restore" && imported && !this.settings.isConfigured) {
-            await this.saveConfiguredSetup(prepared);
-            return true;
+        const restoringImport = operation === "restore" && imported;
+        let disabled: AllBooleanItemKey[];
+        if (restoringImport && !this.settings.isConfigured) {
+            disabled = await this.saveConfiguredSetup(prepared);
+        } else {
+            disabled = disabledSetupSettings(this.settings, prepared);
+            await this.applySetting(prepared.accepted);
         }
-        const disabled = disabledSetupSettings(this.settings, prepared);
-        await this.applySetting(prepared.accepted);
+        if (restoringImport) {
+            this._log($msg("Ui.SetupWizard.ImportedSettingsApplied"), LOG_LEVEL_NOTICE);
+        }
         this.reportDisabledSettings(disabled);
         return true;
     }
 
-    /** Publish the accepted setup and its configured state together after the durable save succeeds. */
-    private async saveConfiguredSetup(prepared: PreparedWizardSettings): Promise<void> {
+    /** Publish the accepted setup after a durable save and return the settings it turned off. */
+    private async saveConfiguredSetup(prepared: PreparedWizardSettings): Promise<AllBooleanItemKey[]> {
         const disabled = disabledSetupSettings(this.settings, prepared);
         await this.services.setting.saveAcceptedSetupSettings({ ...prepared.accepted, isConfigured: true });
-        this.reportDisabledSettings(disabled);
+        return disabled;
     }
 
     /** Logs the setting names that the setup safety filter turned off. */
     private reportDisabledSettings(keys: AllBooleanItemKey[]): void {
         if (!keys.length) return;
-        const confs = keys.map((key) => getConfName(key)).join(", ");
+        const confs = keys
+            .map((key) => {
+                // Hidden file synchronisation has its own label in the settings pane.
+                if (key === "syncInternalFiles") return $msg("obsidianLiveSyncSettingTab.nameHiddenFileSynchronization");
+                return getConfName(key);
+            })
+            .map((name) => `• ${name}`)
+            .join("\n");
         this._log($msg("Ui.SetupWizard.SettingsTurnedOff", { confs }), LOG_LEVEL_NOTICE);
     }
 

@@ -127,13 +127,14 @@ async function fileExists(path: string): Promise<boolean> {
 async function verifySettingsOnlyRestore(
     page: Page,
     dataPath: string,
-    customisationWasEnabled: boolean
+    bothSettingsWereEnabled: boolean
 ): Promise<void> {
-    // An old QR can contain the source Vault's unconfigured state and enabled customisation sync.
+    // An old QR may carry the source Vault's unconfigured state and settings that must start disabled.
     const qr = encodeSettingsToQRCodeData({
         ...DEFAULT_SETTINGS,
         ...connection,
         isConfigured: false,
+        syncInternalFiles: true,
         usePluginSync: true,
     });
     const restoring = page.evaluate(async (qrData) => {
@@ -143,6 +144,7 @@ async function verifySettingsOnlyRestore(
         const { appLifecycle } = core.services;
         const restart = appLifecycle.performRestart;
         const schedule = appLifecycle.scheduleRestart;
+        const syncInternalFilesBefore = core.settings.syncInternalFiles;
         const usePluginSyncBefore = core.settings.usePluginSync;
         let restartRequested = false;
         appLifecycle.performRestart = () => {
@@ -152,6 +154,7 @@ async function verifySettingsOnlyRestore(
         try {
             await setup.decodeQR(qrData);
             return {
+                syncInternalFilesBefore,
                 usePluginSyncBefore,
                 configured: core.settings.isConfigured,
                 restartRequested,
@@ -166,21 +169,28 @@ async function verifySettingsOnlyRestore(
     await page.getByRole("radio", { name: /Apply settings only/ }).check();
     await page.getByRole("button", { name: "Apply the settings", exact: true }).click();
     assert.deepEqual(await restoring, {
-        usePluginSyncBefore: customisationWasEnabled,
+        syncInternalFilesBefore: bothSettingsWereEnabled,
+        usePluginSyncBefore: bothSettingsWereEnabled,
         configured: true,
         restartRequested: false,
         ready: false,
         scanned: false,
     });
 
+    const success = page.locator(".notice").filter({ hasText: /^The imported settings have been applied successfully\.$/u });
+    await success.waitFor({ state: "visible" });
     const notice = page
         .locator(".notice")
         .filter({ hasText: /^(Setup turned off |Ui\.SetupWizard\.SettingsTurnedOff$)/u });
     let noticeText: string | undefined;
-    if (customisationWasEnabled) {
+    if (bothSettingsWereEnabled) {
         await notice.waitFor({ state: "visible" });
         noticeText = (await notice.innerText()).trim();
-        assert.equal(noticeText, "Setup turned off Enable customization sync.");
+        assert.equal(
+            noticeText,
+            "Setup turned off the following settings\n• Hidden file synchronization\n• Enable customization sync"
+        );
+        assert.equal(await success.isVisible(), true, "The success and safety notices should be separate");
         const diagnostics = process.env.E2E_OBSIDIAN_DIAGNOSTICS_DIR;
         if (diagnostics) {
             await mkdir(diagnostics, { recursive: true });
@@ -192,10 +202,13 @@ async function verifySettingsOnlyRestore(
     }
     const saved = JSON.parse(await readFile(dataPath, "utf8"));
     assert.equal(saved.isConfigured, true);
+    assert.equal(saved.syncInternalFiles, false);
     assert.equal(saved.usePluginSync, false);
     console.log(
         JSON.stringify({
-            usePluginSyncBefore: customisationWasEnabled,
+            syncInternalFilesBefore: bothSettingsWereEnabled,
+            syncInternalFilesSaved: saved.syncInternalFiles,
+            usePluginSyncBefore: bothSettingsWereEnabled,
             usePluginSyncSaved: saved.usePluginSync,
             notice: noticeText ?? null,
         })
@@ -229,6 +242,7 @@ async function checkReservation(scenario: Scenario): Promise<void> {
                             isConfigured: false,
                             // Customisation sync needs a device name to stay enabled on start-up.
                             deviceAndVaultName: "notice-fixture-device",
+                            syncInternalFiles: true,
                             usePluginSync: true,
                         },
                     }
@@ -255,6 +269,7 @@ async function checkReservation(scenario: Scenario): Promise<void> {
                         return (
                             core?.settings?.isConfigured === true &&
                             core.settings.couchDB_DBNAME === expectedDatabase &&
+                            core.settings.syncInternalFiles === false &&
                             core.settings.usePluginSync === false
                         );
                     }, connection.couchDB_DBNAME);

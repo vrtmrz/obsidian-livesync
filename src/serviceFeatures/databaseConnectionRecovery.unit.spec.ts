@@ -128,7 +128,7 @@ describe("local database connection recovery", () => {
 
         await expect(callbacks.foreground()).resolves.toBe(false);
         expect(services.API.addLog).toHaveBeenCalledWith(
-            expect.stringContaining("Please restart Obsidian"),
+            expect.stringContaining("Please restart Obsidian to check the database again."),
             expect.anything(),
             expect.anything()
         );

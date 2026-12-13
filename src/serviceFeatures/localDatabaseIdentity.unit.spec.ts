@@ -5,7 +5,7 @@ import { SettingService } from "@vrtmrz/livesync-commonlib/compat/services/base/
 import { createServiceContext } from "@vrtmrz/livesync-commonlib/context";
 import { DEFAULT_SETTINGS, type ObsidianLiveSyncSettings } from "@vrtmrz/livesync-commonlib/settings";
 import { NODEINFO_DOCID } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { LOG_LEVEL_NOTICE } from "octagonal-wheels/common/logger";
+import { LOG_LEVEL_INFO, LOG_LEVEL_NOTICE } from "octagonal-wheels/common/logger";
 import { encodeIdentity, readPouchIdentity } from "@vrtmrz/livesync-commonlib/compat/pouchdb/localDatabaseIdentity";
 import { prepareAcceptedSetupSettings, mergeMarkdownSettings, createMarkdownSettings } from "@vrtmrz/livesync-commonlib/settings";
 import PouchDB from "pouchdb-core";
@@ -242,8 +242,10 @@ describe("localDatabaseIdentity admission", () => {
             expect(save).not.toHaveBeenCalled();
             expect(fixture.setting.settings.localDatabaseIdentity).toBeUndefined();
             expect(pause).toHaveBeenCalledBefore(fixture.askSelectStringDialogue);
+            const notices = fixture.services.API.addLog.mock.calls.filter(([, level]) => level === LOG_LEVEL_NOTICE);
+            expect(notices).toHaveLength(failure === "checkpoint failure" ? 1 : 0);
             expect(fixture.askSelectStringDialogue).toHaveBeenCalledWith(
-                expect.any(String),
+                expect.stringContaining("We could not confirm that this is the correct local database for this Vault."),
                 ["Close and stay paused", "Restart Obsidian"],
                 expect.any(Object)
             );
@@ -266,7 +268,7 @@ describe("localDatabaseIdentity admission", () => {
                 suspendParseReplicationResult: true,
             });
             expect(fixture.services.API.addLog).toHaveBeenCalledWith(
-                expect.stringContaining("suspension settings could not be saved"),
+                expect.stringContaining("Could not save the suspension settings. Staying paused for this session."),
                 LOG_LEVEL_NOTICE,
                 ""
             );
@@ -321,16 +323,20 @@ describe("localDatabaseIdentity admission", () => {
         });
         expect(optionsCall[0]).toContain("pauses file updates and synchronisation");
         expect(optionsCall[0]).toContain("wrong version of a note");
-        expect(optionsCall[0]).toContain("Generate full report");
+        expect(optionsCall[0]).toContain("The local database does not match the saved record for this Vault.");
+        expect(optionsCall[0]).toContain("search for **Generate full report** in the command palette");
+        expect(optionsCall[0]).toContain("troubleshooting guide in the Self-hosted LiveSync repository");
         const paragraphs = optionsCall[0].split("\n\n");
         const adoptionParagraph = paragraphs[paragraphs.length - 1];
         expect(adoptionParagraph).toContain("copying, editing, or restoring this plug-in's `data.json`");
         expect(adoptionParagraph).toContain("can leave a record for a different database");
         expect(adoptionParagraph).toContain("back up the Vault, then select **Use this local database**");
         expect(adoptionParagraph).toContain("records this database for future checks and restarts Obsidian");
+        expect(adoptionParagraph).toContain("resume file monitoring and apply database changes to your Vault");
+        expect(adoptionParagraph).toContain("Resuming these operations requires another restart.");
         expect(fixture.services.API.addLog).toHaveBeenCalledWith(
             expect.stringContaining("DB Name Matched"),
-            LOG_LEVEL_NOTICE,
+            LOG_LEVEL_INFO,
             expect.any(String)
         );
         expect(JSON.stringify(fixture.services.API.addLog.mock.calls)).not.toMatch(/vault-db|pouch-[12]/);
@@ -409,7 +415,7 @@ describe("localDatabaseIdentity admission", () => {
         expect(fixture.askSelectStringDialogue).toHaveBeenCalledOnce();
         expect(fixture.services.API.addLog).toHaveBeenCalledWith(
             expect.stringContaining("No Match"),
-            LOG_LEVEL_NOTICE,
+            LOG_LEVEL_INFO,
             expect.any(String)
         );
     });
@@ -488,6 +494,16 @@ describe("localDatabaseIdentity admission", () => {
             await expect(handler(fixture.services.database.localDatabaseDirect, "ordinary")).resolves.toBe(false);
         }
         expect(fixture.setting.settings.localDatabaseIdentity).toBeUndefined();
+        expect(fixture.askSelectStringDialogue).toHaveBeenCalledWith(
+            expect.stringContaining("We could not confirm that this is the correct local database for this Vault."),
+            ["Close and stay paused", "Restart Obsidian"],
+            expect.any(Object)
+        );
+        expect(fixture.services.API.addLog).toHaveBeenCalledWith(
+            expect.stringContaining("Could not save the local database identity."),
+            LOG_LEVEL_NOTICE,
+            ""
+        );
         await fixture.setting.saveSettingData();
         expect(fixture.setting.lastSavedSetting).not.toHaveProperty("localDatabaseIdentity");
         const reader = createSetting();

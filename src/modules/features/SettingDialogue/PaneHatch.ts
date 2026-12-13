@@ -1264,7 +1264,7 @@ export function paneHatch(this: ObsidianLiveSyncSettingTab, paneEl: HTMLElement,
                         $msg(
                             "Return to setup on the next start? Your saved connection details and local database will be kept."
                         ),
-                        $msg("Unsaved changes will be discarded."),
+                        $msg("Unsaved changes to settings will be discarded."),
                     ].join("\n\n"),
                     { defaultOption: "No" }
                 );
