@@ -4,10 +4,13 @@ import { readFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import type { FilePath } from "@vrtmrz/livesync-commonlib/storage";
+import type { App, FileSystemAdapter } from "obsidian";
 import type { Locator, Page } from "playwright";
+import type ObsidianLiveSyncPlugin from "../../../src/main.ts";
 import { evalObsidianJson } from "../runner/cli.ts";
 import { discoverObsidianCli, requireObsidianBinary } from "../runner/environment.ts";
-import { assertEqual, waitForLocalDatabaseEntry } from "../runner/liveSyncWorkflow.ts";
+import { assertEqual } from "../runner/liveSyncWorkflow.ts";
 import { startObsidianLiveSyncSession, type ObsidianLiveSyncSession } from "../runner/session.ts";
 import {
     acknowledgeDisabledOptionalFeatures,
@@ -46,6 +49,8 @@ type RunnerContext = {
     cliBinary: string;
     activeSessions: Set<ObsidianLiveSyncSession>;
 };
+
+type ObsidianWindow = typeof window & { app: App & { plugins: { plugins: Record<string, ObsidianLiveSyncPlugin> } } };
 
 function sessionEnvironment(port: number): NodeJS.ProcessEnv {
     return { ...process.env, E2E_OBSIDIAN_REMOTE_DEBUGGING_PORT: String(port) };
@@ -152,29 +157,45 @@ async function stopSessions(context: RunnerContext): Promise<void> {
     }
 }
 
-async function writeNote(
-    cliBinary: string,
-    environment: NodeJS.ProcessEnv,
-    path: string,
-    content: string
-): Promise<void> {
-    await evalObsidianJson<unknown>(
-        cliBinary,
-        [
-            "(async()=>{",
-            `const path=${JSON.stringify(path)};`,
-            `const content=${JSON.stringify(content)};`,
-            "const folder=path.split('/').slice(0,-1).join('/');",
-            "if(folder&&!(await app.vault.adapter.exists(folder))) await app.vault.createFolder(folder);",
-            "const existing=app.vault.getAbstractFileByPath(path);",
-            "if(existing) await app.vault.modify(existing,content);",
-            "else await app.vault.create(path,content);",
-            "return JSON.stringify({ok:true});",
-            "})()",
-        ].join(""),
-        environment
+async function waitForNoteInDatabase(page: Page, path: string, timeout: number): Promise<void> {
+    await page.waitForFunction(
+        async (notePath) => {
+            const { core } = (window as ObsidianWindow).app.plugins.plugins["obsidian-livesync"];
+            await core.services.fileProcessing.commitPendingFileEvents();
+            const entry = await core.localDatabase
+                .getDBEntry(notePath as FilePath, undefined, false, true)
+                .catch(() => false as const);
+            return Boolean(entry && "children" in entry && entry.children.length > 0);
+        },
+        path,
+        { polling: 250, timeout }
     );
-    await waitForLocalDatabaseEntry(cliBinary, environment, path);
+}
+
+async function writeNote(port: number, vaultPath: string, path: string, content: string): Promise<void> {
+    // Obsidian CLI can select the other Vault when two isolated sessions are open.
+    await withObsidianPage(port, async (page) => {
+        await page.evaluate(
+            async ({ vaultPath, path, content }) => {
+                const { vault } = (window as ObsidianWindow).app;
+                if ((vault.adapter as FileSystemAdapter).getBasePath() !== vaultPath) {
+                    throw new Error("The Obsidian renderer opened a different Vault.");
+                }
+                const folder = path.split("/").slice(0, -1).join("/");
+                if (folder && !(await vault.adapter.exists(folder))) {
+                    await vault.createFolder(folder);
+                }
+                const existing = vault.getFileByPath(path);
+                if (existing) {
+                    await vault.modify(existing, content);
+                } else {
+                    await vault.create(path, content);
+                }
+            },
+            { vaultPath, path, content }
+        );
+        await waitForNoteInDatabase(page, path, Number(process.env.E2E_OBSIDIAN_LOCAL_DB_TIMEOUT_MS ?? 15000));
+    });
 }
 
 async function waitForPathContent(vault: TemporaryVault, path: string, expected: string): Promise<void> {
@@ -366,6 +387,13 @@ async function fetchFromFirstPeer(
         );
     }
     screenshots.push(await captureGuideDialogue(portB, selectionScreenshot, "P2P Rebuild"));
+    if (selectionScreenshot === "guide-p2p-setup-select-first-device.png") {
+        screenshots.push(
+            await captureObsidianElement(portB, "guide-p2p-setup-available-source.png", (page) =>
+                modalByTitle(page, "P2P Rebuild").locator(".peers-section")
+            )
+        );
+    }
 
     let finished = false;
     const acceptor = acceptConnectionRequests([portA, portB], () => finished, screenshots);
@@ -406,7 +434,8 @@ async function verifyInterruptedFetchRestart(
     const remoteContent = "# P2P recovery source\n\nFetch these exact bytes after confirming the saved choices.\n";
     const localPath = "E2E/p2p/local-only-during-recovery.md";
     const localContent = "# Local recovery note\n\nKeep these exact bytes while restarting the P2P Fetch.\n";
-    await writeNote(context.cliBinary, sessionA.cliEnv, remotePath, remoteContent);
+
+    await writeNote(portA, vaultA.path, remotePath, remoteContent);
 
     await withObsidianPage(portB, async (page) => {
         const before = await page.evaluate(async (path) => {
@@ -805,7 +834,7 @@ async function main(): Promise<void> {
         await resumeCompatibilityReviewIfShown(portA);
         assertEqual(firstState.p2pEnabled, true, "The first device did not enable P2P.");
         assertEqual(firstState.p2pRelays, relay, "The first device did not activate the P2P relay.");
-        await writeNote(context.cliBinary, sessionA.cliEnv, noteFromFirst, firstContent);
+        await writeNote(portA, vaultA.path, noteFromFirst, firstContent);
 
         const generated = await generateSetupURIFromDevice(portA, randomBytes(24).toString("base64url"), captures);
         if (generated.artifact.setupURI === bootstrapArtifact.setupURI) {
@@ -819,9 +848,7 @@ async function main(): Promise<void> {
         screenshots.push(await captureAndStartInitialisation(portB, "existing", captures));
         screenshots.push(...(await confirmFastFetch(portB, captures)));
         await fetchFromFirstPeer(sessionA, portA, portB, screenshots);
-        await waitForLocalDatabaseEntry(context.cliBinary, sessionB.cliEnv, noteFromFirst, {
-            timeoutMs: uiTimeoutMs,
-        });
+        await withObsidianPage(portB, (page) => waitForNoteInDatabase(page, noteFromFirst, uiTimeoutMs));
         const secondState = await finishInitialisation(portB, context.cliBinary, sessionB.cliEnv);
         await resumeCompatibilityReviewIfShown(portB);
         assertEqual(secondState.p2pEnabled, true, "The second device did not enable P2P.");
@@ -842,7 +869,7 @@ async function main(): Promise<void> {
 
         await verifyInterruptedFetchRestart(context, sessionA, sessionB, vaultA, vaultB, screenshots);
 
-        await writeNote(context.cliBinary, sessionB.cliEnv, noteFromSecond, secondContent);
+        await writeNote(portB, vaultB.path, noteFromSecond, secondContent);
         await reconnectP2PStatus(portA);
         await reconnectP2PStatus(portB);
         await waitForDetectedPeer(portA);

@@ -64,7 +64,8 @@ Keep configured-state inference separate from new-Vault initialisation. If an ex
 
 - Keep an unconfigured Vault outside database initialisation, offline scanning, and configured-only checks. Offer setup through the long-lived onboarding Notice, and allow the wizard to be reopened from the Setup pane instead of opening a competing dialogue automatically.
 - For new-device onboarding, reserve Rebuild before enabling and saving the accepted settings.
-- For an unconfigured existing device, reserve Fetch before enabling and saving imported or manually confirmed settings.
+- When an unconfigured device joins an existing remote, reserve Fetch before enabling and saving the accepted settings.
+- When the user chooses **Apply settings only (advanced)** to restore compatible settings, save the settings and mark the device as configured. The restore ends there.
 - Suspend the current runtime after the flag has been written, apply the accepted settings through the scheduler's preparation callback, and request restart only after that callback succeeds.
 - If the flag cannot be written, do not enable the settings. If preparation fails, remove the flag, resume the current runtime, and leave the transition incomplete.
 - Applying compatible settings to an already configured device remains an ordinary edit and does not schedule Fetch automatically.

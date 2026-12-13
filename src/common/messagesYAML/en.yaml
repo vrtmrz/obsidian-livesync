@@ -2341,6 +2341,7 @@ Ui:
             Fetch: Fetch
             Overwrite: Overwrite
     SetupWizard:
+        SettingsTurnedOff: Setup turned off ${confs}.
         ApplySettingsInitialisation:
             ApplyWithoutInitialisation: Apply without Initialisation
             Back: Review another way to apply these settings
