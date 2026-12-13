@@ -981,6 +981,8 @@ Warning! This will have a serious impact on performance. And the logs will not b
 
 Emergency controls to suspend synchronisation processes in order to prevent database corruption. If a critical mismatch or sync error occurs, the plug-in may automatically enter a Scram state and suspend operations.
 
+Change either or both switches, then select **Apply** to save the changes. The plug-in asks once whether to restart Obsidian.
+
 #### Suspend file watching
 
 Setting key: suspendFileWatching

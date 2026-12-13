@@ -181,11 +181,12 @@ export function paneHatch(this: ObsidianLiveSyncSettingTab, paneEl: HTMLElement,
     });
 
     void addPanel(paneEl, $msg("Scram Switches")).then((paneEl) => {
-        new Setting(paneEl).autoWireToggle("suspendFileWatching");
-        this.addOnSaved("suspendFileWatching", () => this.services.appLifecycle.askRestart());
-
-        new Setting(paneEl).autoWireToggle("suspendParseReplicationResult");
-        this.addOnSaved("suspendParseReplicationResult", () => this.services.appLifecycle.askRestart());
+        const switches = ["suspendFileWatching", "suspendParseReplicationResult"] as const;
+        for (const key of switches) {
+            new Setting(paneEl).autoWireToggle(key, { holdValue: true });
+            this.addOnSaved(key, () => this.services.appLifecycle.askRestart());
+        }
+        new Setting(paneEl).addApplyButton([...switches], undefined, { reloadAllSettings: false });
     });
 
     void addPanel(paneEl, $msg("Recovery and Repair")).then((paneEl) => {

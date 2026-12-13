@@ -270,14 +270,15 @@ export class LiveSyncSetting extends Setting {
         });
         return this;
     }
-    addApplyButton(keys: AllSettingItemKey[], text?: string) {
+    /** Save the group. Set reloadAllSettings to false to keep pending edits outside it. */
+    addApplyButton(keys: AllSettingItemKey[], text?: string, options?: { reloadAllSettings?: boolean }) {
         this.addButton((button) => {
             this.applyButtonComponent = button;
             this.watchDirtyKeys = unique([...keys, ...this.watchDirtyKeys]);
             button.setButtonText(text ?? $msg("liveSyncSettings.btnApply"));
             button.onClick(async () => {
                 await LiveSyncSetting.env.saveSettings(keys);
-                LiveSyncSetting.env.reloadAllSettings();
+                if (options?.reloadAllSettings !== false) LiveSyncSetting.env.reloadAllSettings();
             });
             LiveSyncSetting.env.requestUpdate();
         });

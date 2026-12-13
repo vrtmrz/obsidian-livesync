@@ -403,11 +403,11 @@ body {
 }
 
 .sls-item-dirty::before {
-    content: "✏";
+    content: "🖊️";
 }
 
 .sls-item-dirty-help::after {
-    content: " ❓";
+    content: " ℹ️";
 }
 
 .sls-setting .setting-item-control input.sls-item-invalid-value,

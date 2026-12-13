@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 const liveSyncSettingHarness = vi.hoisted(() => ({
     components: [] as unknown[],
     settingElements: [] as unknown[],
+    button: { setButtonText: vi.fn(), onClick: vi.fn<(handler: () => Promise<void>) => void>() },
 }));
 
 vi.mock("@/deps.ts", () => {
@@ -48,6 +49,10 @@ vi.mock("@/deps.ts", () => {
             return this;
         }
         setName(_name: string | DocumentFragment) {
+            return this;
+        }
+        addButton(callback: (button: typeof liveSyncSettingHarness.button) => void) {
+            callback(liveSyncSettingHarness.button);
             return this;
         }
         addText(callback: (component: TextComponent) => void) {
@@ -121,6 +126,7 @@ function wireStringSetting(
         settingComponents: [] as unknown[],
         editingSettings,
         saveSettings,
+        reloadAllSettings: vi.fn(),
         requestUpdate,
     };
     LiveSyncSetting.env = env as never;
@@ -146,6 +152,21 @@ function wireStringSetting(
         onUpdate,
     };
 }
+
+describe("LiveSyncSetting Apply", () => {
+    it.each([
+        { options: undefined, reloads: 1 },
+        { options: { reloadAllSettings: false }, reloads: 0 },
+    ])("saves the selected group with $reloads full reloads", async ({ options, reloads }) => {
+        const { setting, saveSettings } = wireStringSetting("text", { holdValue: true });
+        setting.addApplyButton(["syncOnlyRegEx", "ignoreFiles"], undefined, options);
+        const [apply] = liveSyncSettingHarness.button.onClick.mock.lastCall!;
+        await apply();
+
+        expect(saveSettings).toHaveBeenCalledExactlyOnceWith(["syncOnlyRegEx", "ignoreFiles"]);
+        expect(LiveSyncSetting.env.reloadAllSettings).toHaveBeenCalledTimes(reloads);
+    });
+});
 
 describe("LiveSyncSetting string controls", () => {
     it.each(["text", "textarea"] as const)("wires %s through the shared string commit contract", async (kind) => {
