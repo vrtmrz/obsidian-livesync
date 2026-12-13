@@ -3,6 +3,20 @@ import type { ObsidianLiveSyncSettings } from "@vrtmrz/livesync-commonlib/compat
 import type { NodeServiceContext } from "@/apps/cli/services/NodeServiceContext";
 import type { UseP2PReplicatorResult } from "@vrtmrz/livesync-commonlib/p2p";
 import type { ReplicationSchedulingControl } from "@/serviceFeatures/replicationScheduling";
+import type { StartupScanPolicy } from "@vrtmrz/livesync-commonlib/compat/services/base/ControlService";
+
+/** Scan and snapshot handling chosen by the CLI command. */
+export type CLIStartupDatabaseOptions = Pick<StartupScanPolicy, "ignoreSuspending" | "continueOnFileFailure"> & {
+    readonly discardReplicationResultSnapshotOnReset?: boolean;
+};
+
+/** Vault synchronisation mode owned by the CLI command table. */
+export interface CLIVaultSyncMode {
+    readonly watchFiles: boolean;
+    readonly reflectReplicationResults: boolean;
+    readonly scanOnStartup?: boolean;
+    readonly startupDatabaseOptions: CLIStartupDatabaseOptions;
+}
 
 export type CLICommand =
     | "daemon"

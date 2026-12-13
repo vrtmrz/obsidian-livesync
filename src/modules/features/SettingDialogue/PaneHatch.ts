@@ -25,7 +25,7 @@ import {
 import { HiddenFileSync } from "@/features/HiddenFileSync/CmdHiddenFileSync.ts";
 import { EVENT_REQUEST_SHOW_HISTORY } from "@/modules/features/DocumentHistory/events.ts";
 import type { ObsidianLiveSyncSettingTab } from "./ObsidianLiveSyncSettingTab.ts";
-import type { PageFunctions } from "./SettingPane.ts";
+import { visibleOnly, type PageFunctions } from "./SettingPane.ts";
 import { setButtonDestructiveState } from "./settingComponentStyles.ts";
 import { isNotFoundError } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
 import {
@@ -106,6 +106,17 @@ export function paneHatch(this: ObsidianLiveSyncSettingTab, paneEl: HTMLElement,
                     });
                 })
             );
+        this.createEl(
+            paneEl,
+            "p",
+            {
+                text: $msg(
+                    "The local database must be open to inspect its integrity or usage. The log and Report are available while it is closed."
+                ),
+            },
+            undefined,
+            visibleOnly(() => !this.services.database.isDatabaseReady())
+        );
         new Setting(paneEl)
             .setName($msg("Inspect database integrity"))
             .setDesc(
@@ -170,11 +181,12 @@ export function paneHatch(this: ObsidianLiveSyncSettingTab, paneEl: HTMLElement,
     });
 
     void addPanel(paneEl, $msg("Scram Switches")).then((paneEl) => {
-        new Setting(paneEl).autoWireToggle("suspendFileWatching");
-        this.addOnSaved("suspendFileWatching", () => this.services.appLifecycle.askRestart());
-
-        new Setting(paneEl).autoWireToggle("suspendParseReplicationResult");
-        this.addOnSaved("suspendParseReplicationResult", () => this.services.appLifecycle.askRestart());
+        const switches = ["suspendFileWatching", "suspendParseReplicationResult"] as const;
+        for (const key of switches) {
+            new Setting(paneEl).autoWireToggle(key, { holdValue: true });
+            this.addOnSaved(key, () => this.services.appLifecycle.askRestart());
+        }
+        new Setting(paneEl).addApplyButton([...switches], undefined, { reloadAllSettings: false });
     });
 
     void addPanel(paneEl, $msg("Recovery and Repair")).then((paneEl) => {
@@ -1246,14 +1258,23 @@ export function paneHatch(this: ObsidianLiveSyncSettingTab, paneEl: HTMLElement,
     });
     void addPanel(paneEl, $msg("Reset")).then((paneEl) => {
         new Setting(paneEl).setName($msg("Back to non-configured")).addButton((button) =>
-            button
-                .setButtonText($msg("Back"))
-                .setDisabled(false)
-                .onClick(async () => {
-                    this.editingSettings.isConfigured = false;
-                    await this.saveAllDirtySettings();
-                    this.services.appLifecycle.askRestart();
-                })
+            button.setButtonText($msg("Back")).onClick(async () => {
+                const answer = await this.services.UI.confirm.askYesNoDialog(
+                    [
+                        $msg(
+                            "Return to setup on the next start? Your saved connection details and local database will be kept."
+                        ),
+                        $msg("Unsaved changes to settings will be discarded."),
+                    ].join("\n\n"),
+                    { defaultOption: "No" }
+                );
+                if (answer !== "yes") return;
+
+                this.resetEditingSettings();
+                this.editingSettings.isConfigured = false;
+                await this.saveSettings(["isConfigured"]);
+                this.services.appLifecycle.askRestart();
+            })
         );
 
         new Setting(paneEl).setName($msg("Delete all customization sync data")).addButton((button) =>

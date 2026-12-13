@@ -18,25 +18,29 @@ Existing Modules remain supported application structures. This guidance does not
 For new behaviour:
 
 1. add a handler to an existing Service when that Service already owns the result, priority, and lifecycle;
-2. use a serviceFeature when the work composes several Services, ServiceModules, lifecycle events, commands, or host effects;
+2. use a serviceFeature to provide behaviour for the user through declared Services and ServiceModules;
 3. keep feature-local state in a private context, with functions which receive that context;
-4. use a ServiceModule only when several consumers need the same long-lived operational capability or resource lifetime; and
+4. use a ServiceModule for an operation that no single Service can reasonably provide, even when it has one consumer; and
 5. use a focused class when stable identity, polymorphism, serialised ownership, replacement, `abort()`, `close()`, or `dispose()` is part of the contract.
 
 Do not select `AbstractModule` or `AbstractObsidianModule` merely to obtain convenient access to `LiveSyncBaseCore`, settings, Services, or Obsidian APIs.
 
 ## How the legacy Module layer works
 
-`LiveSyncBaseCore` currently composes the application in this order:
+The unreleased implementation preserves the registration order in `LiveSyncBaseCore`.
 
-1. retain the constructed Service Hub;
-2. construct the `ServiceModules` record;
-3. construct and register built-in and host-supplied Modules;
-4. compose the built-in Commonlib serviceFeatures;
-5. compose host-supplied serviceFeatures;
-6. construct add-ons;
-7. compose the late core serviceFeatures whose handlers must follow host features and add-ons; and
-8. call `onBindFunction()` for each registered Module.
+1. Retain the constructed Service Hub and register Replicator providers.
+2. Construct the host’s `ServiceModules` record, including its replication result processor.
+3. Construct and register built-in and host-supplied Modules.
+4. Call the public `initialiseServiceFeatures()` hook for the shared features and combine its scheduling views with the processor’s recovery view.
+5. Pass the views to the host so that it can register its own features.
+6. Construct and register add-ons.
+7. Call `registerAfterAddOns()` to register replication handlers and then basic commands.
+8. Call `onBindFunction()` for each registered Module.
+
+`prepareSharedFeatures()` takes the declared Services and ServiceModules and the bound initialisation hook. The host adapter can still receive Core for legacy integrations. A failure during host or add-on registration prevents the later handlers and Module bindings from running. This matters because handlers at the same priority run in registration order.
+
+Obsidian, the CLI, and WebApp use a [host extension of Commonlib’s module record](../../src/types.ts) with one [result processor](../../src/serviceModules/replication/createReplicateResultProcessor.ts) per Core. Obsidian borrows its recovery view to register the review command. The [replication serviceFeature](../../src/serviceFeatures/replication/index.ts) connects the same processor to lifecycle events after add-ons. WebPeer composes P2P directly and needs no result processor.
 
 The Module constructor therefore runs before its handler bindings, while the complete Service Hub and ServiceModules already exist. `bindModuleFunctions()` then invokes every `onBindFunction()` and runs `__$checkInstanceBinding()`. That diagnostic compares underscore-prefixed prototype methods with method references found in the source text of `onBindFunction()`.
 
@@ -256,7 +260,7 @@ Before adding or changing application composition, confirm that:
 
 - dependencies are visible in a function, context, or constructor type;
 - mutable state has one named owner;
-- shared state is not promoted to a ServiceModule without multiple consumers;
+- each ServiceModule has a responsibility that extends beyond a single Service;
 - external resources have explicit replacement and disposal semantics;
 - host-specific UI remains outside host-neutral operations;
 - a consumer receives a focused view rather than the complete core;

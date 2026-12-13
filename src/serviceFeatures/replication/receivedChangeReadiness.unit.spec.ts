@@ -3,6 +3,7 @@ import { VERSIONING_DOCID, type EntryDoc } from "@vrtmrz/livesync-commonlib/comp
 import { EVENT_SETTING_SAVED } from "@vrtmrz/livesync-commonlib/compat/events/coreEvents";
 import { describe, expect, it, vi } from "vitest";
 import { EVENT_APPLICATION_READY, eventHub } from "@/common/events";
+import { createReplicateResultProcessor } from "@/serviceModules/replication/createReplicateResultProcessor";
 import { useReplicationFeature } from "./index";
 
 type ParseHandler = (documents: PouchDB.Core.ExistingDocument<EntryDoc>[]) => Promise<boolean>;
@@ -61,14 +62,13 @@ function setup() {
             },
         },
         context,
-        database: { isDatabaseReady: vi.fn(() => true) },
+        database: { isDatabaseReady: vi.fn(() => true), localDatabase },
         databaseEvents: {
             onDatabaseInitialised: { addHandler: vi.fn() },
             onBeforeDatabaseRecovery: { addHandler: vi.fn() },
             onAfterDatabaseRecovery: { addHandler: vi.fn() },
         },
         keyValueDB: { kvDB: keyValueDB },
-        localDatabase,
         path: { getPath: vi.fn((entry: { path: string }) => entry.path) },
         replication: {
             databaseQueueCount: { value: 0 },
@@ -97,26 +97,22 @@ function setup() {
         },
         setting: { currentSettings: vi.fn(() => settings) },
         tweakValue: {},
+        UI: { confirm: {} },
         vault: {
             isFileSizeTooLarge: vi.fn(() => false),
             isTargetFile: vi.fn(async () => true),
             isValidPath: vi.fn(() => true),
         },
     };
-    const core = {
-        confirm: {},
-        get localDatabase() {
-            return localDatabase;
-        },
+    const serviceModules = {
+        storageAccess: { isExists: vi.fn(async () => false) },
+        fileHandler: { inspectCurrentFileProvenance: vi.fn(async () => false) },
         rebuilder: {},
-        services,
-        serviceModules: {
-            storageAccess: { isExists: vi.fn(async () => false) },
-            fileHandler: { inspectCurrentFileProvenance: vi.fn(async () => false) },
-        },
     };
+    const processor = createReplicateResultProcessor({ services, serviceModules } as never);
+    const host = { services, serviceModules: { ...serviceModules, replicateResultProcessor: processor } };
 
-    useReplicationFeature(core as never);
+    useReplicationFeature(host as never);
 
     return {
         context,

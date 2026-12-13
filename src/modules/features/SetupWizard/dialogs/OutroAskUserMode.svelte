@@ -1,6 +1,5 @@
 <script lang="ts">
     import DialogHeader from "@/modules/services/LiveSyncUI/components/DialogHeader.svelte";
-    import Guidance from "@/modules/services/LiveSyncUI/components/Guidance.svelte";
     import Decision from "@/modules/services/LiveSyncUI/components/Decision.svelte";
     import Question from "@/modules/services/LiveSyncUI/components/Question.svelte";
     import Option from "@/modules/services/LiveSyncUI/components/Option.svelte";
@@ -42,13 +41,6 @@
 </script>
 
 <DialogHeader title={translateMessage("Mostly Complete: Decision Required")} />
-<Guidance>
-    {translateMessage("The connection to the server has been configured successfully. As the next step,")} <strong
-        >{translateMessage(
-            "the local database, that is to say the synchronisation information, must be reconstituted."
-        )}</strong
-    >
-</Guidance>
 <Instruction>
     <Question>{translateMessage("Please select your situation.")}</Question>
     <Option

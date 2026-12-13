@@ -1,6 +1,14 @@
 import { promiseWithResolvers } from "octagonal-wheels/promises";
 import { describe, expect, it, vi } from "vitest";
-import { ObsidianReplicatorService, shouldAllowSleepDuringSynchronisation } from "./ObsidianServices";
+import { REMOTE_COUCHDB, REMOTE_MINIO, REMOTE_P2P } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type { ReflectionTarget } from "@vrtmrz/livesync-commonlib/replication";
+import type { StartupScanPolicy } from "@vrtmrz/livesync-commonlib/compat/services/base/ControlService";
+import {
+    ObsidianControlService,
+    ObsidianReplicationService,
+    ObsidianReplicatorService,
+    shouldAllowSleepDuringSynchronisation,
+} from "./ObsidianServices";
 
 function handler() {
     return { addHandler: vi.fn() };
@@ -98,4 +106,109 @@ describe("ObsidianReplicatorService", () => {
 
         expect(runWithWakeLock).not.toHaveBeenCalled();
     });
+});
+
+describe("Obsidian start-up scan", () => {
+    const target = { documentId: "pending.md", revision: "1-pending" } as ReflectionTarget;
+    const failure = new Error("Content unavailable");
+
+    function createControl(initialiseDatabase: ReturnType<typeof vi.fn>, onFileReflectionFailed = vi.fn()) {
+        const settings = { strictContentCheckOnStartup: false };
+        const control = new ObsidianControlService(
+            {} as never,
+            {
+                appLifecycleService: { onLoaded: handler() },
+                settingService: { currentSettings: () => settings },
+                APIService: { addLog: vi.fn() },
+                databaseEventService: { initialiseDatabase },
+                replicationService: { onFileReflectionFailed },
+            } as never
+        );
+        return { control, settings };
+    }
+
+    it("reads the current content-check setting each time the scan is prepared", async () => {
+        const initialiseDatabase = vi.fn(async () => true);
+        const { control, settings } = createControl(initialiseDatabase);
+        for (const strict of [false, true]) {
+            settings.strictContentCheckOnStartup = strict;
+            await control.prepareDatabaseForStartup();
+            expect(initialiseDatabase).toHaveBeenLastCalledWith(false, false, false, true, {
+                strictContentCheck: strict,
+                onReflectionFailed: expect.any(Function),
+            });
+        }
+    });
+
+    it.each(["accepted", "declined", "rejected"] as const)("awaits failure registration when %s", async (outcome) => {
+        const registered = promiseWithResolvers<boolean>();
+        const onFileReflectionFailed = vi.fn(() => registered.promise);
+        const initialiseDatabase = vi.fn(async (_show, _reopen, _ignore, _continue, options: StartupScanPolicy) => {
+            await options.onReflectionFailed!(target, failure);
+            return "completed-with-file-failures";
+        });
+        const { control } = createControl(initialiseDatabase, onFileReflectionFailed);
+        const completed = vi.fn();
+        const preparation = control.prepareDatabaseForStartup().then(completed);
+        await vi.waitFor(() => expect(onFileReflectionFailed).toHaveBeenCalledExactlyOnceWith(target, failure));
+        expect(completed).not.toHaveBeenCalled();
+        if (outcome === "rejected") {
+            const error = new Error("Registration failed");
+            const rejection = expect(preparation).rejects.toBe(error);
+            registered.reject(error);
+            await rejection;
+            expect(completed).not.toHaveBeenCalled();
+            return;
+        }
+        registered.resolve(outcome === "accepted");
+        await preparation;
+        expect(completed).toHaveBeenCalledExactlyOnceWith("completed-with-file-failures");
+    });
+});
+
+describe("Obsidian reflection recovery", () => {
+    it.each([
+        [1, REMOTE_COUCHDB, true, false, false],
+        [0, REMOTE_COUCHDB, true, true, true],
+        [0, REMOTE_COUCHDB, false, true, false],
+        [0, REMOTE_MINIO, true, true, false],
+        [0, REMOTE_P2P, true, true, false],
+    ] as const)(
+        "checks the age limit %s, remote %s, and online reads %s",
+        (limit, remoteType, online, local, remote) => {
+            const current = {
+                maxMTimeForReflectEvents: limit,
+                remoteType,
+                readChunksOnline: online,
+            };
+            const replication = new ObsidianReplicationService(
+                { events: {} } as never,
+                {
+                    APIService: { addLog: vi.fn() },
+                    appLifecycleService: { getUnresolvedMessages: handler() },
+                    settingService: {
+                        currentSettings: () => current,
+                    },
+                } as never
+            );
+            const policy = replication.reflectionRecovery;
+            expect(policy).not.toBe(replication);
+            expect(replication.reflectionRecovery).toBe(policy);
+            expect(policy.canRetainFailedReflection()).toBe(local);
+            expect(policy.canRetryResource("local-database")).toBe(local);
+            expect(policy.canRetryResource("remote")).toBe(remote);
+
+            current.maxMTimeForReflectEvents = 0;
+            current.readChunksOnline = true;
+            expect(policy.canRetainFailedReflection()).toBe(true);
+            expect(policy.canRetryResource("local-database")).toBe(true);
+            expect(policy.canRetryResource("remote")).toBe(remoteType === REMOTE_COUCHDB);
+
+            current.maxMTimeForReflectEvents = 1;
+            expect(policy.canRetainFailedReflection()).toBe(false);
+            expect(policy.canRetryResource("local-database")).toBe(false);
+            expect(policy.canRetryResource("remote")).toBe(false);
+            expect(replication.reflectionRecovery).toBe(policy);
+        }
+    );
 });

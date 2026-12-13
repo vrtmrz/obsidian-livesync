@@ -22,24 +22,17 @@ import type { InjectableServiceHub } from "@vrtmrz/livesync-commonlib/compat/ser
 import { AbstractModule } from "./modules/AbstractModule";
 import { ModuleResolvingMismatchedTweaks } from "./modules/coreFeatures/ModuleResolveMismatchedTweaks";
 import { ModuleLiveSyncMain } from "./modules/main/ModuleLiveSyncMain";
-import type { ServiceModules } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
+import type { ServiceModules } from "@/types";
 import type { Constructor } from "@vrtmrz/livesync-commonlib/compat/common/utils.type";
 import { createCentralReplicatorProviderDefinitions } from "./common/core/replication/providers";
 import {
-    composeCoreFeatures,
+    prepareSharedFeatures,
     initialiseSharedCoreFeatures,
     type HostFeatureInitialiser,
 } from "./serviceFeatures/coreFeatures";
 import type { ReplicationSchedulingViews } from "./serviceFeatures/replicationScheduling";
 
 export type { LiveSyncCoreFeatureViews } from "./serviceFeatures/coreFeatures";
-
-export interface StartupDatabaseOptions {
-    readonly discardReplicationResultSnapshotOnReset?: boolean;
-    readonly ignoreSuspending?: boolean;
-    readonly continueOnFileFailure?: boolean;
-    readonly recoverFileReflectionFailures?: boolean;
-}
 
 type CompatibilityReplicatorView = ReplicatorInstance & Partial<LiveSyncAbstractReplicator>;
 
@@ -81,19 +74,19 @@ export class LiveSyncBaseCore<
         ) => ServiceModules,
         extraModuleInitialiser: (core: LiveSyncBaseCore<T, TCommands>) => AbstractModule[],
         addOnsInitialiser: (core: LiveSyncBaseCore<T, TCommands>) => TCommands[],
-        featuresInitialiser: HostFeatureInitialiser<LiveSyncBaseCore<T, TCommands>>,
-        readonly startupDatabaseOptions: StartupDatabaseOptions = {}
+        featuresInitialiser: HostFeatureInitialiser<LiveSyncBaseCore<T, TCommands>>
     ) {
         this._services = serviceHub;
         this.registerReplicatorProviders();
         this._serviceModules = serviceModuleInitialiser(this, serviceHub);
         const extraModules = extraModuleInitialiser(this);
         this.registerModules(extraModules);
-        composeCoreFeatures(this, featuresInitialiser, () => {
-            for (const addOn of addOnsInitialiser(this)) {
-                this._registerAddOn(addOn);
-            }
-        });
+        const shared = prepareSharedFeatures(this.featureHost, this.initialiseServiceFeatures.bind(this));
+        featuresInitialiser(this, shared.views);
+        for (const addOn of addOnsInitialiser(this)) {
+            this._registerAddOn(addOn);
+        }
+        shared.registerAfterAddOns();
         this.bindModuleFunctions();
     }
     /**
@@ -279,15 +272,13 @@ export class LiveSyncBaseCore<
         return this.serviceModules.rebuilder;
     }
 
-    // private initialiseServices<T extends ServiceContext>(serviceHub: InjectableServiceHub<T>) {
-    //     this._services = serviceHub;
-    // }
-    /**
-     * Initialise ServiceFeatures.
-     * (Please refer `serviceFeatures` for more details)
-     */
+    private get featureHost() {
+        return { services: this.services, serviceModules: this.serviceModules };
+    }
+
+    /** Register the shared features before the host contributes its own. */
     initialiseServiceFeatures(): ReplicationSchedulingViews {
-        return initialiseSharedCoreFeatures(this);
+        return initialiseSharedCoreFeatures(this.featureHost);
     }
 }
 

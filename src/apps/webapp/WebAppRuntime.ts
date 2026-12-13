@@ -18,6 +18,7 @@ import {
     useOfflineScanner,
 } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/offlineScanner";
 import { useRedFlagFeatures } from "@/serviceFeatures/redFlag";
+import { registerDatabaseOpenAfterSettings } from "@/serviceFeatures/startupDatabase";
 import { useCheckRemoteSize } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/checkRemoteSize";
 import { useRemoteConfiguration } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/remoteConfig";
 import { useP2PReplicatorFeature } from "@vrtmrz/livesync-commonlib/compat/replication/trystero/useP2PReplicatorFeature";
@@ -254,6 +255,7 @@ export class WebAppRuntime {
                     services: core.services,
                     p2p: this.p2p,
                 };
+                registerDatabaseOpenAfterSettings(core);
             }
         );
 

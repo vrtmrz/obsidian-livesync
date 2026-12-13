@@ -37,6 +37,12 @@ import type { PendingStorageEventStore } from "@vrtmrz/livesync-commonlib/compat
 export class ObsidianServiceHub extends InjectableServiceHub<ObsidianServiceContext> {
     readonly pendingEventStore: PendingStorageEventStore;
 
+    /** Keep the concrete activity owner available when composing Obsidian's service modules. */
+    declare protected readonly _replicator: ObsidianReplicatorService;
+    override get replicator(): ObsidianReplicatorService {
+        return this._replicator;
+    }
+
     constructor(plugin: ObsidianLiveSyncPlugin) {
         const notices = new KeyedNoticeManager();
         const noticeGroups = new ObsidianNoticeGroupManager();
@@ -78,13 +84,6 @@ export class ObsidianServiceHub extends InjectableServiceHub<ObsidianServiceCont
             noticeGroups.dispose();
             return true;
         });
-        const database = new ObsidianDatabaseService(context, {
-            pouchDB: PouchDB,
-            path: path,
-            vault: vault,
-            setting: setting,
-            API: API,
-        });
         const keyValueDB = new ObsidianKeyValueDBService(context, {
             openKeyValueDatabase: OpenKeyValueDatabase,
             appLifecycle: appLifecycle,
@@ -98,6 +97,15 @@ export class ObsidianServiceHub extends InjectableServiceHub<ObsidianServiceCont
             databaseEventService: databaseEvents,
             activityRunner: screenWakeLock,
             isMobile: () => API.isMobile(),
+        });
+        const database = new ObsidianDatabaseService(context, {
+            pouchDB: PouchDB,
+            path: path,
+            vault: vault,
+            setting: setting,
+            API: API,
+            databaseEvents: databaseEvents,
+            replicator: replicator,
         });
         const replication = new ObsidianReplicationService(context, {
             APIService: API,
@@ -115,6 +123,8 @@ export class ObsidianServiceHub extends InjectableServiceHub<ObsidianServiceCont
             settingService: setting,
             APIService: API,
             replicatorService: replicator,
+            databaseEventService: databaseEvents,
+            replicationService: replication,
         });
         const ui = new ObsidianUIService(context, {
             appLifecycle,

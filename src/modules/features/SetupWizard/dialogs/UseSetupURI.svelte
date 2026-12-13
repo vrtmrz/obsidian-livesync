@@ -9,7 +9,7 @@
     import Password from "@/modules/services/LiveSyncUI/components/Password.svelte";
 
     import { onMount } from "svelte";
-    import { decodeSettingsFromSetupURI } from "@vrtmrz/livesync-commonlib/compat/API/processSetting";
+    import { decodeSetupURISettingsInput } from "@vrtmrz/livesync-commonlib/setup-uri";
     import type { GuestDialogProps } from "@/modules/services/LiveSyncUI/svelteDialog";
     import { TYPE_CANCELLED, type UseSetupURIResultType } from "./setupDialogTypes";
     import { $msg as translateMessage } from "@/common/translation";
@@ -38,7 +38,7 @@
             return;
         }
         try {
-            const newConf = await decodeSettingsFromSetupURI(setupURI.trim(), passphrase);
+            const newConf = await decodeSetupURISettingsInput(setupURI.trim(), passphrase);
             if (!newConf) throw new Error("Invalid Setup URI settings");
             setResult(newConf);
             // Logger("Settings imported successfully", LOG_LEVEL_NOTICE);

@@ -128,15 +128,6 @@ export class ModuleObsidianEvents extends AbstractObsidianModule {
 
     watchOnline(event: Event) {
         this.services.context.recordNetworkState(event.type === "online");
-        scheduleTask("watch-online", 500, () => fireAndForget(() => this.watchOnlineAsync()));
-    }
-    async watchOnlineAsync() {
-        // If some files were failed to retrieve, scan files again.
-        // TODO:FIXME AT V0.17.31, this logic has been disabled.
-        if (compatGlobal.navigator.onLine && this.localDatabase.needScanning) {
-            this.localDatabase.needScanning = false;
-            await this.services.vault.scanVault();
-        }
     }
 
     watchWorkspaceOpen(file: TFile | null) {

@@ -43,13 +43,8 @@ export type ReflectionSnapshot = {
     recoveryAttempts?: Pick<RecoveryAttempt, "documentId" | "revision" | "kind">[];
 };
 
-interface ReflectionRecoveryStateContext {
-    canRetainFailures(): boolean;
-    canRetryResource(resource: RecoveryResource): boolean;
-    isApplicationReady(): boolean;
-    isWaitingForReset(): boolean;
-    onListenerError(error: unknown): void;
-}
+/** Named admission intent for retaining a failure. */
+export type ReflectionAdmission = "new-or-existing" | "existing-only";
 
 export interface ReflectionTargetScope {
     /** Check at operation boundaries; this does not cancel an already started write. */
@@ -61,7 +56,12 @@ export interface ReflectionTargetScope {
 export interface ReflectionApplicationScope extends ReflectionTargetScope {
     readonly source: PendingReflectionRecord["source"];
     observeRevision(revision: string): void;
-    retainFailure(failure: ContentReadFailure, currentRevision?: string): PendingReflectionRecord | undefined;
+    /** The processor decides whether a new target may be added at the time of this failure. */
+    retainFailure(
+        failure: ContentReadFailure,
+        admission: ReflectionAdmission,
+        currentRevision?: string
+    ): PendingReflectionRecord | undefined;
 }
 
 type FailureObservation = {
@@ -166,7 +166,7 @@ function targetScope(isCurrent: () => boolean): ReflectionTargetScope {
 }
 
 /** Owns pending reflection records, retry allowances, scopes, and snapshot restoration. */
-export class ReflectionRecoveryState {
+export class PendingReflectionRegistry {
     private readonly pending = new Map<string, MutablePendingReflection>();
     private readonly attempts = new Map<string, MutableRecoveryAttempt>();
     private readonly listeners = new Set<() => void>();
@@ -176,7 +176,7 @@ export class ReflectionRecoveryState {
     private changeVersion = 0;
     private stopped = false;
 
-    constructor(private readonly context: ReflectionRecoveryStateContext) {}
+    constructor(private readonly reportListenerError: (error: unknown) => void) {}
 
     get version() {
         return this.changeVersion;
@@ -214,11 +214,12 @@ export class ReflectionRecoveryState {
     /** Advance the observed change version and notify listeners without persisting a snapshot. */
     notifyChanged(): void {
         this.changeVersion++;
+        // Keep the original listener in the set so repeated subscriptions remain idempotent.
         for (const listener of this.listeners) {
             try {
                 listener();
             } catch (error) {
-                this.context.onListenerError(error);
+                this.reportListenerError(error);
             }
         }
     }
@@ -257,20 +258,14 @@ export class ReflectionRecoveryState {
             observeRevision: (revision) => {
                 observation.currentRevision = revision;
             },
-            retainFailure: (failure, currentRevision = observation.currentRevision) =>
-                this.retainFailure(failure, source, { ...observation, currentRevision }),
+            retainFailure: (failure, admission, currentRevision = observation.currentRevision) =>
+                this.retainFailure(failure, source, { ...observation, currentRevision }, admission),
         };
     }
 
-    /** Admit ordinary versioned file failures only while retention policy and this owner allow it. */
+    /** Accept only intrinsic failure shape, target kind, and owner liveness. Policy stays with the processor. */
     acceptsFailure(failure: ContentReadFailure): boolean {
-        return (
-            !!failure.revision &&
-            this.context.canRetainFailures() &&
-            !this.context.isWaitingForReset() &&
-            !this.stopped &&
-            !isInternalMetadata(failure.documentId)
-        );
+        return !!failure.revision && !this.stopped && !isInternalMetadata(failure.documentId);
     }
 
     /**
@@ -281,7 +276,8 @@ export class ReflectionRecoveryState {
     private retainFailure(
         failure: ContentReadFailure,
         source: PendingReflectionRecord["source"],
-        observation: FailureObservation
+        observation: FailureObservation,
+        admission: ReflectionAdmission
     ) {
         const revision = failure.revision;
         const failedResources = failureResources(failure);
@@ -307,7 +303,7 @@ export class ReflectionRecoveryState {
         if (attempt && previous !== attempt.target) {
             return;
         }
-        if (!sameTarget && source === "received" && !this.context.isApplicationReady()) {
+        if (!sameTarget && admission === "existing-only") {
             return;
         }
         const resources = [...new Set([...(sameTarget ? (previous?.resources ?? []) : []), ...failedResources])].sort();
@@ -368,9 +364,9 @@ export class ReflectionRecoveryState {
         return record.state === "waiting" && !record.automaticAttempted && record.resources.length === 0;
     }
 
-    /** Mark one dependency as recovered before checking whether a retry can be admitted. */
+    /** Mark one dependency as recovered; the caller has already checked retry policy. */
     resourceRecovered(resource: RecoveryResource): boolean {
-        if (!this.context.canRetryResource(resource) || this.stopped) {
+        if (this.stopped) {
             return false;
         }
         let changed = false;

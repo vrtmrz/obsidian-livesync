@@ -160,7 +160,7 @@ test("compression benchmark dataset covers representative file kinds determinist
         "package.json",
         "manifest.json",
         "src/serviceFeatures/replication/index.ts",
-        "src/serviceFeatures/replication/ReplicateResultProcessor.ts",
+        "src/serviceModules/replication/ReplicateResultProcessor.ts",
     ];
     try {
         for (const [index, relativePath] of repositoryFiles.entries()) {

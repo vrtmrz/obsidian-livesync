@@ -153,8 +153,8 @@ measurement still required before implementation is accepted.
 
 | Responsibility | Maintained reference or implementation |
 | --- | --- |
-| Obsidian start-up scan options | [ModuleLiveSyncMain](../../src/modules/main/ModuleLiveSyncMain.ts) |
-| Received-result admission, application, and snapshots | [ReplicateResultProcessor](../../src/serviceFeatures/replication/ReplicateResultProcessor.ts), [composition](../../src/serviceFeatures/replication/index.ts), and [filter requeue](../../src/serviceFeatures/replication/automaticTriggers.ts) |
+| Obsidian start-up scan options | [ObsidianControlService](../../src/modules/services/ObsidianServices.ts) and [start-up sequence](../../src/modules/main/ModuleLiveSyncMain.ts) |
+| Received-result admission, application, and snapshots | [ReplicateResultProcessor](../../src/serviceModules/replication/ReplicateResultProcessor.ts), [composition](../../src/serviceModules/replication/createReplicateResultProcessor.ts), [event handlers](../../src/serviceFeatures/replication/index.ts), and [filter requeue](../../src/serviceFeatures/replication/automaticTriggers.ts) |
 | Simple Fetch mode and deletion choices | [redFlag.simpleFetch](../../src/serviceFeatures/redFlag.simpleFetch.ts) |
 | Exact-revision Inspector actions | [PaneHatch](../../src/modules/features/SettingDialogue/PaneHatch.ts) and [action policy](../../src/serviceFeatures/fileRepairPresentation.ts) |
 | Ordinary events and shared reflection | [Commonlib event/reflection contract](https://github.com/vrtmrz/livesync-commonlib/blob/0.4.1/docs/storage-events-and-reflection.md) |

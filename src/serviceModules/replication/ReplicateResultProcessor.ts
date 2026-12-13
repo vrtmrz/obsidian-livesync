@@ -15,7 +15,6 @@ import {
     type EntryLeaf,
     type LoadedEntry,
     type MetaEntry,
-    type ObsidianLiveSyncSettings,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { isChunk, isInternalMetadata } from "@vrtmrz/livesync-commonlib/compat/common/typeUtils";
 import {
@@ -31,7 +30,7 @@ import { Semaphore } from "octagonal-wheels/concurrency/semaphore_v2";
 import { withCounting } from "octagonal-wheels/concurrency/counting";
 import { withLock } from "octagonal-wheels/concurrency/lock";
 import type { ReactiveSource } from "octagonal-wheels/dataobject/reactive_v2";
-import type { LiveSyncBaseCore } from "@/LiveSyncBaseCore";
+import type { ServiceHub } from "@vrtmrz/livesync-commonlib/compat/services/ServiceHub";
 import { isNotFoundError } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
 import type PouchDB from "pouchdb-core";
 import { promiseWithResolvers, type PromiseWithResolvers } from "octagonal-wheels/promises";
@@ -45,53 +44,39 @@ import {
 } from "./applyReplicatedDocument";
 
 import {
-    ReflectionRecoveryState,
+    PendingReflectionRegistry,
     type PendingReflectionRecord,
     type RecoveryAttempt,
     type RecoveryResource,
+    type ReflectionAdmission,
     type ReflectionApplicationScope,
     type ReflectionTargetScope,
     type ReflectionRecoveryView,
     type ReflectionSnapshot,
-} from "./reflectionRecoveryState";
+} from "./PendingReflectionRegistry";
 
 const KV_KEY_REPLICATION_RESULT_PROCESSOR_SNAPSHOT = "replicationResultProcessorSnapshot";
 const REPROCESS_BATCH_SIZE = 100;
-type ReplicateResultProcessorSettings = Pick<
-    ObsidianLiveSyncSettings,
-    "maxMTimeForReflectEvents" | "suspendParseReplicationResult"
-> & { pathNormalizationVersion?: 0 | 1 };
 type ReplicateResultProcessorServices = Pick<
-    LiveSyncBaseCore["services"],
-    "appLifecycle" | "database" | "path" | "replication" | "vault"
+    ServiceHub,
+    "appLifecycle" | "database" | "keyValueDB" | "path" | "replication" | "replicator" | "setting" | "vault"
 >;
 
 /**
  * Narrow collaborators for applying replicated documents.
  *
- * `requestActiveReplicatorRetirement` starts the owner transition without
- * awaiting it. Result application can still be running inside work admitted by
- * that owner, so awaiting retirement here could make each side wait for the
- * other to finish.
- *
- * Runtime databases are deliberately obtained through operation-time
- * accessors. Feature composition precedes their initialisation, and database
- * reset may replace their backing instances, so retaining an earlier concrete
- * database would be invalid.
+ * Runtime settings and databases are read through their owning services at
+ * use time. Feature composition precedes their initialisation, and database
+ * reset may replace their backing instances, so retaining an earlier value
+ * would be invalid.
  */
-export interface ReplicateResultProcessorContext {
+interface ReplicateResultProcessorContext {
     readonly onVaultReflectionFailure?: () => void;
-    readonly canRetainFailedReflection?: () => boolean;
-    readonly canRetryResource?: (resource: RecoveryResource) => boolean;
     readonly inspectReflection?: (
         entry: LoadedEntry,
         source: PendingReflectionRecord["source"]
     ) => Promise<"reflected" | "policy" | "pending">;
     readonly reconcileScannedDocument?: (entry: LoadedEntry, operation: ReflectionOperationContext) => Promise<unknown>;
-    readonly currentSettings: () => ReplicateResultProcessorSettings;
-    readonly getKeyValueDB: () => LiveSyncBaseCore["kvDB"];
-    readonly getLocalDatabase: () => LiveSyncBaseCore["localDatabase"];
-    readonly requestActiveReplicatorRetirement: () => void;
     readonly runLocalApplicationActivity: <T>(
         task: () => T | PromiseLike<T>,
         options?: { label?: string }
@@ -104,7 +89,7 @@ type ReplicateResultProcessorState = ReflectionSnapshot & {
 };
 type AdmittedRecoveryAttempt = { readonly attempt: RecoveryAttempt; readonly entry: LoadedEntry };
 
-export type { PendingReflection, ReflectionRecoveryView } from "./reflectionRecoveryState";
+export type { PendingReflection, ReflectionRecoveryView } from "./PendingReflectionRegistry";
 
 function shortenId(id: string): string {
     return id.length > 10 ? id.substring(0, 10) : id;
@@ -113,14 +98,12 @@ function shortenRev(rev: string | undefined): string {
     if (!rev) return "undefined";
     return rev.length > 10 ? rev.substring(0, 10) : rev;
 }
+/**
+ * Applies received changes and recovers incomplete file reflections for one host.
+ * The queue and reserved retries share a snapshot so that a restart only replays ordinary work.
+ */
 export class ReplicateResultProcessor {
-    private readonly recoveryState = new ReflectionRecoveryState({
-        canRetainFailures: () => this.context.canRetainFailedReflection?.() === true,
-        canRetryResource: (resource) => this.context.canRetryResource?.(resource) === true,
-        isApplicationReady: () => this.services.appLifecycle.isReady(),
-        isWaitingForReset: () => this.waitingForDatabaseReset,
-        onListenerError: (error) => this.logError(error),
-    });
+    private readonly recoveryState = new PendingReflectionRegistry((error) => this.logError(error));
     /** Serialises durable writes; each caller still observes its own write failure. */
     private snapshotWrites: Promise<void> = Promise.resolve();
     /** Latest requested snapshot save, distinct from a database or target generation. */
@@ -136,6 +119,35 @@ export class ReplicateResultProcessor {
         reconcile: () => this.reconcilePendingReflections(),
         onChanged: (listener) => this.recoveryState.onChanged(listener),
     };
+
+    /** Whether failed reflection may be retained under the current policy and reset hold. */
+    private canRetainFailuresNow(): boolean {
+        return (
+            this.services.replication.reflectionRecovery?.canRetainFailedReflection() === true &&
+            !this.waitingForDatabaseReset
+        );
+    }
+
+    /** Choose existing-only admission for received work before readiness, preserving same-target updates. */
+    private admissionFor(scope: ReflectionApplicationScope): ReflectionAdmission {
+        if (scope.source === "received" && !this.services.appLifecycle.isReady()) {
+            return "existing-only";
+        }
+        return "new-or-existing";
+    }
+
+    /**
+     * Retain a failure when intrinsic checks and current policy allow it.
+     * The caller owns any required restoration and persistence.
+     */
+    private retainScopeFailure(
+        scope: ReflectionApplicationScope,
+        failure: ContentReadFailure,
+        currentRevision?: string
+    ): PendingReflectionRecord | undefined {
+        if (!this.canRetainFailuresNow()) return undefined;
+        return scope.retainFailure(failure, this.admissionFor(scope), currentRevision);
+    }
 
     /**
      * Register initialisation-scan failures while readiness holds receiver dispatch and recovery admission.
@@ -173,11 +185,11 @@ export class ReplicateResultProcessor {
         scope: ReflectionApplicationScope,
         currentRevision?: string
     ): Promise<void> {
-        if (!this.recoveryState.acceptsFailure(failure)) {
+        if (!this.canRetainFailuresNow() || !this.recoveryState.acceptsFailure(failure)) {
             return;
         }
         await this.restoreFromSnapshotOnce();
-        const pending = scope.retainFailure(failure, currentRevision);
+        const pending = this.retainScopeFailure(scope, failure, currentRevision);
         if (pending) {
             await this.saveRecoveryState(pending);
         }
@@ -243,7 +255,7 @@ export class ReplicateResultProcessor {
             }
             if (this.recoveryState.isCurrent(pending)) {
                 this.logError(error);
-                this.recoveryState.issue(pending.documentId, undefined, pending.source).retainFailure({
+                this.retainScopeFailure(this.recoveryState.issue(pending.documentId, undefined, pending.source), {
                     documentId: pending.documentId as DocumentID,
                     revision: pending.revision,
                     resources: ["local-database"],
@@ -385,7 +397,12 @@ export class ReplicateResultProcessor {
                 return;
             }
             const before = this.recoveryState.version;
-            if (kind === "automatic") this.recoveryState.resourceRecovered(resource);
+            if (
+                kind === "automatic" &&
+                this.services.replication.reflectionRecovery?.canRetryResource(resource) === true
+            ) {
+                this.recoveryState.resourceRecovered(resource);
+            }
             const admitted = await this.admitRecoveryCandidates(candidates, kind, selected);
             if (admitted.length === 0 && this.recoveryState.version === before) {
                 return;
@@ -470,10 +487,14 @@ export class ReplicateResultProcessor {
         if (cause !== undefined) this.logError(cause);
         Logger($msg("Ui.Common.SomeFilesCouldNotBeSynchronised"), LOG_LEVEL_NOTICE);
     }
+    private readonly documentApplication: ReplicatedDocumentApplicationContext;
+
     constructor(
         private readonly context: ReplicateResultProcessorContext,
         private waitingForDatabaseReset = false
-    ) {}
+    ) {
+        this.documentApplication = this.createDocumentApplication();
+    }
 
     /** Discard old reflection work only after the requested startup database replacement succeeds. */
     public async completeStartupDatabaseReset(): Promise<void> {
@@ -503,7 +524,7 @@ export class ReplicateResultProcessor {
 
     /** Resolve the current database owner instead of retaining a connection across recovery. */
     private get localDatabase() {
-        return this.context.getLocalDatabase();
+        return this.services.database.localDatabase;
     }
     /** Use the service capabilities supplied to this processor's context. */
     private get services() {
@@ -563,7 +584,7 @@ export class ReplicateResultProcessor {
      */
     private get acceptsResultApplication() {
         if (this.services.appLifecycle.isReady()) return true;
-        if (this.context.currentSettings().maxMTimeForReflectEvents <= 0) return false;
+        if (this.services.setting.currentSettings().maxMTimeForReflectEvents <= 0) return false;
         // A fetch resets the local database, and a remote which reflects while fetching leaves this
         // processor unsuspended throughout. A document applied then cannot gather its chunks and is
         // dropped, so the database itself must still be usable.
@@ -578,7 +599,7 @@ export class ReplicateResultProcessor {
             this.recoveryState.isStopped ||
             this._suspended ||
             !this.acceptsResultApplication ||
-            this.context.currentSettings().suspendParseReplicationResult ||
+            this.services.setting.currentSettings().suspendParseReplicationResult ||
             this.services.appLifecycle.isSuspended()
         );
     }
@@ -604,7 +625,7 @@ export class ReplicateResultProcessor {
                     processing: this._processingChanges.slice(),
                     ...this.recoveryState.snapshot(),
                 };
-                await this.context.getKeyValueDB().set(KV_KEY_REPLICATION_RESULT_PROCESSOR_SNAPSHOT, snapshot);
+                await this.services.keyValueDB.kvDB.set(KV_KEY_REPLICATION_RESULT_PROCESSOR_SNAPSHOT, snapshot);
                 this.savedSnapshotVersion = version;
                 this.log(
                     `Snapshot taken. Queued: ${snapshot.queued.length}, Processing: ${snapshot.processing.length}`,
@@ -642,9 +663,9 @@ export class ReplicateResultProcessor {
      */
     public async restoreFromSnapshot() {
         if (this.waitingForDatabaseReset) return;
-        const snapshot = await this.context
-            .getKeyValueDB()
-            .get<ReplicateResultProcessorState>(KV_KEY_REPLICATION_RESULT_PROCESSOR_SNAPSHOT);
+        const snapshot = await this.services.keyValueDB.kvDB.get<ReplicateResultProcessorState>(
+            KV_KEY_REPLICATION_RESULT_PROCESSOR_SNAPSHOT
+        );
         if (snapshot) {
             const keepQueued = this.recoveryState.restore(snapshot);
             // Consumed recovery attempts remain review work; ordinary queued work can resume.
@@ -751,13 +772,15 @@ export class ReplicateResultProcessor {
             const pathIdentityDoesNotMatch =
                 assessment.status === "supported" &&
                 assessment.usedFeatures.includes(NFC_PATH_IDENTITY_FEATURE) !==
-                    (getPathNormalizationVersion(this.context.currentSettings()) === 1);
+                    (getPathNormalizationVersion(this.services.setting.currentSettings()) === 1);
             if (
                 (assessment.status !== "supported" && assessment.status !== "older-generation") ||
                 pathIdentityDoesNotMatch
             ) {
-                // Fence and retire the active publication through its owner.
-                this.context.requestActiveReplicatorRetirement();
+                // Do not await retirement from admitted result application: it may be
+                // draining the replication work which delivered this item, so each
+                // side would wait for the other to finish.
+                fireAndForget(() => this.services.replicator.onCloseActiveReplication());
                 const rejection = pathIdentityDoesNotMatch
                     ? "Local and remote path identity settings do not match. Select the matching mode and Fetch the migrated database before synchronising."
                     : `${describeRemoteFeatureRejection(assessment)} Update Self-hosted LiveSync before synchronising.`;
@@ -1030,7 +1053,7 @@ export class ReplicateResultProcessor {
         }
         if (isAnyNote(change)) {
             const docMtime = change.mtime ?? 0;
-            const maxMTime = this.context.currentSettings().maxMTimeForReflectEvents;
+            const maxMTime = this.services.setting.currentSettings().maxMTimeForReflectEvents;
             if (maxMTime > 0 && docMtime > maxMTime) {
                 const docPath = this.getPath(change);
                 this.log(
@@ -1084,19 +1107,22 @@ export class ReplicateResultProcessor {
             await this._applyToDatabase(doc, targetScope, recoveryAttempt);
         }, this.services.replication.databaseQueueCount);
     }
-    private readonly documentApplication: ReplicatedDocumentApplicationContext = {
-        getLocalDatabase: () => this.localDatabase,
-        isValidPath: (entry) => this.services.vault.isValidPath(this.getPath(entry)),
-        processOptional: (entry) => this.services.replication.processOptionalSynchroniseResult(entry),
-        applyToStorage: (entry, operation) => this.applyToStorage(entry, operation),
-        onReflected: async (id) => {
-            const pending = this.recoveryState.get(id);
-            if (pending) {
-                await this.currentPendingEntry(pending);
-            }
-        },
-        log: (message, level) => this.log(message, level),
-    };
+    /** Application collaborators; the database handle is resolved during each operation. */
+    private createDocumentApplication(): ReplicatedDocumentApplicationContext {
+        return {
+            database: this.services.database,
+            isValidPath: (entry) => this.services.vault.isValidPath(this.getPath(entry)),
+            processOptional: (entry) => this.services.replication.processOptionalSynchroniseResult(entry),
+            applyToStorage: (entry, operation) => this.applyToStorage(entry, operation),
+            onReflected: async (id) => {
+                const pending = this.recoveryState.get(id);
+                if (pending) {
+                    await this.currentPendingEntry(pending);
+                }
+            },
+            log: (message, level) => this.log(message, level),
+        };
+    }
 
     /**
      * Apply a previously captured target under its document lock and recheck freshness after waiting.

@@ -1,5 +1,5 @@
+import type { ReflectionRecoveryCapability } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
 import * as semaphoreModule from "octagonal-wheels/concurrency/semaphore_v2";
-import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 import { promiseWithResolvers } from "octagonal-wheels/promises";
 import { reactiveSource } from "octagonal-wheels/dataobject/reactive";
 import { describe, expect, it, vi } from "vitest";
@@ -50,13 +50,11 @@ function note(id: string): PouchDB.Core.ExistingDocument<EntryDoc> {
     } as unknown as PouchDB.Core.ExistingDocument<EntryDoc>;
 }
 
-type SetupOptions = {
+type SetupOptions = Partial<ReflectionRecoveryCapability> & {
     waitForDatabaseReset?: boolean;
     onVaultReflectionFailure?: () => void;
     getRaw?: (id: string) => Promise<unknown>;
     readDBEntryFromMeta?: (entry: object, ...args: unknown[]) => Promise<unknown>;
-    canRetainFailedReflection?: () => boolean;
-    canRetryResource?: (resource: "local-database" | "remote") => boolean;
     inspectReflection?: (entry: object) => Promise<"reflected" | "policy" | "pending">;
     reconcileScannedDocument?: (entry: object, operation: ReflectionOperationContext) => Promise<unknown>;
     applicationReady?: boolean;
@@ -92,65 +90,61 @@ function setup(options: SetupOptions = {}) {
     const localPhysicalDatabase = {
         ...(options.databaseId ? { id: vi.fn(async () => options.databaseId) } : {}),
     } as PouchDB.Database<EntryDoc>;
-    const core = {
-        services: {
-            appLifecycle: { isReady, isSuspended: () => false },
-            database: {
-                isDatabaseReady: () => options.databaseReady ?? true,
-                get localDatabaseDirect(): LiveSyncLocalDB {
-                    return core.localDatabase as unknown as LiveSyncLocalDB;
-                },
-                onLocalDatabaseError,
-            },
-            path: { getPath: (entry: { path: string }) => entry.path },
-            replication: {
-                databaseQueueCount: reactiveSource(0),
-                storageApplyingCount: reactiveSource(0),
-                replicationResultCount: reactiveSource(0),
-                processVirtualDocument: vi.fn(async () => false),
-                processOptionalSynchroniseResult: vi.fn(options.processOptionalSynchroniseResult ?? (async () => false)),
-                processSynchroniseResult,
-            },
-            replicator: { onCloseActiveReplication, runBoundedLocalApplicationActivity },
-            vault: {
-                isTargetFile: vi.fn(options.isTargetFile ?? (async () => true)),
-                isFileSizeTooLarge: vi.fn(() => false),
-                isValidPath,
-            },
-        },
-        kvDB: { set: setSnapshot, get: vi.fn(options.getSnapshot ?? (async () => undefined)) },
-        localDatabase: {
-            localDatabase: localPhysicalDatabase,
-            getRaw: vi.fn(async (id: string) => {
-                if (id === VERSIONING_DOCID) {
-                    if (options.localVersionInfo === undefined) throw { status: 404 };
-                    return options.localVersionInfo;
-                }
-                if (options.getRaw) return await options.getRaw(id);
-                return note(id);
-            }),
-            readDBEntryFromMeta,
-        },
+    const localDatabase = {
+        localDatabase: localPhysicalDatabase,
+        getRaw: vi.fn(async (id: string) => {
+            if (id === VERSIONING_DOCID) {
+                if (options.localVersionInfo === undefined) throw { status: 404 };
+                return options.localVersionInfo;
+            }
+            if (options.getRaw) return await options.getRaw(id);
+            return note(id);
+        }),
+        readDBEntryFromMeta,
     };
-    const processor = new ReplicateResultProcessor(
-        {
-            onVaultReflectionFailure: options.onVaultReflectionFailure,
-            canRetainFailedReflection: options.canRetainFailedReflection ?? (() => true),
-            canRetryResource: options.canRetryResource ?? (() => true),
-            inspectReflection: options.inspectReflection,
-            reconcileScannedDocument: options.reconcileScannedDocument,
+    const services = {
+        appLifecycle: { isReady, isSuspended: () => false },
+        database: {
+            isDatabaseReady: () => options.databaseReady ?? true,
+            localDatabase,
+            localDatabaseDirect: localDatabase,
+            onLocalDatabaseError,
+        },
+        keyValueDB: { kvDB: { set: setSnapshot, get: vi.fn(options.getSnapshot ?? (async () => undefined)) } },
+        path: { getPath: (entry: { path: string }) => entry.path },
+        replication: {
+            databaseQueueCount: reactiveSource(0),
+            storageApplyingCount: reactiveSource(0),
+            replicationResultCount: reactiveSource(0),
+            reflectionRecovery: {
+                canRetainFailedReflection: options.canRetainFailedReflection ?? (() => true),
+                canRetryResource: options.canRetryResource ?? (() => true),
+            } satisfies ReflectionRecoveryCapability,
+            processVirtualDocument: vi.fn(async () => false),
+            processOptionalSynchroniseResult: vi.fn(options.processOptionalSynchroniseResult ?? (async () => false)),
+            processSynchroniseResult,
+        },
+        replicator: { onCloseActiveReplication },
+        setting: {
             currentSettings: () => ({
                 maxMTimeForReflectEvents: options.maxMTimeForReflectEvents ?? 0,
                 suspendParseReplicationResult: false,
                 pathNormalizationVersion: options.pathNormalizationVersion ?? 0,
             }),
-            getKeyValueDB: () => core.kvDB,
-            getLocalDatabase: () => core.localDatabase,
-            requestActiveReplicatorRetirement: () => {
-                void onCloseActiveReplication();
-            },
+        },
+        vault: {
+            isTargetFile: vi.fn(options.isTargetFile ?? (async () => true)),
+            isFileSizeTooLarge: vi.fn(() => false),
+            isValidPath,
+        },
+    };
+    const processor = new ReplicateResultProcessor(
+        {
+            onVaultReflectionFailure: options.onVaultReflectionFailure,
+            inspectReflection: options.inspectReflection,
+            reconcileScannedDocument: options.reconcileScannedDocument,
             runLocalApplicationActivity: runBoundedLocalApplicationActivity,
-            services: core.services,
+            services,
         } as never,
         options.waitForDatabaseReset
     );
@@ -158,14 +152,14 @@ function setup(options: SetupOptions = {}) {
         readDBEntryFromMeta,
         setSnapshot,
         onLocalDatabaseError,
-        isTargetFile: core.services.vault.isTargetFile,
+        isTargetFile: services.vault.isTargetFile,
         localPhysicalDatabase,
-        localDatabase: core.localDatabase,
+        localDatabase,
         isReady,
         isValidPath,
         onCloseActiveReplication,
         processor,
-        replicationResultCount: core.services.replication.replicationResultCount,
+        replicationResultCount: services.replication.replicationResultCount,
         processSynchroniseResult,
         runBoundedLocalApplicationActivity,
     };
@@ -312,6 +306,114 @@ describe("bounded reflection recovery", () => {
         });
         await processor.parseDocumentChange(note("remediation-disabled"));
         expect(processor.recovery.list()).toEqual([]);
+    });
+
+    it("does not retain a failure when retention is disallowed during snapshot restoration", async () => {
+        let allowRetention = true;
+        const snapshotReadStarted = promiseWithResolvers<void>();
+        const releaseSnapshotRead = promiseWithResolvers<unknown>();
+        const { processor, setSnapshot } = setup({
+            canRetainFailedReflection: () => allowRetention,
+            getSnapshot: async () => {
+                snapshotReadStarted.resolve();
+                return releaseSnapshotRead.promise;
+            },
+        });
+        const registration = registerFailure(processor, note("retention-during-restore"), ["remote"], "scan");
+        await snapshotReadStarted.promise;
+        allowRetention = false;
+        releaseSnapshotRead.resolve(undefined);
+        await registration;
+        expect(processor.recovery.list()).toEqual([]);
+        expect(setSnapshot).not.toHaveBeenCalled();
+    });
+
+    it("notifies remaining subscribers and persists admission when one subscriber throws", async () => {
+        const { processor, setSnapshot } = setup({
+            canRetainFailedReflection: () => true,
+            readDBEntryFromMeta: failedContentRead(["remote"]),
+        });
+        const throwingListener = vi.fn(() => {
+            throw new Error("subscriber failed");
+        });
+        const followingListener = vi.fn();
+        processor.recovery.onChanged(throwingListener);
+        processor.recovery.onChanged(followingListener);
+        // The same subscriber still receives a single notification per published change.
+        processor.recovery.onChanged(followingListener);
+        await processor.parseDocumentChange(note("throwing-subscriber"));
+        expect(throwingListener).toHaveBeenCalled();
+        expect(followingListener).toHaveBeenCalledTimes(throwingListener.mock.calls.length);
+        expect(setSnapshot).toHaveBeenCalled();
+        expect(processor.recovery.list()[0]).toMatchObject({
+            documentId: "throwing-subscriber",
+            state: "waiting",
+            resources: ["remote"],
+        });
+    });
+
+    it("does not acquire a local-database prerequisite when retention is disallowed during a Metadata reread", async () => {
+        const readError = new Error("The selected local store could not be read");
+        let allowRetention = true;
+        const { processor, onLocalDatabaseError, localDatabase } = setup({
+            canRetainFailedReflection: () => allowRetention,
+            getRaw: async () => {
+                throw readError;
+            },
+        });
+        await registerFailure(processor, note("reread-retention-disallowed"), ["remote"], "received");
+        allowRetention = false;
+        await processor.reconcilePendingReflections();
+        expect(onLocalDatabaseError).toHaveBeenCalledWith(localDatabase, readError);
+        expect(processor.recovery.list()[0]).toMatchObject({
+            state: "waiting",
+            resources: ["remote"],
+            automaticAttempted: false,
+        });
+    });
+
+    it("does not clear a prerequisite when the resource cannot be retried", async () => {
+        let remoteRetryable = false;
+        const { processor, processSynchroniseResult } = setup({
+            canRetainFailedReflection: () => true,
+            canRetryResource: () => remoteRetryable,
+        });
+        await registerFailure(processor, note("blocked-resource"), ["remote"], "received");
+        await processor.retryWaitingReflections("remote");
+        expect(processor.recovery.list()[0]).toMatchObject({ resources: ["remote"], automaticAttempted: false });
+        expect(processSynchroniseResult).not.toHaveBeenCalled();
+        remoteRetryable = true;
+        await processor.retryWaitingReflections("remote");
+        await vi.waitFor(() => expect(processSynchroniseResult).toHaveBeenCalledOnce());
+    });
+
+    it("retains a scan failure before the application is ready", async () => {
+        const { processor } = setup({ applicationReady: false, canRetainFailedReflection: () => true });
+        await registerFailure(processor, note("scan-before-ready"), ["remote"], "scan");
+        expect(processor.recovery.list()[0]).toMatchObject({
+            documentId: "scan-before-ready",
+            state: "waiting",
+            resources: ["remote"],
+        });
+    });
+
+    it("does not retain a new received failure before the application is ready", async () => {
+        const { processor } = setup({ applicationReady: false, canRetainFailedReflection: () => true });
+        await registerFailure(processor, note("received-before-ready"), ["remote"], "received");
+        expect(processor.recovery.list()).toEqual([]);
+    });
+
+    it("updates an existing received target before the application is ready", async () => {
+        const entry = note("received-same-target");
+        const { processor, isReady } = setup({ canRetainFailedReflection: () => true });
+        await registerFailure(processor, entry, ["remote"], "received");
+        isReady.mockReturnValue(false);
+        await registerFailure(processor, entry, ["local-database"], "received");
+        expect(processor.recovery.list()[0]).toMatchObject({
+            revision: entry._rev,
+            resources: ["local-database", "remote"],
+            automaticAttempted: false,
+        });
     });
 
     it("settles started reflection work before finishing shutdown", async () => {
@@ -1061,6 +1163,45 @@ describe("bounded reflection recovery", () => {
         ]);
     });
 
+    it("reconciles a completed write after restart from the last snapshot before acknowledgement", async () => {
+        const entry = note("written-before-acknowledgement");
+        let saved: unknown;
+        let atWrite: unknown;
+        const initial = setup({
+            setSnapshot: async (_key, value) => {
+                saved = structuredClone(value);
+            },
+            processSynchroniseResult: async () => {
+                // A restart here can only recover the last durable reservation.
+                atWrite = saved;
+                return { status: "completed" };
+            },
+            inspectReflection: async () => (atWrite ? "reflected" : "pending"),
+        });
+        await registerFailure(initial.processor, entry, ["remote"], "received");
+        await initial.processor.retryWaitingReflections();
+        await vi.waitFor(() => {
+            expect(initial.processSynchroniseResult).toHaveBeenCalledOnce();
+            expect(initial.replicationResultCount.value).toBe(0);
+        });
+
+        const inspectReflection = vi.fn(async () => "reflected" as const);
+        const restarted = setup({ getSnapshot: async () => atWrite, inspectReflection });
+        await restarted.processor.restoreFromSnapshotOnce();
+        expect(restarted.processor.recovery.list()).toMatchObject([
+            { documentId: entry._id, revision: entry._rev, automaticAttempted: true, reason: "interrupted" },
+        ]);
+        await restarted.processor.retryWaitingReflections();
+        await restarted.processor.recovery.reconcile();
+        expect(inspectReflection).toHaveBeenCalledWith(expect.objectContaining(entry), "received");
+        expect(restarted.processor.recovery.list()).toEqual([]);
+        expect(restarted.processSynchroniseResult).not.toHaveBeenCalled();
+        expect(restarted.setSnapshot).toHaveBeenLastCalledWith("replicationResultProcessorSnapshot", {
+            queued: [],
+            processing: [],
+        });
+    });
+
     it("waits for the durable allowance acknowledgement before starting the recovery read", async () => {
         const saveStarted = promiseWithResolvers<void>();
         const allowSave = promiseWithResolvers<void>();
@@ -1735,9 +1876,16 @@ describe("ReplicateResultProcessor", () => {
         const findAllNormalDocs = vi.fn(async function* () {
             yield* documents;
         });
-        const getLocalDatabase = vi.fn(() => ({ findAllNormalDocs }));
+        const localDatabase = { findAllNormalDocs };
+        const getLocalDatabase = vi.fn(() => localDatabase);
         const processor = new ReplicateResultProcessor({
-            getLocalDatabase,
+            services: {
+                database: {
+                    get localDatabase() {
+                        return getLocalDatabase();
+                    },
+                },
+            },
         } as never);
         const enqueueAll = vi.spyOn(processor, "enqueueAll").mockImplementation(() => undefined);
 

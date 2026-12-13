@@ -100,7 +100,7 @@ Both compatibility choices belong to the saved P2P profile and are retained in P
 
 The **P2P Status** pane is the current Obsidian interface for P2P connections.
 
-- After a P2P configuration exists, the command **Self-hosted LiveSync: P2P Sync : Open P2P Status** is available from the command palette.
+- Run **Self-hosted LiveSync: P2P Sync : Open P2P Status** from the command palette. To create the first P2P profile, select **+** (**Create P2P remote**) in the pane.
 - The P2P ribbon icon appears only after a P2P configuration exists.
 - LiveSync does not open the pane merely because Obsidian has started. If the pane was already part of the saved Obsidian workspace, Obsidian may restore it.
 - Workspaces containing the retired P2P pane are migrated to the current status pane. The retired command is no longer exposed.

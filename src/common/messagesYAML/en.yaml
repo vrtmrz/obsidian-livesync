@@ -994,7 +994,7 @@ obsidianLiveSyncSettingTab:
     msgConnectionProxyNote: If you're having trouble with the Connection-check (even
         after checking config), please check your reverse proxy configuration.
     msgCurrentOrigin: "Current origin: ${origin}"
-    msgDiscardConfirmation: Do you really want to discard existing settings and databases?
+    msgDiscardConfirmation: Discard the plug-in settings and the local database for this Vault?
     msgDone: --Done--
     msgEnableCors: Set httpd.enable_cors
     msgEnableCorsChttpd: Set chttpd.enable_cors
@@ -1096,7 +1096,7 @@ obsidianLiveSyncSettingTab:
     nameConnectSetupURI: Connect with Setup URI
     nameCopySetupURI: Copy the current settings to a Setup URI
     nameDisableHiddenFileSync: Disable Hidden files sync
-    nameDiscardSettings: Discard existing settings and databases
+    nameDiscardSettings: Discard settings and the local database
     nameEnableHiddenFileSync: Enable Hidden files sync
     nameEnableLiveSync: Enable LiveSync
     nameHiddenFileSynchronization: Hidden file synchronization
@@ -2341,6 +2341,10 @@ Ui:
             Fetch: Fetch
             Overwrite: Overwrite
     SetupWizard:
+        ImportedSettingsApplied: The imported settings have been applied successfully.
+        SettingsTurnedOff: |-
+            Setup turned off the following settings
+            ${confs}
         ApplySettingsInitialisation:
             ApplyWithoutInitialisation: Apply without Initialisation
             Back: Review another way to apply these settings

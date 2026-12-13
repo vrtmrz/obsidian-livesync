@@ -692,6 +692,43 @@ describe("ObsidianLiveSyncSettingTab declarative settings boundary", () => {
         return { tab, saveSettingData };
     }
 
+    it("refreshes generated settings without replacing the page between numeric keystrokes", async () => {
+        const { tab } = createSettingsTab();
+        tab.isShown = true;
+        const refresh = vi.spyOn(tab, "requestPageRefresh").mockImplementation(() => undefined);
+        const catalogue = vi.spyOn(tab, "requestCatalogueRefresh").mockImplementation(() => undefined);
+        const update = vi.spyOn(tab, "requestUpdate").mockImplementation(() => undefined);
+
+        for (const value of [2, 23]) {
+            tab.editingSettings.syncMinimumInterval = value;
+            await tab.saveSettings(["syncMinimumInterval"]);
+            tab.core.settings.encryptedCouchDBConnection = "ciphertext-" + value;
+            await tab.requestReload();
+            expect(tab.initialSettings!.encryptedCouchDBConnection).toBe("ciphertext-" + value);
+            expect(tab.editingSettings.syncMinimumInterval).toBe(value);
+        }
+        expect(update).toHaveBeenCalled();
+        expect(refresh).not.toHaveBeenCalled();
+        expect(catalogue).not.toHaveBeenCalled();
+    });
+
+    it("still redraws the page when a visible setting changes alongside an internal value", async () => {
+        const { tab } = createSettingsTab();
+        tab.isShown = true;
+        const refresh = vi.spyOn(tab, "requestPageRefresh").mockImplementation(() => undefined);
+        vi.spyOn(tab, "requestUpdate").mockImplementation(() => undefined);
+        tab.core.settings.localDatabaseIdentity = "local|id";
+        await tab.requestReload();
+        expect(refresh).not.toHaveBeenCalled();
+        expect(tab.initialSettings!.localDatabaseIdentity).toBe("local|id");
+
+        tab.core.settings.encryptedPassphrase = "ciphertext";
+        tab.core.settings.hashCacheMaxCount = 400;
+        await tab.requestReload();
+        expect(tab.editingSettings.hashCacheMaxCount).toBe(400);
+        expect(refresh).toHaveBeenCalledOnce();
+    });
+
     it("includes path identity once in the declarative General settings group", () => {
         const { tab } = createSettingsTab();
         const group = (

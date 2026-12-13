@@ -111,7 +111,7 @@ export type SelectMethodExistingResultType =
 
 export type SetupRemoteResultType = typeof TYPE_COUCHDB | typeof TYPE_BUCKET | typeof TYPE_P2P | typeof TYPE_CANCELLED;
 
-export type UseSetupURIResultType = typeof TYPE_CANCELLED | ObsidianLiveSyncSettings;
+export type UseSetupURIResultType = typeof TYPE_CANCELLED | Partial<ObsidianLiveSyncSettings>;
 
 export type SetupRemoteE2EEResultType = typeof TYPE_CANCELLED | EncryptionSettings;
 export type SetupRemoteE2EEInitialData = {

@@ -1,13 +1,32 @@
 import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_SETTINGS } from "@vrtmrz/livesync-commonlib/settings";
+import { MemoryValueStore } from "@vrtmrz/value-store";
+import { DEFAULT_SETTINGS, type ObsidianLiveSyncSettings } from "@vrtmrz/livesync-commonlib/settings";
 import { REMOTE_P2P } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import type { LiveSyncBaseCore } from "@/LiveSyncBaseCore";
+import type { ServiceContext } from "@vrtmrz/livesync-commonlib/context";
+import type { NecessaryServicesInterfaces } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
+import type { LocalDatabaseIdentityComparison } from "@vrtmrz/livesync-commonlib/compat/pouchdb/localDatabaseIdentity";
+import { createLiveSyncBrowserServiceHub } from "@/apps/browser/createLiveSyncBrowserServiceHub";
 import { generateReport } from "./reportTool";
 
 vi.mock("../../../../common/utils", () => ({ requestToCouchDBWithCredentials: vi.fn() }));
-vi.mock("@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions", () => ({
-    compatGlobal: { origin: "test", navigator: { userAgent: "test" } },
-}));
+type ReportHost = NecessaryServicesInterfaces<"setting" | "vault" | "database", never>;
+
+/** Wraps a real browser Hub, spying only on the three reads that generateReport consumes. */
+function createReportHost(
+    settings: ObsidianLiveSyncSettings,
+    comparison: LocalDatabaseIdentityComparison = "Unavailable: closed"
+) {
+    const hub = createLiveSyncBrowserServiceHub<ServiceContext>({
+        deviceValues: new MemoryValueStore(),
+        getSystemVaultName: () => "report-vault",
+    });
+    vi.spyOn(hub.setting, "currentSettings").mockImplementation(() => settings);
+    vi.spyOn(hub.vault, "isStorageInsensitive").mockImplementation(() => false);
+    const readComparison = vi.spyOn(hub.database, "compareSavedIdentity").mockResolvedValue(comparison);
+    const { setting, vault, database } = hub;
+    const host: ReportHost = { services: { setting, vault, database }, serviceModules: {} };
+    return { host, hub, readComparison };
+}
 
 describe("TURN credentials in diagnostic reports", () => {
     it("redacts the derived ID key and its encrypted local wrapper", async () => {
@@ -19,8 +38,8 @@ describe("TURN credentials in diagnostic reports", () => {
             idDerivationKey: key,
             encryptedIdDerivationKey: wrapper,
         };
-        const core = { services: { vault: { isStorageInsensitive: () => false } } } as unknown as LiveSyncBaseCore;
-        const report = await generateReport(settings, core);
+        const { host } = createReportHost(settings);
+        const report = await generateReport(host);
         const text = JSON.stringify(report);
         expect(text).not.toContain(key);
         expect(text).not.toContain(wrapper);
@@ -44,8 +63,8 @@ describe("TURN credentials in diagnostic reports", () => {
                 },
             },
         };
-        const core = { services: { vault: { isStorageInsensitive: () => false } } } as unknown as LiveSyncBaseCore;
-        const report = await generateReport(settings, core);
+        const { host } = createReportHost(settings);
+        const report = await generateReport(host);
         const text = JSON.stringify(report);
         expect(text).not.toContain(token);
         expect(text).not.toContain(encodeURIComponent(token));
@@ -53,5 +72,60 @@ describe("TURN credentials in diagnostic reports", () => {
         expect(report.pluginConfig.remoteConfigurations.inactive.uri).toBe("sls+p2p://");
         expect(settings.P2P_managedToken).toBe(token);
         expect(text).not.toMatch(/issued-user|issued-password|P2P_iceServers/);
+    });
+
+    it.each(["Full Matched", "DB Name Matched", "No Match", "Unavailable", "Unavailable: closed"] as const)(
+        "redacts the identity and reports %s",
+        async (comparison) => {
+            const saved = "same-vault|same-id";
+            const settings = { ...DEFAULT_SETTINGS, localDatabaseIdentity: saved };
+            const { host } = createReportHost(settings, comparison);
+            const report = await generateReport(host);
+            expect(report.pluginConfig.localDatabaseIdentity).toBe(`𝑅𝐸𝐷𝐴𝐶𝑇𝐸𝐷(${saved.length} letters) (${comparison})`);
+            const text = JSON.stringify(report);
+            expect(text).not.toContain("same-vault");
+            expect(text).not.toContain("same-id");
+            expect(settings.localDatabaseIdentity).toBe(saved);
+        }
+    );
+
+    it("uses the settings captured before a pending identity comparison completes", async () => {
+        const saved = "original-vault|original-id";
+        const settings = {
+            ...DEFAULT_SETTINGS,
+            liveSync: false,
+            localDatabaseIdentity: saved,
+            passphrase: "original-passphrase",
+        };
+        const { host, hub, readComparison } = createReportHost(settings, "Full Matched");
+        const pending = generateReport(host);
+        expect(readComparison).toHaveBeenCalledOnce();
+        const later = "changed-vault-with-a-longer-name|changed-id-with-a-secret";
+        expect(later.length).not.toBe(saved.length);
+        // Mutate the live settings object in place, as a settings change during the
+        // pending comparison would, so that merely capturing its reference cannot pass.
+        settings.liveSync = true;
+        settings.localDatabaseIdentity = later;
+        settings.passphrase = "changed-passphrase-secret";
+        expect(hub.setting.currentSettings().localDatabaseIdentity).toBe(later);
+        const report = await pending;
+        expect(report.pluginConfig.liveSync).toBe(false);
+        expect(report.pluginConfig.localDatabaseIdentity).toBe(`𝑅𝐸𝐷𝐴𝐶𝑇𝐸𝐷(${saved.length} letters) (Full Matched)`);
+        const text = JSON.stringify(report);
+        expect(text).not.toContain("original-vault");
+        expect(text).not.toContain("original-id");
+        expect(text).not.toContain("changed-vault");
+        expect(text).not.toContain("changed-id");
+        expect(text).not.toContain("changed-passphrase-secret");
+        expect(settings.localDatabaseIdentity).toBe(later);
+        expect(settings.liveSync).toBe(true);
+    });
+
+    it("leaves the private local database identity absent when it is not set", async () => {
+        const settings = { ...DEFAULT_SETTINGS };
+        const { host } = createReportHost(settings);
+        const report = await generateReport(host);
+        expect(report.pluginConfig).not.toHaveProperty("localDatabaseIdentity");
+        expect(JSON.stringify(report)).not.toContain("localDatabaseIdentity");
     });
 });

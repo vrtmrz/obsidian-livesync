@@ -3,12 +3,7 @@ import { EVENT_REQUEST_RUN_DOCTOR, EVENT_REQUEST_RUN_FIX_INCOMPLETE, EVENT_SETTI
 vi.mock("@/common/utils", () => ({
     isValidPath: () => true,
 }));
-import {
-    STARTUP_LIFECYCLE_LAYOUT_PRIORITY,
-    useStartupLifecycleFeature,
-    type StartupLifecycleFeatureOptions,
-    type StartupLifecycleHost,
-} from "./index";
+import { useStartupLifecycleFeature, type StartupLifecycleFeatureOptions, type StartupLifecycleHost } from "./index";
 
 function createHost() {
     const addLayoutHandler = vi.fn();
@@ -78,7 +73,7 @@ describe("useStartupLifecycleFeature", () => {
         const options = createOptions(events);
         useStartupLifecycleFeature(host, options);
 
-        expect(addLayoutHandler).toHaveBeenCalledWith(expect.any(Function), STARTUP_LIFECYCLE_LAYOUT_PRIORITY);
+        expect(addLayoutHandler).toHaveBeenCalledWith(expect.any(Function), 1);
         expect(addFirstInitialiseHandler).toHaveBeenCalledWith(expect.any(Function));
 
         const layoutAdmission = addLayoutHandler.mock.calls[0][0] as () => Promise<boolean>;

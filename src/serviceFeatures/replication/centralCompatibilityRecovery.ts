@@ -7,19 +7,13 @@ import {
     type ReplicationFailureRequest,
 } from "@vrtmrz/livesync-commonlib/replication";
 import { $msg } from "@/common/translation";
-import type { LiveSyncBaseCore } from "@/LiveSyncBaseCore";
-
-type CentralCompatibilityRecoveryServices = Pick<
-    LiveSyncBaseCore["services"],
-    "appLifecycle" | "replicator" | "setting" | "tweakValue"
->;
+import type { NecessaryServicesInterfaces } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 
 /** Collaborators for applying a compatibility decision to its failed publication. */
-interface CentralCompatibilityRecoveryContext {
-    readonly confirm: LiveSyncBaseCore["confirm"];
-    readonly rebuilder: LiveSyncBaseCore["rebuilder"];
-    readonly services: CentralCompatibilityRecoveryServices;
-}
+type CentralCompatibilityRecoveryContext = NecessaryServicesInterfaces<
+    "appLifecycle" | "replicator" | "setting" | "tweakValue" | "UI",
+    "rebuilder"
+>;
 
 interface PreferredRemoteTweakWriter extends ReplicatorInstance {
     setPreferredRemoteTweakSettings(setting: ObsidianLiveSyncSettings): Promise<void>;
@@ -98,7 +92,7 @@ export function createCentralCompatibilityRecovery(context: CentralCompatibility
         const CHOICE_FETCH = $msg("Replicator.Dialogue.Locked.Action.Fetch");
         const CHOICE_DISMISS = $msg("Replicator.Dialogue.Locked.Action.Dismiss");
         const CHOICE_UNLOCK = $msg("Replicator.Dialogue.Locked.Action.Unlock");
-        const selected = await context.confirm.askSelectStringDialogue(
+        const selected = await context.services.UI.confirm.askSelectStringDialogue(
             message,
             [CHOICE_FETCH, CHOICE_UNLOCK, CHOICE_DISMISS],
             {
@@ -109,7 +103,7 @@ export function createCentralCompatibilityRecovery(context: CentralCompatibility
         );
         if (selected == CHOICE_FETCH) {
             Logger($msg("Replicator.Dialogue.Locked.Message.Fetch"), LOG_LEVEL_NOTICE);
-            await context.rebuilder.scheduleFetch();
+            await context.serviceModules.rebuilder.scheduleFetch();
             context.services.appLifecycle.scheduleRestart();
             return false;
         }

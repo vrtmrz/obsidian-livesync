@@ -1,9 +1,6 @@
 import { EVENT_REQUEST_PERFORM_GC_V3, eventHub } from "@/common/events.ts";
 import { $msg } from "@/common/translation";
-import {
-    createCoreSettingsAfterFullReset,
-    createEditingSettingsAfterFullReset,
-} from "@/serviceFeatures/setupObsidian/settingsReset.ts";
+import { discardSettingsAndLocalDatabase } from "@/serviceFeatures/setupObsidian/settingsReset.ts";
 import { LOG_LEVEL_NOTICE, Logger } from "@vrtmrz/livesync-commonlib/compat/common/logger";
 import { FlagFilesHumanReadable, FlagFilesOriginal } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { fireAndForget } from "@vrtmrz/livesync-commonlib/compat/common/utils";
@@ -12,7 +9,7 @@ import { isLiveSyncJournalReplicator } from "@vrtmrz/livesync-commonlib/compat/r
 import type { StoppedJournal } from "@vrtmrz/livesync-commonlib/compat/replication/journal/JournalSyncTypes";
 import { LiveSyncSetting as Setting } from "./LiveSyncSetting.ts";
 import type { ObsidianLiveSyncSettingTab } from "./ObsidianLiveSyncSettingTab";
-import { visibleOnly, type PageFunctions } from "./SettingPane";
+import { enableOnly, visibleOnly, type PageFunctions } from "./SettingPane";
 import { setButtonDestructiveState } from "./settingComponentStyles.ts";
 export function paneMaintenance(
     this: ObsidianLiveSyncSettingTab,
@@ -470,47 +467,69 @@ export function paneMaintenance(
     );
 
     void addPanel(paneEl, $msg("Reset")).then((paneEl) => {
+        const { appLifecycle, database, setting, UI } = this.services;
+        const canReset = () => database.isDatabaseReady();
+        const resetIncomplete = $msg("The local database reset did not complete.");
+        this.createEl(
+            paneEl,
+            "p",
+            { text: $msg("Both reset actions require an open local database.") },
+            undefined,
+            visibleOnly(() => !canReset())
+        );
         new Setting(paneEl)
             .setName($msg("obsidianLiveSyncSettingTab.nameDiscardSettings"))
             .addButton((button) => {
                 setButtonDestructiveState(button)
                     .setButtonText($msg("obsidianLiveSyncSettingTab.btnDiscard"))
                     .onClick(async () => {
-                        if (
-                            (await this.core.confirm.askYesNoDialog(
+                        if (!canReset()) return;
+                        const answer = await UI.confirm.askYesNoDialog(
+                            [
                                 $msg("obsidianLiveSyncSettingTab.msgDiscardConfirmation"),
-                                { defaultOption: "No" }
-                            )) !== "yes"
-                        ) {
-                            return;
-                        }
-                        this.editingSettings = createEditingSettingsAfterFullReset(this.editingSettings);
-                        await this.saveAllDirtySettings();
-                        this.core.settings = createCoreSettingsAfterFullReset();
-                        await this.services.setting.saveSettingData();
-                        await this.services.database.resetDatabase();
-                        this.services.appLifecycle.askRestart();
+                                $msg("Unsaved changes to settings will be discarded."),
+                                $msg(
+                                    "Your Vault files and the remote database will be kept. Obsidian will restart after the reset."
+                                ),
+                            ].join("\n\n"),
+                            { defaultOption: "No" }
+                        );
+                        if (answer !== "yes") return;
+
+                        // Do not save pending edits or run the individual settings' save handlers.
+                        this.resetEditingSettings();
+                        await discardSettingsAndLocalDatabase({
+                            services: { appLifecycle, database, setting, UI },
+                            serviceModules: {},
+                        });
                     });
             })
-            .addOnUpdate(visibleOnly(() => this.isConfiguredAs("isConfigured", true)));
+            .addOnUpdate(visibleOnly(() => this.isConfiguredAs("isConfigured", true)))
+            .addOnUpdate(enableOnly(canReset));
 
         new Setting(paneEl)
             .setName($msg("Delete local database to reset or uninstall Self-hosted LiveSync"))
+            .setDesc(
+                $msg(
+                    "This leaves your Vault files and settings in place. If you see a database mismatch warning after restarting Obsidian, synchronisation stays paused."
+                )
+            )
             .addButton((button) =>
                 setButtonDestructiveState(button)
                     .setButtonText($msg("Delete"))
-                    .setDisabled(false)
                     .onClick(async () => {
-                        this.services.appLifecycle.resetIsReady();
+                        if (!canReset()) return;
+                        appLifecycle.resetIsReady();
                         let completed = false;
                         try {
-                            completed = await this.services.database.resetDatabase({ cancelPendingUse: true });
+                            completed = await database.resetDatabase({ cancelPendingUse: true });
                         } finally {
                             if (!completed) {
-                                Logger("The local database reset did not complete.", LOG_LEVEL_NOTICE);
+                                Logger(resetIncomplete, LOG_LEVEL_NOTICE);
                             }
                         }
                     })
-            );
+            )
+            .addOnUpdate(enableOnly(canReset));
     });
 }

@@ -4,6 +4,10 @@ import {
     ServiceRebuilder,
     type ServiceRebuilderDependencies,
 } from "@vrtmrz/livesync-commonlib/compat/serviceModules/Rebuilder";
+import {
+    encodeIdentity,
+    readPouchIdentity,
+} from "@vrtmrz/livesync-commonlib/compat/pouchdb/localDatabaseIdentity";
 import { UnsupportedEncryptedDocumentFormatError } from "@vrtmrz/livesync-commonlib/replication";
 import { fireAndForget } from "octagonal-wheels/promises";
 
@@ -13,6 +17,20 @@ export class ObsidianRebuilder extends ServiceRebuilder {
     constructor(services: ServiceRebuilderDependencies) {
         super(services);
         this.confirm = services.UI.confirm;
+    }
+
+    /**
+     * Record the identity of the recreated Pouch for future admission checks.
+     * @param pouch The Pouch created by the successful reset.
+     */
+    protected override async onLocalDatabaseRecreated(pouch: Parameters<typeof readPouchIdentity>[0]): Promise<void> {
+        const identity = await readPouchIdentity(pouch, { propagateReadError: true });
+        if (!identity) {
+            throw new Error("The rebuilt local database identity could not be read.");
+        }
+        await this.setting.savePartialSettings({
+            localDatabaseIdentity: encodeIdentity(identity.name, identity.pouchId),
+        });
     }
 
     override $fetchLocal(makeLocalChunkBeforeSync?: boolean, preventMakeLocalFilesBeforeSync?: boolean): Promise<void> {

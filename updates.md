@@ -12,6 +12,27 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Fixed
+
+- We can type several digits in **Minimum interval for syncing** without losing focus after the first digit. Saving internal values such as encrypted connection details no longer redraws the settings page.
+- The setup wizard opens the selected Fetch or Rebuild confirmation after restart. ([#1407](https://github.com/vrtmrz/obsidian-livesync/issues/1407))
+    - When joining an existing remote, we can continue to the Fetch options. When initialising a remote from this Vault, we can review the Rebuild confirmation.
+    - If the wizard cannot save the settings, synchronisation stays paused on devices where we had already paused it.
+    - To restore a Setup URI or QR code on a device with compatible synchronisation data, choose **Apply settings only (advanced)**. The wizard confirms when it has applied the imported settings and lists any settings it has turned off in a separate notice. It does not schedule Fetch, Rebuild, or a restart.
+
+### Improved
+
+- Self-hosted LiveSync pauses file updates and synchronisation if the local database cannot be verified. ([#1398](https://github.com/vrtmrz/obsidian-livesync/issues/1398))
+    - At start-up and after a lost connection, the plug-in checks the database before applying note changes or resuming synchronisation. We can close the warning and stay paused, or restart Obsidian to check again.
+    - Finish an initial Fetch on the version that started it before upgrading. A scheduled Fetch or Rebuild still opens its own confirmation first.
+    - To stop the plug-in before it opens the database, place `redflag.md` at the Vault root while Obsidian is closed. The log and Report remain available during the emergency stop. The two reset actions in **Maintenance** stay disabled while the local database is closed.
+    - **Delete** in **Maintenance** keeps the saved record of the previous local database. If we see a database mismatch warning after restarting Obsidian, synchronisation stays paused.
+
+- In **Hatch** under **Scram Switches**, select **Apply** after changing one or both switches. The plug-in asks us to restart Obsidian only once.
+
+- **Discard** in **Maintenance** now restarts Obsidian after a single confirmation. It discards pending edits and resets the settings and local database. Vault files and remote data stay in place.
+    - To return to setup while keeping saved settings and the local database, use **Back to non-configured** in **Hatch**. Confirming either action discards unsaved edits.
+
 ## 1.0.54
 
 4th December, 2026

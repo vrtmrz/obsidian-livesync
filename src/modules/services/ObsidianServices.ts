@@ -9,10 +9,22 @@ import { InjectableTweakValueService } from "@vrtmrz/livesync-commonlib/compat/s
 import type { ObsidianServiceContext } from "@/modules/services/ObsidianServiceContext";
 import { KeyValueDBService } from "@vrtmrz/livesync-commonlib/compat/services/base/KeyValueDBService";
 import type { IDBKeyValueDatabase } from "@/common/KeyValueDBv2";
-import { ControlService } from "@vrtmrz/livesync-commonlib/compat/services/base/ControlService";
+import {
+    ControlService,
+    type ControlServiceDependencies,
+    type StartupScanPolicy,
+} from "@vrtmrz/livesync-commonlib/compat/services/base/ControlService";
 import { reactiveSource } from "octagonal-wheels/dataobject/reactive";
 import type { ReplicatorServiceDependencies } from "@vrtmrz/livesync-commonlib/compat/services/base/ReplicatorService";
-import type { ObsidianLiveSyncSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import {
+    REMOTE_COUCHDB,
+    type ObsidianLiveSyncSettings,
+} from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type { ContentReadResource } from "@vrtmrz/livesync-commonlib/replication";
+import type {
+    IReplicationService,
+    ReflectionRecoveryCapability,
+} from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
 
 type ActivityOptions = {
     label?: string;
@@ -72,7 +84,23 @@ export class ObsidianReplicatorService extends InjectableReplicatorService<Obsid
 // InjectableFileProcessingService
 export class ObsidianFileProcessingService extends InjectableFileProcessingService<ObsidianServiceContext> {}
 // InjectableReplicationService
-export class ObsidianReplicationService extends InjectableReplicationService<ObsidianServiceContext> {}
+export class ObsidianReplicationService extends InjectableReplicationService<ObsidianServiceContext> {
+    private readonly _reflectionRecovery: ReflectionRecoveryCapability = {
+        canRetainFailedReflection: () => this.settingService.currentSettings().maxMTimeForReflectEvents <= 0,
+        canRetryResource: (resource: ContentReadResource) => {
+            const settings = this.settingService.currentSettings();
+            return (
+                settings.maxMTimeForReflectEvents <= 0 &&
+                (resource === "local-database" || (settings.remoteType === REMOTE_COUCHDB && settings.readChunksOnline))
+            );
+        },
+    };
+
+    /** Expose this host's recovery predicates as one capability. */
+    override get reflectionRecovery(): ReflectionRecoveryCapability {
+        return this._reflectionRecovery;
+    }
+}
 // InjectableRemoteService
 export class ObsidianRemoteService extends InjectableRemoteService<ObsidianServiceContext> {}
 // InjectableConflictService
@@ -84,4 +112,29 @@ export class ObsidianTestService extends InjectableTestService<ObsidianServiceCo
 
 export class ObsidianKeyValueDBService extends KeyValueDBService<ObsidianServiceContext, IDBKeyValueDatabase> {}
 
-export class ObsidianControlService extends ControlService<ObsidianServiceContext> {}
+type ObsidianControlServiceDependencies = ControlServiceDependencies & {
+    /** Replication port owned by the host composition for durable failure registration. */
+    replicationService: IReplicationService;
+};
+
+export class ObsidianControlService extends ControlService<ObsidianServiceContext> {
+    private readonly replication: IReplicationService;
+
+    constructor(context: ObsidianServiceContext, dependencies: ObsidianControlServiceDependencies) {
+        super(context, dependencies);
+        this.replication = dependencies.replicationService;
+    }
+
+    /** Ordinary start-up honours the live content-check setting and awaits durable failure registration. */
+    protected override getStartupScanPolicy(): StartupScanPolicy {
+        const settings = this.services.settingService.currentSettings();
+        return {
+            strictContentCheck: settings.strictContentCheckOnStartup === true,
+            ignoreSuspending: false,
+            continueOnFileFailure: true,
+            onReflectionFailed: async (target, error) => {
+                await this.replication.onFileReflectionFailed(target, error);
+            },
+        };
+    }
+}

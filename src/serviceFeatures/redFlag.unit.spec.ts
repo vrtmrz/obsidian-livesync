@@ -4,6 +4,8 @@ import { ServiceRebuilder } from "@vrtmrz/livesync-commonlib/compat/serviceModul
 import { describe, it, expect, vi } from "vitest";
 import { createServiceContext } from "@vrtmrz/livesync-commonlib/context";
 import type { LogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
+import { ObsidianRebuilder } from "@/serviceModules/ObsidianRebuilder";
+import { encodeIdentity } from "@vrtmrz/livesync-commonlib/compat/pouchdb/localDatabaseIdentity";
 import {
     FlagFilesHumanReadable,
     FlagFilesOriginal,
@@ -123,7 +125,11 @@ const createSettingServiceMock = () => {
             Object.assign(settings, partial);
             return Promise.resolve();
         }),
-        suspendAllSync: vi.fn(() => Promise.resolve()),
+        savePartialSettings: vi.fn((partial: any) => {
+            Object.assign(settings, partial);
+            return Promise.resolve();
+        }),
+        suspendAllSync: Object.assign(vi.fn(() => Promise.resolve()), { addHandler: vi.fn() }),
         suspendExtraSync: vi.fn(() => Promise.resolve()),
         config: {
             getValue: vi.fn(async (key: string, defaultValue = "") => smallConfig.get(key) ?? defaultValue),
@@ -168,6 +174,7 @@ const createRebuilderMock = () => {
         $fetchLocalDBFast: vi.fn(async () => {}),
         $rebuildEverything: vi.fn(async () => {}),
         finishRebuild: vi.fn(async () => true),
+        clearFastFetchCheckpoint: vi.fn(async () => {}),
     };
 };
 
@@ -993,6 +1000,7 @@ describe("Red Flag Feature", () => {
                 syncOnFileOpen: true,
                 syncAfterMerge: true,
                 suspendParseReplicationResult: false,
+                localDatabaseIdentity: `${encodeURIComponent("previous-pouch")}|${encodeURIComponent("previous-id")}`,
             });
             host.mocks.ui.confirm.confirmWithMessage
                 .mockResolvedValueOnce(SIMPLE_FETCH_STAGE1_REMOTE_WINS)
@@ -1012,6 +1020,14 @@ describe("Red Flag Feature", () => {
             expect(result).toBe(false);
             expect(host.mocks.rebuilder.$fetchLocalDBFast).not.toHaveBeenCalled();
             expect(host.mocks.setting.suspendAllSync).not.toHaveBeenCalled();
+            expect(host.mocks.setting.settings.localDatabaseIdentity).toBe(
+                `${encodeURIComponent("previous-pouch")}|${encodeURIComponent("previous-id")}`
+            );
+            expect(
+                host.mocks.setting.savePartialSettings.mock.calls.some(
+                    ([partial]) => typeof partial === "object" && partial !== null && "localDatabaseIdentity" in partial
+                )
+            ).toBe(false);
             expect(host.mocks.setting.applyPartial).toHaveBeenCalledWith(
                 {
                     suspendFileWatching: true,
@@ -2077,16 +2093,34 @@ describe("Issue 1244: completed Fetch followed by another Join", () => {
             host.mocks.ui.confirm.confirmWithMessage.mockImplementation(
                 async (_title, _message, buttons) => buttons[0]
             );
-            const reset = {
-                API: { getAppID: () => "receiver-app" },
+            const recreatedPouch = {
+                name: "receiver-pouch",
+                id: async () => "receiver-pouch-id",
+                get: async () => {
+                    throw new Error("unexpected get");
+                },
+            };
+            const database = {
+                onDatabaseReset: { addHandler: vi.fn() },
+                resetDatabaseForCurrentSettings: vi.fn(
+                    async (onRecreated?: (pouch: typeof recreatedPouch) => Promise<void>) => {
+                        await onRecreated?.(recreatedPouch);
+                        return true;
+                    }
+                ),
+                localDatabaseDirect: { localDatabase: recreatedPouch },
+            };
+            const obsidianRebuilder = new ObsidianRebuilder({
+                events: context.events,
+                API: { getAppID: () => "receiver-app", addLog: vi.fn() },
                 setting: host.services.setting,
-                database: { resetDatabaseForCurrentSettings: vi.fn(async () => true) },
+                UI: { confirm: host.mocks.ui.confirm },
+                database,
                 databaseEvents: {},
                 replicator: {},
-                events: context.events,
-            };
+            } as never);
             host.mocks.rebuilder.$fetchLocalDBFast.mockImplementation(async () => {
-                await ServiceRebuilder.prototype.resetLocalDatabase.call(reset as any);
+                await obsidianRebuilder.resetLocalDatabase();
             });
             const cleanup = vi.fn(async () => {
                 await host.mocks.storageAccess.delete(FlagFilesHumanReadable.FETCH_ALL);
@@ -2095,6 +2129,12 @@ describe("Issue 1244: completed Fetch followed by another Join", () => {
             await expect(askAndPerformFastSetupOnScheduledFetchAll(host as any, vi.fn(), cleanup)).resolves.toBe(true);
             expect(host.mocks.ui.confirm.confirmWithMessage).toHaveBeenCalledTimes(2);
             expect(host.mocks.setting.settings.additionalSuffixOfDatabaseName).toBe("receiver-app");
+            expect(host.mocks.setting.settings.localDatabaseIdentity).toBe(
+                encodeIdentity("receiver-pouch", "receiver-pouch-id")
+            );
+            expect(host.mocks.setting.savePartialSettings).toHaveBeenCalledWith({
+                localDatabaseIdentity: encodeIdentity("receiver-pouch", "receiver-pouch-id"),
+            });
             expect(cleanup).toHaveBeenCalledOnce();
 
             await host.services.setting.applyPartial({ additionalSuffixOfDatabaseName: initialSuffix });

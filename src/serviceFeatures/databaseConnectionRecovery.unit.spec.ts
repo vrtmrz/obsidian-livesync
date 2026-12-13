@@ -37,9 +37,11 @@ function setup(registerRecovery = true, platform = "obsidian") {
         onLocalDatabaseError: event("error"),
     };
     database.canReadCurrentDatabaseInfo.mockImplementation(async () => database.localDatabaseDirect.isReady);
+    const askSelectStringDialogue = vi.fn(async () => "Close and stay paused");
     const services = {
         context: { events },
         API: { addLog: vi.fn(), getPlatform: () => platform },
+        UI: { confirm: { askSelectStringDialogue } },
         database,
         databaseEvents: {
             onBeforeDatabaseResume: event("foreground"),
@@ -55,7 +57,7 @@ function setup(registerRecovery = true, platform = "obsidian") {
         },
         fileProcessing: { commitPendingFileEvents: vi.fn(async () => true) },
         replicator: { onCloseActiveReplication: vi.fn(async () => true) },
-        setting: { currentSettings: () => ({ isConfigured: true }) },
+        setting: { currentSettings: () => ({ isConfigured: true }), applyPartial: vi.fn(async () => {}) },
     };
     const dispatch = { pauseDispatch: vi.fn(async (): Promise<void> => {}), resumeDispatch: vi.fn() };
     const visible = vi.fn(() => true);
@@ -89,7 +91,7 @@ describe("local database connection recovery", () => {
 
         await expect(callbacks.foreground()).resolves.toBe(true);
 
-        expect(database.reopenDatabase).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), {
+        expect(database.reopenDatabase).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
             isCurrent: expect.any(Function),
             prepareForRecovery: false,
         });
@@ -126,11 +128,33 @@ describe("local database connection recovery", () => {
 
         await expect(callbacks.foreground()).resolves.toBe(false);
         expect(services.API.addLog).toHaveBeenCalledWith(
-            expect.stringContaining("Please restart Obsidian"),
+            expect.stringContaining("Please restart Obsidian to check the database again."),
             expect.anything(),
             expect.anything()
         );
         expect(suspensionRequested).not.toHaveBeenCalled();
+        expect(services.UI.confirm.askSelectStringDialogue).not.toHaveBeenCalled();
+    });
+
+    it("pauses and explains a thrown reopen failure before replaying pending work", async () => {
+        const { callbacks, selected, services, database, dispatch } = setup();
+        database.canReadCurrentDatabaseInfo.mockRejectedValueOnce(closing());
+        database.reopenDatabase.mockRejectedValueOnce(new Error("Could not open Pouch"));
+
+        await expect(callbacks.error(selected, closing())).resolves.toBe(false);
+
+        expect(services.setting.applyPartial).toHaveBeenCalledExactlyOnceWith(
+            { suspendFileWatching: true, suspendParseReplicationResult: true },
+            true
+        );
+        expect(services.setting.applyPartial).toHaveBeenCalledBefore(services.UI.confirm.askSelectStringDialogue);
+        expect(services.UI.confirm.askSelectStringDialogue).toHaveBeenCalledExactlyOnceWith(
+            expect.stringContaining("Generate full report"),
+            ["Close and stay paused", "Restart Obsidian"],
+            { title: "Could not start the local database", defaultAction: "Close and stay paused" }
+        );
+        expect(dispatch.resumeDispatch).not.toHaveBeenCalled();
+        expect(services.fileProcessing.commitPendingFileEvents).not.toHaveBeenCalled();
     });
 
     it("uses the same iOS access check for local database failures during startup", async () => {

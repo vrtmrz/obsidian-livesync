@@ -1,24 +1,10 @@
-import type { DatabaseFileAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/DatabaseFileAccess";
-import type { Rebuilder } from "@vrtmrz/livesync-commonlib/compat/interfaces/DatabaseRebuilder";
-import type { IFileHandler } from "@vrtmrz/livesync-commonlib/compat/interfaces/FileHandler";
-import type { StorageAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/StorageAccess";
+import type { ServiceModules as CommonServiceModules } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import type { IServiceHub } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
+import type { ReplicateResultProcessor } from "./serviceModules/replication/ReplicateResultProcessor";
 
-export interface ServiceModules {
-    storageAccess: StorageAccess;
-    /**
-     * Database File Accessor for handling file operations related to the database, such as exporting the database, importing from a file, etc.
-     */
-    databaseFileAccess: DatabaseFileAccess;
-
-    /**
-     * File Handler for handling file operations related to replication, such as resolving conflicts, applying changes from replication, etc.
-     */
-    fileHandler: IFileHandler;
-    /**
-     * Rebuilder for handling database rebuilding operations.
-     */
-    rebuilder: Rebuilder;
+/** Hosts which apply received changes own one processor alongside their file operations. */
+export interface ServiceModules extends CommonServiceModules {
+    readonly replicateResultProcessor: ReplicateResultProcessor;
 }
 
 export interface LiveSyncHost {

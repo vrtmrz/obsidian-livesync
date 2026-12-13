@@ -511,7 +511,8 @@ export class ModuleLog extends AbstractObsidianModule {
             name: "Generate full report for opening the issue with debug info",
             callback: async () => {
                 const recentLog = [...logForDump];
-                const report = await generateReport(this.services.setting.currentSettings(), this.core);
+                const { setting, vault, database } = this.services;
+                const report = await generateReport({ services: { setting, vault, database }, serviceModules: {} });
                 const info = {
                     ...report,
                     recentLog: recentLog.map(redactLog),

@@ -276,7 +276,32 @@ Start with [P2P diagnostic observations, logs, and transfer progress](tips/p2p-d
 
 ## Obsidian or LiveSync remains suspended
 
-Follow [Recovery and flag files](recovery.md). A `redflag.md` emergency stop remains active until it is removed outside Obsidian. Fetch and rebuild flags have different, potentially destructive meanings; do not create them merely to clear a warning.
+If you placed `redflag.md` at the Vault root, Self-hosted LiveSync stops before
+opening its local database. You can read the log and generate a Report during
+this stop. The integrity and usage tools need the database to be open. Follow
+[Inspect a database while ordinary synchronisation stays paused](recovery.md#inspect-a-database-while-ordinary-synchronisation-stays-paused)
+if you need either tool.
+
+If Self-hosted LiveSync reports a **local database mismatch**, the database
+it opened differs from the record in the Vault's plug-in settings. Applying changes could
+associate them with the wrong version of a note. Choose **Close and stay
+paused** to keep the plug-in suspended, or restart Obsidian to check again.
+Before restarting, you can run **Generate full report for opening the issue with debug info**
+from the command palette. Its `recentLog` includes recent verbose entries even when
+verbose display is off. The settings entry reads `Unavailable: closed` after the
+database closes.
+
+If you used **Delete** under **Maintenance** to reset the local database, the
+new database is empty and the saved record still identifies the previous one.
+Restarting Obsidian repeats the same check. Choose **Close and stay paused**
+while you [decide which copy to keep](recovery.md#first-choose-the-authoritative-copy).
+
+If you deliberately copied or restored this plug-in's `data.json`, the record
+can refer to another database. If you recognise the local database you intend
+to keep, back up the Vault first. **Use this local database** saves its identity
+for future checks and restarts Obsidian. If the plug-in could not verify the
+database, the cause may still be unknown. Fetch
+and Rebuild each require a choice of which copy to keep. [Recovery and flag files](recovery.md)
 
 ## Further technical context
 

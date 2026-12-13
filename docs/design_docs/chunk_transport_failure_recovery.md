@@ -63,7 +63,7 @@ not from an error name, message, or cause inspection.
 | Responsibility | Existing mechanism to extend or reuse |
 |---|---|
 | Identify the failed content read | Authoritative retrieval and scanner results; carry the failed operation's `resources[]` and original error to the reflection owner |
-| Retain and deduplicate targets; execute recovery | [ReplicateResultProcessor](../../src/serviceFeatures/replication/ReplicateResultProcessor.ts), including its current document queue |
+| Retain and deduplicate targets; execute recovery | [ReplicateResultProcessor](../../src/serviceModules/replication/ReplicateResultProcessor.ts), including its current document queue |
 | Persist unresolved work | The same processor's `replicationResultProcessorSnapshot` |
 | Decide when to retry | Recovery of every resource recorded for the target, followed by the existing guarded admission and saved allowance |
 | Apply current content safely | Existing [reflection paths](file_write_and_reflection_paths.md), locking, and [provenance and conflict policy](../specs_conflict_resolution.md) |
@@ -219,14 +219,19 @@ remains outstanding.
 
 ## Implementation and publication
 
-The existing processor owns the runnable document queue and serialised snapshot
-writes. Its private [ReflectionRecoveryState](../../src/serviceFeatures/replication/reflectionRecoveryState.ts)
-instance owns retained targets, recovery-attempt markers, and the database
-generation. Recovery markers are saved before dispatch and remain distinguishable
-from ordinary work during restoration. Only the Obsidian host enables this
-integration; CLI and browser hosts keep their existing behaviour.
+In the unreleased implementation, Obsidian, the CLI, and WebApp each construct
+one `ReplicateResultProcessor` ServiceModule. Only Obsidian enables the recovery
+policy. The processor consults that policy when retaining a failure and when
+handling a resource recovery signal. It saves the runnable queue and reserved
+retries together, so an interrupted retry remains available for review when
+ordinary work resumes.
 
-`ReflectionRecoveryState` owns retained reflection identity, validity, and the one-use allowance.
+The processor’s private [PendingReflectionRegistry](../../src/serviceModules/replication/PendingReflectionRegistry.ts)
+tracks each retained revision, its remaining resources, its one automatic
+attempt, and the database generation. The [review feature](../../src/serviceFeatures/replication/reflectionRecoveryReview.ts)
+uses the processor’s view to list targets and request retries. The processor
+saves each reservation before dispatch.
+
 The resource scope owns only the lifetime of one application: it releases that
 operation's resources, listeners, and running marker and awaits asynchronous
 cleanup. These scopes are composed, not merged. Scope invalidation does not
@@ -234,7 +239,7 @@ cancel a started write or change which Metadata revision is selected. An
 obsolete target cannot update a newer target after asynchronous work. Cleanup
 failure is not reclassified as a content-read failure, and failure to save the
 retained target is returned to the owner rather than hidden by cleanup. The
-[single-document application](../../src/serviceFeatures/replication/applyReplicatedDocument.ts)
+[single-document application](../../src/serviceModules/replication/applyReplicatedDocument.ts)
 uses this scope without accessing mutable target maps or owning another queue.
 
 The operation owner propagates a required read failure to the reflection owner,

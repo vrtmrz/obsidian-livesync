@@ -455,6 +455,21 @@ export const liveSyncProvisionalEnglishMessages = {
     "Read normal-file Metadata and current conflicts locally and in CouchDB, then compare content for suspect groups. Choose original names or pseudonyms before starting.":
         "Read normal-file Metadata and current conflicts locally and in CouchDB, then compare content for suspect groups. Choose original names or pseudonyms before starting.",
     Inspect: "Inspect",
+    "Return to setup on the next start? Your saved connection details and local database will be kept.":
+        "Return to setup on the next start? Your saved connection details and local database will be kept.",
+    "Unsaved changes to settings will be discarded.": "Unsaved changes to settings will be discarded.",
+    "Your Vault files and the remote database will be kept. Obsidian will restart after the reset.":
+        "Your Vault files and the remote database will be kept. Obsidian will restart after the reset.",
+    "The new settings could not be saved. The local database was left intact. Synchronisation is paused.":
+        "The new settings could not be saved. The local database was left intact. Synchronisation is paused.",
+    "Settings have been reset, but the local database may still contain data. Obsidian will restart when you close this message.":
+        "Settings have been reset, but the local database may still contain data. Obsidian will restart when you close this message.",
+    "Both reset actions require an open local database.": "Both reset actions require an open local database.",
+    "This leaves your Vault files and settings in place. If you see a database mismatch warning after restarting Obsidian, synchronisation stays paused.":
+        "This leaves your Vault files and settings in place. If you see a database mismatch warning after restarting Obsidian, synchronisation stays paused.",
+    "The local database reset did not complete.": "The local database reset did not complete.",
+    "The local database must be open to inspect its integrity or usage. The log and Report are available while it is closed.":
+        "The local database must be open to inspect its integrity or usage. The log and Report are available while it is closed.",
     "Inspect database integrity": "Inspect database integrity",
     "Inspection completed. Review the findings and coverage before sharing.":
         "Inspection completed. Review the findings and coverage before sharing.",
@@ -514,6 +529,45 @@ export const liveSyncProvisionalEnglishMessages = {
     "To:": "To:",
     "Info:": "Info:",
     "To stop the countdown, tap anywhere on the dialogue": "To stop the countdown, tap anywhere on the dialogue",
+    "Local database access could not be restored. Please restart Obsidian to check the database again.":
+        "Local database access could not be restored. Please restart Obsidian to check the database again.",
+    "Could not save the suspension settings. Staying paused for this session.":
+        "Could not save the suspension settings. Staying paused for this session.",
+    "The saved local database identity is malformed. Staying paused.":
+        "The saved local database identity is malformed. Staying paused.",
+    "Could not remove the previous Fast Fetch checkpoint. Staying paused.":
+        "Could not remove the previous Fast Fetch checkpoint. Staying paused.",
+    "Could not save the local database identity. Staying paused.":
+        "Could not save the local database identity. Staying paused.",
+    "We could not confirm that this is the correct local database for this Vault.":
+        "We could not confirm that this is the correct local database for this Vault.",
+    "Please also refer to the troubleshooting guide in the Self-hosted LiveSync repository.":
+        "Please also refer to the troubleshooting guide in the Self-hosted LiveSync repository.",
+    "If the problem persists, stay paused and search for **Generate full report** in the command palette to check the detailed log.":
+        "If the problem persists, stay paused and search for **Generate full report** in the command palette to check the detailed log.",
+    "Local database mismatch detected": "Local database mismatch detected",
+    "Could not verify the local database": "Could not verify the local database",
+    "Could not start the local database": "Could not start the local database",
+    "Close and stay paused": "Close and stay paused",
+    "Restart Obsidian": "Restart Obsidian",
+    "Use this local database": "Use this local database",
+    "The local database does not match the saved record for this Vault.":
+        "The local database does not match the saved record for this Vault.",
+    "We could not find a record of which local database this Vault used before.":
+        "We could not find a record of which local database this Vault used before.",
+    "Using this database could apply changes to the wrong version of a note.":
+        "Using this database could apply changes to the wrong version of a note.",
+    "We recommend restarting Obsidian to check the database again.":
+        "We recommend restarting Obsidian to check the database again.",
+    "Self-hosted LiveSync pauses file updates and synchronisation if the local database cannot be verified.":
+        "Self-hosted LiveSync pauses file updates and synchronisation if the local database cannot be verified.",
+    "We recommend restarting Obsidian to try again.": "We recommend restarting Obsidian to try again.",
+    "To see the detailed log, close this dialogue and search for **Generate full report** in the command palette.":
+        "To see the detailed log, close this dialogue and search for **Generate full report** in the command palette.",
+    "Deliberately copying, editing, or restoring this plug-in's `data.json` can leave a record for a different database. If you know this is the database you intend to keep, back up the Vault, then select **${action}**. This records this database for future checks and restarts Obsidian. After restarting, you may be asked whether to resume file monitoring and apply database changes to your Vault. Resuming these operations requires another restart.":
+        "Deliberately copying, editing, or restoring this plug-in's `data.json` can leave a record for a different database. If you know this is the database you intend to keep, back up the Vault, then select **${action}**. This records this database for future checks and restarts Obsidian. After restarting, you may be asked whether to resume file monitoring and apply database changes to your Vault. Resuming these operations requires another restart.",
+    "The local database does not match the saved record for this Vault (${comparison}). Staying paused.":
+        "The local database does not match the saved record for this Vault (${comparison}). Staying paused.",
 } as const;
 
 export type LiveSyncProvisionalMessageKey = keyof typeof liveSyncProvisionalEnglishMessages;

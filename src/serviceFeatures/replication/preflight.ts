@@ -9,18 +9,12 @@ import {
     REMOTE_RESOURCE_KINDS,
     type ReplicationPreparationResult,
 } from "@vrtmrz/livesync-commonlib/replication";
-import type { LiveSyncBaseCore } from "@/LiveSyncBaseCore";
-
-type ReplicationPreflightServices = Pick<LiveSyncBaseCore["services"], "API" | "replicator" | "setting">;
-
-interface ReplicationPreflightContext {
-    readonly services: ReplicationPreflightServices;
-}
+import type { NecessaryServicesInterfaces } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 
 /** Return the generic online preflight without inspecting a provider kind. */
 export function createOnlineReplicationPreflight(
     errorManager: UnresolvedErrorManager,
-    context: ReplicationPreflightContext
+    context: NecessaryServicesInterfaces<"API", never>
 ) {
     return function isOnlineAndCanReplicate(showMessage: boolean): Promise<ReplicationPreparationResult> {
         const errorMessage = "Network is offline";
@@ -40,7 +34,7 @@ export function createOnlineReplicationPreflight(
  */
 export function createSecuritySeedPreflight(
     errorManager: UnresolvedErrorManager,
-    context: ReplicationPreflightContext
+    context: NecessaryServicesInterfaces<"replicator" | "setting", never>
 ) {
     return async function canReplicateWithSecuritySeed(showMessage: boolean): Promise<ReplicationPreparationResult> {
         const currentSettings = context.services.setting.currentSettings();

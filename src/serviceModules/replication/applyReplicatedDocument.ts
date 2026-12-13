@@ -1,4 +1,4 @@
-import type { LiveSyncBaseCore } from "@/LiveSyncBaseCore";
+import type { IDatabaseService } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
 import type { LoadedEntry, MetaEntry } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import {
     ContentReadError,
@@ -8,10 +8,11 @@ import {
 } from "@vrtmrz/livesync-commonlib/replication";
 import { isNotFoundError } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
 import { LOG_LEVEL_DEBUG, LOG_LEVEL_VERBOSE, type LOG_LEVEL } from "@vrtmrz/livesync-commonlib/compat/common/logger";
-import type { ReflectionApplicationScope } from "./reflectionRecoveryState";
+import type { ReflectionApplicationScope } from "./PendingReflectionRegistry";
 
 export interface ReplicatedDocumentApplicationContext {
-    getLocalDatabase(): Pick<LiveSyncBaseCore["localDatabase"], "getRaw" | "readDBEntryFromMeta">;
+    /** Owning database service; the current handle is resolved during each operation. */
+    readonly database: IDatabaseService;
     isValidPath(entry: MetaEntry): boolean;
     processOptional(entry: LoadedEntry): Promise<boolean>;
     applyToStorage(entry: MetaEntry, operation: ReflectionOperationContext): Promise<FileReflectionResult | undefined>;
@@ -27,7 +28,10 @@ export async function checkDocumentRevision(
 ): Promise<boolean> {
     let saved;
     try {
-        saved = await context.getLocalDatabase().getRaw<LoadedEntry>(entry._id, { conflicts: true, revs_info: true });
+        saved = await context.database.localDatabase.getRaw<LoadedEntry>(entry._id, {
+            conflicts: true,
+            revs_info: true,
+        });
     } catch (cause) {
         if (isNotFoundError(cause)) {
             return true;
@@ -56,7 +60,7 @@ export async function applyReplicatedDocument(
     const deleted = entry._deleted === true || entry.deleted === true;
     const content = deleted
         ? { ...entry, data: "" }
-        : await context.getLocalDatabase().readDBEntryFromMeta({ ...entry }, false, true);
+        : await context.database.localDatabase.readDBEntryFromMeta({ ...entry }, false, true);
     if (!content) {
         throw new ContentReadError({ documentId: entry._id, revision: entry._rev, resources: [], cause: undefined });
     }

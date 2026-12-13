@@ -15,7 +15,14 @@ import { CURRENT_SETTING_VERSION } from "@vrtmrz/livesync-commonlib/compat/commo
 import { DoctorRegulation } from "@vrtmrz/livesync-commonlib/compat/common/configForDoc";
 import type ObsidianLiveSyncPlugin from "@/main.ts";
 import type { App } from "obsidian";
-import type { DocumentID, EntryDoc, FilePathWithPrefix } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import {
+    NODEINFO_DOCID,
+    SuffixDatabaseName,
+    type DocumentID,
+    type EntryDoc,
+    type EntryNodeInfo,
+    type FilePathWithPrefix,
+} from "@vrtmrz/livesync-commonlib/compat/common/types";
 
 const vault = await createTemporaryVault({ prefix: "livesync-database-recovery-", pluginIds: [] });
 const port = Number(process.env.E2E_OBSIDIAN_REMOTE_DEBUGGING_PORT ?? 19361);
@@ -69,7 +76,16 @@ try {
             };
             return Boolean(host.app?.plugins?.manifests?.["obsidian-livesync"]);
         });
-        await page.evaluate(async () => {
+        const seed = {
+            suffix: SuffixDatabaseName,
+            node: {
+                _id: NODEINFO_DOCID,
+                type: "nodeinfo",
+                nodeid: "database-recovery-fixture",
+                v20220607: true,
+            } satisfies EntryNodeInfo,
+        };
+        const enableWithPriorDatabase = async ({ suffix, node }: typeof seed) => {
             const host = window as unknown as {
                 app: App & {
                     plugins: {
@@ -90,20 +106,33 @@ try {
             };
             try {
                 await app.plugins.enablePluginAndSave("obsidian-livesync");
-                state.remove = app.plugins.plugins[
-                    "obsidian-livesync"
-                ].core.services.appLifecycle.onScanningStartupIssues.addHandler(async () => {
+                const services = app.plugins.plugins["obsidian-livesync"].core.services;
+                state.remove = services.appLifecycle.onScanningStartupIssues.addHandler(async () => {
                     state.complete = true;
                     return true;
                 });
                 (window as unknown as Record<string, unknown>)[key] = state;
+
+                // A previously used Vault has a node document before its first identity check.
+                const raw = services.database.createPouchDBInstance<EntryNodeInfo>(
+                    services.vault.getVaultName() + suffix,
+                    {
+                        adapter: "idb",
+                    }
+                );
+                try {
+                    await raw.put(node);
+                } finally {
+                    await raw.close();
+                }
             } finally {
                 app.workspace.onLayoutReady = onLayoutReady;
                 for (const callback of callbacks) {
                     onLayoutReady.call(app.workspace, callback);
                 }
             }
-        });
+        };
+        await page.evaluate(enableWithPriorDatabase, seed);
         await page.waitForFunction(() => {
             const { app } = window as unknown as {
                 app: { plugins: { plugins: Record<string, ObsidianLiveSyncPlugin> } };
@@ -112,7 +141,11 @@ try {
                 "__livesyncDatabaseRecoveryStartupScan"
             ];
             const core = app.plugins.plugins["obsidian-livesync"].core;
-            return core.services.appLifecycle.isReady() && state?.complete === true;
+            return (
+                core.services.appLifecycle.isReady() &&
+                state?.complete === true &&
+                Boolean(core.services.setting.currentSettings().localDatabaseIdentity)
+            );
         });
         await page.evaluate(() => {
             const key = "__livesyncDatabaseRecoveryStartupScan";
@@ -126,17 +159,20 @@ try {
             contentHash,
             contentSize,
             timeoutMs,
+            nodeInfoDocId,
         }: {
             receivedFixturePath: string;
             content: string;
             contentHash: string;
             contentSize: number;
             timeoutMs: number;
+            nodeInfoDocId: string;
         }) => {
             const { app } = window as unknown as {
                 app: App & { plugins: { plugins: Record<string, ObsidianLiveSyncPlugin> } };
             };
             const { core } = app.plugins.plugins["obsidian-livesync"];
+            const identityBeforeRecovery = core.services.setting.currentSettings().localDatabaseIdentity;
             const before = core.services.database.localDatabase;
             const pouch = before.localDatabase as typeof before.localDatabase & { id(): Promise<string> };
             const id = await pouch.id();
@@ -319,6 +355,8 @@ try {
                 await new Promise((resolve) => setTimeout(resolve, 25));
             }
             const after = core.services.database.localDatabase;
+            const survivingNode = await after.localDatabase.get<EntryNodeInfo>(nodeInfoDocId);
+            const identityAfterRecovery = core.services.setting.currentSettings().localDatabaseIdentity;
             const retained = await after.localDatabase.get(leaf._id);
             let receivedFileContent: string | undefined;
             let receivedDatabaseContent: string | undefined;
@@ -400,6 +438,9 @@ try {
                 receivedQueueCleared: !receivedQueued,
                 replaced: after !== before,
                 sameDatabase: id === (await (after.localDatabase as typeof pouch).id()),
+                identityRegistered: Boolean(identityBeforeRecovery),
+                identitySurvived: identityAfterRecovery === identityBeforeRecovery,
+                nodeId: survivingNode.nodeid,
                 revisionMatches: retained._rev === stored.rev,
                 contentMatches: "data" in retained && retained.data === leaf.data,
                 committed,
@@ -413,6 +454,7 @@ try {
             contentHash: receivedContentHash,
             contentSize: receivedContentSize,
             timeoutMs: recoveryTimeoutMs,
+            nodeInfoDocId: NODEINFO_DOCID,
         };
         const result = await page.evaluate<Awaited<ReturnType<typeof runRecoveryProbe>>, typeof input>(
             runRecoveryProbe,
@@ -436,6 +478,9 @@ try {
         assert.equal(result.receivedQueueCleared, true);
         assert.equal(result.replaced, true);
         assert.equal(result.sameDatabase, true);
+        assert.equal(result.identityRegistered, true);
+        assert.equal(result.identitySurvived, true);
+        assert.equal(result.nodeId, seed.node.nodeid);
         assert.equal(result.revisionMatches, true);
         assert.equal(result.contentMatches, true);
         assert.equal(result.committed, true);

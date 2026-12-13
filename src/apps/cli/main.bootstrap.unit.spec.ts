@@ -15,7 +15,7 @@ import {
     type FilePathWithPrefix,
     type ObsidianLiveSyncSettings,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { ReplicateResultProcessor } from "@/serviceFeatures/replication/ReplicateResultProcessor";
+import { ReplicateResultProcessor } from "@/serviceModules/replication/ReplicateResultProcessor";
 import { ServiceFileHandler } from "@/serviceModules/FileHandler";
 import { ServiceFileAccessCLI } from "./serviceModules/ServiceFileAccessImpl";
 import { StorageEventManagerCLI } from "./managers/StorageEventManagerCLI";
@@ -364,6 +364,46 @@ describe("CLI database preparation", () => {
             expect(storedPaths).toEqual(["notes/local.md"]);
             expect(content).toBe("local content");
             expect(await readFile(join(vaultPath, "notes/local.md"), "utf-8")).toBe("local content");
+        }
+    );
+
+    it.each([
+        { command: "daemon" as const, ignoreSuspending: false, continueOnFileFailure: true, defers: false },
+        { command: "mirror" as const, ignoreSuspending: true, continueOnFileFailure: false, defers: false },
+        { command: "fetch" as const, ignoreSuspending: false, continueOnFileFailure: false, defers: true },
+        { command: "rebuild" as const, ignoreSuspending: false, continueOnFileFailure: false, defers: true },
+        { command: "ls" as const, ignoreSuspending: false, continueOnFileFailure: true, defers: false },
+    ])(
+        "passes the $command startup scan policy through prepareDatabaseForStartup",
+        async ({ command, ignoreSuspending, continueOnFileFailure, defers }) => {
+            const observed: unknown[][] = [];
+            const runner = vi.fn<CliCommandRunner>(async (_options, { core }) => {
+                // Observe ahead of the scanner handler so the recorded policy is complete even if the scan refuses.
+                core.services.databaseEvents.initialiseDatabase.addHandler(
+                    async (showingNotice, reopenDatabase, scanIgnoreSuspending, scanContinue, scanOptions) => {
+                        observed.push([
+                            showingNotice,
+                            reopenDatabase,
+                            scanIgnoreSuspending,
+                            scanContinue,
+                            scanOptions,
+                        ]);
+                        return true;
+                    },
+                    -100
+                );
+                await core.services.control.prepareDatabaseForStartup();
+                expect(core.services.context.command).toBe(command);
+                expect(core.services.replication.defersSnapshotRestoration).toBe(defers);
+                return false;
+            });
+
+            await start(command, runner, 1, command === "fetch" || command === "rebuild");
+
+            expect(runner).toHaveBeenCalledOnce();
+            expect(observed).toEqual([
+                [false, false, ignoreSuspending, continueOnFileFailure, { strictContentCheck: true }],
+            ]);
         }
     );
 
