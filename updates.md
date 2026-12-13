@@ -14,6 +14,7 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ### Fixed
 
+- We can type several digits in **Minimum interval for syncing** without losing focus after the first digit. Saving internal values such as encrypted connection details no longer redraws the settings page.
 - The setup wizard opens the selected Fetch or Rebuild confirmation after restart. ([#1407](https://github.com/vrtmrz/obsidian-livesync/issues/1407))
     - When joining an existing remote, we can continue to the Fetch options. When initialising a remote from this Vault, we can review the Rebuild confirmation.
     - If the wizard cannot save the settings, synchronisation stays paused on devices where we had already paused it.

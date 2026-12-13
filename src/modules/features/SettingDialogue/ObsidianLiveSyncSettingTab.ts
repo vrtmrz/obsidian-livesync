@@ -83,8 +83,15 @@ import {
     setSyncGuardSetting,
 } from "@/modules/services/ObsidianSettingService.ts";
 
-// For creating a document
-// const toc = new Set<string>();
+// Saving can regenerate these values after each keystroke. Keep the snapshot current
+// without replacing the focused control for a value that has no setting of its own.
+const GENERATED_SETTING_KEYS = new Set<AllSettingItemKey>([
+    "encryptedCouchDBConnection",
+    "encryptedPassphrase",
+    "encryptedIdDerivationKey",
+    "localDatabaseIdentity",
+    "tweakModified",
+]);
 
 export class ObsidianLiveSyncSettingTab extends PluginSettingTab {
     plugin: ObsidianLiveSyncPlugin;
@@ -611,7 +618,7 @@ export class ObsidianLiveSyncSettingTab extends PluginSettingTab {
                     } else {
                         // not modified
                         this.refreshSetting(k);
-                        if (k in OnDialogSettingsDefault) {
+                        if (k in OnDialogSettingsDefault || GENERATED_SETTING_KEYS.has(k)) {
                             continue;
                         }
                         hasLoaded = true;
