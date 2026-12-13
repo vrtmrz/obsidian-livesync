@@ -5,22 +5,12 @@ import { LiveSyncBaseCore, type LiveSyncCoreFeatureViews } from "@/LiveSyncBaseC
 import { createLiveSyncBrowserServiceHub } from "@/apps/browser/createLiveSyncBrowserServiceHub";
 import { initialiseServiceModulesFSAPI } from "@/apps/webapp/serviceModules/FSAPIServiceModules";
 import { AbstractModule } from "@/modules/AbstractModule";
-import { createReplicationFeature } from "./replication";
+import { useReplicationFeature } from "./replication";
 import { useBasicCommandsFeature } from "./basicCommands";
 import type { ReplicationSchedulingViews } from "./replicationScheduling";
-import type { ReflectionRecoveryView } from "./replication/reflectionRecoveryState";
 
-vi.mock("./replication", () => ({ createReplicationFeature: vi.fn() }));
+vi.mock("./replication", () => ({ useReplicationFeature: vi.fn() }));
 vi.mock("./basicCommands", () => ({ useBasicCommandsFeature: vi.fn() }));
-
-function createRecoveryView(): ReflectionRecoveryView {
-    return {
-        list: () => [],
-        retry: async () => {},
-        reconcile: async () => {},
-        onChanged: () => () => {},
-    };
-}
 
 type CoreFixtureOptions = {
     readonly hostFailure?: Error;
@@ -40,13 +30,8 @@ describe("core feature composition", () => {
             replicationScheduling: scheduling,
             readPendingContinuousStart: vi.fn(() => undefined),
         };
-        const recovery = createRecoveryView();
-        const register = vi.fn(() => {
+        vi.mocked(useReplicationFeature).mockImplementation(() => {
             order.push("replication handlers");
-        });
-        vi.mocked(createReplicationFeature).mockImplementation(() => {
-            order.push("prepare recovery view");
-            return { recovery, register };
         });
         vi.mocked(useBasicCommandsFeature).mockImplementation(() => {
             order.push("basic commands");
@@ -83,6 +68,7 @@ describe("core feature composition", () => {
                 hub,
                 (_core, serviceHub) => {
                     holder.serviceModules = initialiseServiceModulesFSAPI(rootHandle, _core, serviceHub);
+                    order.push("construct service modules");
                     return holder.serviceModules;
                 },
                 (core) => [new RecordingModule(core)],
@@ -99,7 +85,7 @@ describe("core feature composition", () => {
                 }
             );
 
-        return { order, hub, holder, register, scheduling, schedulingViews, recovery, construct };
+        return { order, hub, holder, scheduling, schedulingViews, construct };
     }
 
     it("prepares recovery before the shared hook and registers late handlers after add-ons, before binding", () => {
@@ -107,7 +93,7 @@ describe("core feature composition", () => {
         const core = fixture.construct();
 
         expect(fixture.order).toEqual([
-            "prepare recovery view",
+            "construct service modules",
             "shared features",
             "host features",
             "add-ons",
@@ -117,17 +103,25 @@ describe("core feature composition", () => {
         ]);
         expect(fixture.holder.hookThis).toBe(core);
         expect(fixture.holder.hostCore).toBe(core);
-        expect(fixture.holder.hostViews?.reflectionRecovery).toBe(fixture.recovery);
+        expect(fixture.holder.hostViews?.reflectionRecovery).toBe(
+            core.serviceModules.replicateResultProcessor.recovery
+        );
         expect(fixture.holder.hostViews?.replicationScheduling).toBe(fixture.scheduling);
         expect(fixture.holder.hostViews?.readPendingContinuousStart).toBe(
             fixture.schedulingViews.readPendingContinuousStart
         );
-        expect(createReplicationFeature).toHaveBeenCalledOnce();
-        const preparedHost = vi.mocked(createReplicationFeature).mock.calls[0][0];
+        expect(useReplicationFeature).toHaveBeenCalledOnce();
+        const preparedHost = vi.mocked(useReplicationFeature).mock.calls[0][0];
         expect(preparedHost).not.toBe(core);
-        expect(preparedHost.services).toBe(fixture.hub);
-        expect(preparedHost.serviceModules).toBe(fixture.holder.serviceModules);
-        expect(vi.mocked(useBasicCommandsFeature).mock.calls[0][0]).toBe(preparedHost);
+        expect(preparedHost.services.replication).toBe(fixture.hub.replication);
+        expect(preparedHost.services).not.toHaveProperty("keyValueDB");
+        expect(preparedHost.services).not.toHaveProperty("conflict");
+        expect(preparedHost.serviceModules.replicateResultProcessor).toBe(
+            fixture.holder.serviceModules?.replicateResultProcessor
+        );
+        expect(Object.keys(preparedHost.serviceModules).sort()).toEqual(["rebuilder", "replicateResultProcessor"]);
+        const commands = vi.mocked(useBasicCommandsFeature).mock.calls[0][0];
+        expect(commands.serviceModules).toEqual({ storageAccess: core.serviceModules.storageAccess });
     });
 
     it("leaves late handlers unregistered and modules unbound when host composition throws", () => {
@@ -136,8 +130,8 @@ describe("core feature composition", () => {
 
         expect(() => fixture.construct()).toThrow(failure);
 
-        expect(fixture.order).toEqual(["prepare recovery view", "shared features", "host features"]);
-        expect(fixture.register).not.toHaveBeenCalled();
+        expect(fixture.order).toEqual(["construct service modules", "shared features", "host features"]);
+        expect(useReplicationFeature).not.toHaveBeenCalled();
         expect(useBasicCommandsFeature).not.toHaveBeenCalled();
     });
 
@@ -147,8 +141,8 @@ describe("core feature composition", () => {
 
         expect(() => fixture.construct()).toThrow(failure);
 
-        expect(fixture.order).toEqual(["prepare recovery view", "shared features", "host features", "add-ons"]);
-        expect(fixture.register).not.toHaveBeenCalled();
+        expect(fixture.order).toEqual(["construct service modules", "shared features", "host features", "add-ons"]);
+        expect(useReplicationFeature).not.toHaveBeenCalled();
         expect(useBasicCommandsFeature).not.toHaveBeenCalled();
     });
 });

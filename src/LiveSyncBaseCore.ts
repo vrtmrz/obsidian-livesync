@@ -22,7 +22,7 @@ import type { InjectableServiceHub } from "@vrtmrz/livesync-commonlib/compat/ser
 import { AbstractModule } from "./modules/AbstractModule";
 import { ModuleResolvingMismatchedTweaks } from "./modules/coreFeatures/ModuleResolveMismatchedTweaks";
 import { ModuleLiveSyncMain } from "./modules/main/ModuleLiveSyncMain";
-import type { ServiceModules } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
+import type { ServiceModules } from "@/types";
 import type { Constructor } from "@vrtmrz/livesync-commonlib/compat/common/utils.type";
 import { createCentralReplicatorProviderDefinitions } from "./common/core/replication/providers";
 import {

@@ -7,10 +7,10 @@ import {
     type ReplicationFailureRequest,
 } from "@vrtmrz/livesync-commonlib/replication";
 import { $msg } from "@/common/translation";
-import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
+import type { NecessaryServicesInterfaces } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 
 /** Collaborators for applying a compatibility decision to its failed publication. */
-type CentralCompatibilityRecoveryContext = NecessaryServices<
+type CentralCompatibilityRecoveryContext = NecessaryServicesInterfaces<
     "appLifecycle" | "replicator" | "setting" | "tweakValue" | "UI",
     "rebuilder"
 >;

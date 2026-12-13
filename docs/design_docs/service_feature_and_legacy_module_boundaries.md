@@ -30,15 +30,17 @@ Do not select `AbstractModule` or `AbstractObsidianModule` merely to obtain conv
 The unreleased implementation preserves the registration order in `LiveSyncBaseCore`.
 
 1. Retain the constructed Service Hub and register Replicator providers.
-2. Construct the `ServiceModules` record.
+2. Construct the host’s `ServiceModules` record, including its replication result processor.
 3. Construct and register built-in and host-supplied Modules.
-4. Prepare the replication recovery view and call the public `initialiseServiceFeatures()` hook for the shared features.
+4. Call the public `initialiseServiceFeatures()` hook for the shared features and combine its scheduling views with the processor’s recovery view.
 5. Pass the views to the host so that it can register its own features.
 6. Construct and register add-ons.
 7. Call `registerAfterAddOns()` to register replication handlers and then basic commands.
 8. Call `onBindFunction()` for each registered Module.
 
 `prepareSharedFeatures()` takes the declared Services and ServiceModules and the bound initialisation hook. The host adapter can still receive Core for legacy integrations. A failure during host or add-on registration prevents the later handlers and Module bindings from running. This matters because handlers at the same priority run in registration order.
+
+Obsidian, the CLI, and WebApp use a [host extension of Commonlib’s module record](../../src/types.ts) with one [result processor](../../src/serviceModules/replication/createReplicateResultProcessor.ts) per Core. Obsidian borrows its recovery view to register the review command. The [replication serviceFeature](../../src/serviceFeatures/replication/index.ts) connects the same processor to lifecycle events after add-ons. WebPeer composes P2P directly and needs no result processor.
 
 The Module constructor therefore runs before its handler bindings, while the complete Service Hub and ServiceModules already exist. `bindModuleFunctions()` then invokes every `onBindFunction()` and runs `__$checkInstanceBinding()`. That diagnostic compares underscore-prefixed prototype methods with method references found in the source text of `onBindFunction()`.
 

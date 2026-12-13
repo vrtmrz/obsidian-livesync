@@ -146,7 +146,7 @@ export async function createCompressionBenchmarkDataset(options: {
     await copyRepositoryFile("ts", "src/serviceFeatures/replication/index.ts", "replicationFeature.ts");
     await copyRepositoryFile(
         "ts",
-        "src/serviceFeatures/replication/ReplicateResultProcessor.ts",
+        "src/serviceModules/replication/ReplicateResultProcessor.ts",
         "ReplicateResultProcessor.ts"
     );
 

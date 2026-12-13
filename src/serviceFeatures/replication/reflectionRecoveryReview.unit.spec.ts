@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { UICommandRegistry } from "@vrtmrz/livesync-commonlib/ui-commands";
-import type { PendingReflection, ReflectionRecoveryView } from "./ReplicateResultProcessor";
+import type { PendingReflection, ReflectionRecoveryView } from "@/serviceModules/replication/ReplicateResultProcessor";
 import { OPEN_REFLECTION_RECOVERY_REVIEW } from "./reflectionRecoveryCommand";
 
 vi.mock("@/common/translation", () => ({

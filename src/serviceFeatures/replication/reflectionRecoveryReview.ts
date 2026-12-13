@@ -2,7 +2,7 @@ import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interf
 import type { DocumentID, LoadedEntry } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { $msg } from "@/common/translation";
 import type { ObsidianNoticeGroups } from "@/modules/services/ObsidianNoticeGroups";
-import type { PendingReflection, ReflectionRecoveryView } from "./ReplicateResultProcessor";
+import type { PendingReflection, ReflectionRecoveryView } from "@/serviceModules/replication/ReplicateResultProcessor";
 import { OPEN_REFLECTION_RECOVERY_REVIEW } from "./reflectionRecoveryCommand";
 
 type ReflectionRecoveryReviewHost = NecessaryServices<"API" | "UI" | "database" | "path" | "appLifecycle", never>;

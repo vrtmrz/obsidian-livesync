@@ -4,6 +4,7 @@ import { LOG_LEVEL_URGENT } from "octagonal-wheels/common/logger";
 import { bindableFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/HandlerUtils";
 
 const unusedStartupDependencies: readonly [string, readonly string[]][] = [
+    ["@/serviceModules/replication/createReplicateResultProcessor", ["createReplicateResultProcessor"]],
     ["./serviceFeatures/replication/reflectionRecoveryReview", ["useReflectionRecoveryReview"]],
     ["@/serviceFeatures/useP2PSettingsPreparation", ["useP2PSettingsPreparation"]],
     ["./features/LiveSyncCommands.ts", ["LiveSyncCommands"]],

@@ -6,8 +6,8 @@ import { usePrepareDatabaseForUse } from "@vrtmrz/livesync-commonlib/compat/serv
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
 import { useBasicCommandsFeature, type BasicCommandsHost } from "./basicCommands";
 import { useConflictResolutionFeature } from "./conflictResolution";
-import { createReplicationFeature, type ReplicationFeatureHost } from "./replication";
-import type { ReflectionRecoveryView } from "./replication/reflectionRecoveryState";
+import { useReplicationFeature, type ReplicationFeatureHost } from "./replication";
+import type { ReflectionRecoveryView } from "@/serviceModules/replication/ReplicateResultProcessor";
 import { useReplicationScheduling, type ReplicationSchedulingViews } from "./replicationScheduling";
 
 /** Focused feature views available while a host composes its own features and UI. */
@@ -54,16 +54,62 @@ export function prepareSharedFeatures(
     host: ReplicationFeatureHost & BasicCommandsHost,
     initialiseShared: () => ReplicationSchedulingViews
 ) {
-    const replication = createReplicationFeature(host);
+    const {
+        API,
+        appLifecycle,
+        context,
+        control,
+        database,
+        databaseEvents,
+        fileProcessing,
+        path,
+        replication,
+        replicator,
+        setting,
+        tweakValue,
+        UI,
+        vault,
+    } = host.services;
+    const { rebuilder, replicateResultProcessor, storageAccess } = host.serviceModules;
     const views: LiveSyncCoreFeatureViews = {
         ...initialiseShared(),
-        reflectionRecovery: replication.recovery,
+        reflectionRecovery: replicateResultProcessor.recovery,
     };
     return {
         views,
         registerAfterAddOns() {
-            replication.register();
-            useBasicCommandsFeature(host);
+            useReplicationFeature({
+                services: {
+                    API,
+                    appLifecycle,
+                    context,
+                    database,
+                    databaseEvents,
+                    path,
+                    replication,
+                    replicator,
+                    setting,
+                    tweakValue,
+                    UI,
+                },
+                serviceModules: { rebuilder, replicateResultProcessor },
+            });
+            useBasicCommandsFeature({
+                services: {
+                    API,
+                    appLifecycle,
+                    context,
+                    control,
+                    database,
+                    fileProcessing,
+                    path,
+                    replication,
+                    setting,
+                    UI,
+                    vault,
+                },
+                serviceModules: { storageAccess },
+            });
         },
     };
 }

@@ -6,7 +6,7 @@ import { FileAccessCLI } from "./FileAccessCLI";
 import { ServiceFileAccessCLI } from "./ServiceFileAccessImpl";
 import { ServiceDatabaseFileAccessCLI } from "./DatabaseFileAccess";
 import { StorageEventManagerCLI } from "@/apps/cli/managers/StorageEventManagerCLI";
-import type { ServiceModules } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
+import type { ServiceModules } from "@/types";
 import type { IgnoreRules } from "./IgnoreRules";
 import type { CLIPathFilterOptions } from "@/apps/cli/cliPathFilter";
 import { composeSharedServiceModules } from "@/apps/serviceModules/composeSharedServiceModules";
@@ -101,11 +101,8 @@ export function initialiseServiceModulesCLI(
         vault: services.vault,
     });
 
-    const { fileHandler, rebuilder } = composeSharedServiceModules(services, databaseFileAccess, storageAccess);
-
     return {
-        rebuilder,
-        fileHandler,
+        ...composeSharedServiceModules(services, databaseFileAccess, storageAccess),
         databaseFileAccess,
         storageAccess,
     };

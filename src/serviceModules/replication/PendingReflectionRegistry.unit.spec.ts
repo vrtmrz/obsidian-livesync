@@ -2,16 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { promiseWithResolvers } from "octagonal-wheels/promises";
 import type { DocumentID } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { ContentReadFailure } from "@vrtmrz/livesync-commonlib/replication";
-import { ReflectionRecoveryState, type ReflectionSnapshot } from "./reflectionRecoveryState";
+import { PendingReflectionRegistry, type ReflectionSnapshot } from "./PendingReflectionRegistry";
 
-function recoveryState(canRetryResource: (resource: "local-database" | "remote") => boolean = () => true) {
-    return new ReflectionRecoveryState({
-        canRetainFailures: () => true,
-        canRetryResource,
-        isApplicationReady: () => true,
-        isWaitingForReset: () => false,
-        onListenerError: vi.fn(),
-    });
+function createRegistry() {
+    return new PendingReflectionRegistry(vi.fn());
 }
 
 function failure(
@@ -29,26 +23,26 @@ function failure(
 
 describe("reflection target scopes", () => {
     it("issues ordinary work without creating pending state or consuming an allowance", async () => {
-        const state = recoveryState();
+        const registry = createRegistry();
         const changed = vi.fn();
-        state.onChanged(changed);
-        const scope = state.issue("note");
+        registry.onChanged(changed);
+        const scope = registry.issue("note");
         expect(
             await scope.run(async () => {
                 scope.checkpoint();
                 return "applied";
             })
         ).toBe("applied");
-        expect(state.list()).toEqual([]);
-        expect(state.snapshot()).toEqual({});
+        expect(registry.list()).toEqual([]);
+        expect(registry.snapshot()).toEqual({});
         expect(changed).not.toHaveBeenCalled();
     });
 
     it("invalidates earlier scopes on reset even if durable reset must roll back", async () => {
-        const state = recoveryState();
-        const scope = state.issue("note");
-        scope.retainFailure(failure());
-        const reset = state.beginReset();
+        const registry = createRegistry();
+        const scope = registry.issue("note");
+        scope.retainFailure(failure(), "new-or-existing");
+        const reset = registry.beginReset();
         reset.rollback();
         const reflected = vi.fn();
         await scope.run(async () => {
@@ -56,8 +50,8 @@ describe("reflection target scopes", () => {
             reflected();
         });
         expect(reflected).not.toHaveBeenCalled();
-        expect(state.list()).toHaveLength(1);
-        const next = state.issue("note");
+        expect(registry.list()).toHaveLength(1);
+        const next = registry.issue("note");
         expect(
             await next.run(async () => {
                 next.checkpoint();
@@ -67,8 +61,8 @@ describe("reflection target scopes", () => {
     });
 
     it("waits for started work after stop and preserves its actual rejection", async () => {
-        const state = recoveryState();
-        const scope = state.issue("note");
+        const registry = createRegistry();
+        const scope = registry.issue("note");
         const io = promiseWithResolvers<void>();
         const started = promiseWithResolvers<void>();
         const settled = vi.fn();
@@ -83,22 +77,22 @@ describe("reflection target scopes", () => {
             .finally(settled);
         const result = expect(operation).rejects.toBe(error);
         await started.promise;
-        state.stop();
+        registry.stop();
         expect(settled).not.toHaveBeenCalled();
         io.reject(error);
         await result;
         expect(settled).toHaveBeenCalledTimes(1);
-        expect(scope.retainFailure(failure())).toBeUndefined();
+        expect(scope.retainFailure(failure(), "new-or-existing")).toBeUndefined();
     });
 
     it("keeps continuation and failure-retention rules distinct when a newer pending record arrives", async () => {
-        const state = recoveryState();
-        const ordinary = state.issue("note");
-        const first = ordinary.retainFailure(failure())!;
-        state.resourceRecovered("remote");
-        const attempt = state.admit(first, "automatic")!;
-        const recovery = state.issue("note", attempt);
-        state.issue("note").retainFailure(failure("2-current"));
+        const registry = createRegistry();
+        const ordinary = registry.issue("note");
+        const first = ordinary.retainFailure(failure(), "new-or-existing")!;
+        registry.resourceRecovered("remote");
+        const attempt = registry.admit(first, "automatic")!;
+        const recovery = registry.issue("note", attempt);
+        registry.issue("note").retainFailure(failure("2-current"), "new-or-existing");
         const continued = vi.fn();
         await ordinary.run(async () => {
             ordinary.checkpoint();
@@ -109,28 +103,28 @@ describe("reflection target scopes", () => {
             continued("recovery");
         });
         expect(continued.mock.calls).toEqual([["ordinary"]]);
-        expect(ordinary.retainFailure(failure())).toBeUndefined();
-        state.finishAttempt(attempt);
-        expect(state.list()).toMatchObject([{ revision: "2-current", automaticAttempted: false, state: "waiting" }]);
+        expect(ordinary.retainFailure(failure(), "new-or-existing")).toBeUndefined();
+        registry.finishAttempt(attempt);
+        expect(registry.list()).toMatchObject([{ revision: "2-current", automaticAttempted: false, state: "waiting" }]);
     });
 
     it("retains same-revision failures without refunding a previously consumed allowance", () => {
-        const state = recoveryState();
-        const scope = state.issue("note");
-        const record = scope.retainFailure(failure())!;
-        state.resourceRecovered("remote");
-        const attempt = state.admit(record, "automatic")!;
-        state.finishAttempt(attempt);
-        expect(scope.retainFailure(failure("1-first", "note", ["local-database"]))).toBe(record);
-        expect(state.canAdmit(record, "automatic")).toBe(false);
+        const registry = createRegistry();
+        const scope = registry.issue("note");
+        const record = scope.retainFailure(failure(), "new-or-existing")!;
+        registry.resourceRecovered("remote");
+        const attempt = registry.admit(record, "automatic")!;
+        registry.finishAttempt(attempt);
+        expect(scope.retainFailure(failure("1-first", "note", ["local-database"]), "new-or-existing")).toBe(record);
+        expect(registry.canAdmit(record, "automatic")).toBe(false);
     });
 
     it("keeps pending record identity private to its owner and retires inspection after removal", async () => {
-        const firstOwner = recoveryState();
-        const secondOwner = recoveryState();
+        const firstOwner = createRegistry();
+        const secondOwner = createRegistry();
         const first = firstOwner.issue("note");
         const second = secondOwner.issue("note");
-        const record = first.retainFailure(failure())!;
+        const record = first.retainFailure(failure(), "new-or-existing")!;
         const inspection = firstOwner.inspect(record);
         firstOwner.remove(record);
         const inspect = vi.fn();
@@ -149,62 +143,68 @@ describe("reflection target scopes", () => {
     });
 
     it("restores consumed attempts as review work while keeping ordinary queued revisions", () => {
-        const state = recoveryState();
-        const record = state.issue("note").retainFailure(failure())!;
-        state.resourceRecovered("remote");
-        state.admit(record, "automatic");
-        const snapshot = state.snapshot();
-        const restored = recoveryState();
+        const registry = createRegistry();
+        const record = registry.issue("note").retainFailure(failure(), "new-or-existing")!;
+        registry.resourceRecovered("remote");
+        registry.admit(record, "automatic");
+        const snapshot = registry.snapshot();
+        const restored = createRegistry();
         const keepQueued = restored.restore(snapshot);
         expect(keepQueued("note", "1-first")).toBe(false);
         expect(keepQueued("note", "2-current")).toBe(true);
         expect(restored.list()).toMatchObject([{ state: "review", reason: "interrupted", automaticAttempted: true }]);
-        restored.issue("note").retainFailure(failure("1-first", "note", ["local-database"]));
+        restored.issue("note").retainFailure(failure("1-first", "note", ["local-database"]), "new-or-existing");
         expect(snapshot.pendingReflections?.[0].resources).toEqual([]);
-        expect(state.list()[0].resources).toEqual([]);
+        expect(registry.list()[0].resources).toEqual([]);
     });
 
     it("retains an unclassified failure for review without granting an automatic retry", () => {
-        const state = recoveryState();
-        const record = state.issue("note").retainFailure(failure("1-first", "note", []));
+        const registry = createRegistry();
+        const record = registry.issue("note").retainFailure(failure("1-first", "note", []), "new-or-existing");
         expect(record).toMatchObject({ state: "review", resources: [] });
-        expect(state.admit(record!, "automatic")).toBeUndefined();
-        expect(state.list()).toHaveLength(1);
+        expect(registry.admit(record!, "automatic")).toBeUndefined();
+        expect(registry.list()).toHaveLength(1);
+    });
+
+    it("rejects a new target under existing-only admission but permits updating the same target", () => {
+        const registry = createRegistry();
+        expect(registry.issue("note").retainFailure(failure(), "existing-only")).toBeUndefined();
+        const record = registry.issue("note").retainFailure(failure(), "new-or-existing")!;
+        expect(
+            registry.issue("note").retainFailure(failure("1-first", "note", ["local-database"]), "existing-only")
+        ).toBe(record);
+        expect(registry.get("note")?.resources).toEqual(["local-database", "remote"]);
     });
 
     it.each([{ resources: [] }, { resources: ["remote"] }, { resources: ["local-database"] }] as const)(
         "does not retain internal Metadata after a $resources content failure",
         ({ resources }) => {
-            const state = recoveryState();
-            const scope = state.issue("i:hidden-file");
-            expect(scope.retainFailure(failure("1-first", "i:hidden-file", resources))).toBeUndefined();
-            expect(state.list()).toEqual([]);
+            const registry = createRegistry();
+            const scope = registry.issue("i:hidden-file");
+            expect(
+                scope.retainFailure(failure("1-first", "i:hidden-file", resources), "new-or-existing")
+            ).toBeUndefined();
+            expect(registry.list()).toEqual([]);
         }
     );
 
     it("waits for every failed resource before admitting one retry and preserves its allowance", () => {
-        const state = recoveryState();
-        const record = state.issue("note").retainFailure(failure("1-first", "note", ["local-database", "remote"]))!;
-        expect(state.admit(record, "automatic")).toBeUndefined();
-        state.resourceRecovered("local-database");
-        expect(state.get("note")?.resources).toEqual(["remote"]);
-        expect(state.admit(record, "automatic")).toBeUndefined();
-        state.resourceRecovered("remote");
-        const attempt = state.admit(record, "automatic");
+        const registry = createRegistry();
+        const record = registry
+            .issue("note")
+            .retainFailure(failure("1-first", "note", ["local-database", "remote"]), "new-or-existing")!;
+        expect(registry.admit(record, "automatic")).toBeUndefined();
+        registry.resourceRecovered("local-database");
+        expect(registry.get("note")?.resources).toEqual(["remote"]);
+        expect(registry.admit(record, "automatic")).toBeUndefined();
+        registry.resourceRecovered("remote");
+        const attempt = registry.admit(record, "automatic");
         expect(attempt).toBeDefined();
-        expect(state.get("note")?.automaticAttempted).toBe(true);
-        state.finishAttempt(attempt!);
-        const restored = recoveryState();
-        restored.restore(state.snapshot());
+        expect(registry.get("note")?.automaticAttempted).toBe(true);
+        registry.finishAttempt(attempt!);
+        const restored = createRegistry();
+        restored.restore(registry.snapshot());
         expect(restored.admit(restored.get("note")!, "automatic")).toBeUndefined();
-    });
-
-    it("clears a prerequisite only when the owner confirms that resource can retry", () => {
-        const state = recoveryState((resource) => resource !== "remote");
-        const record = state.issue("note").retainFailure(failure("1-first", "note", ["remote"]))!;
-        expect(state.resourceRecovered("remote")).toBe(false);
-        expect(state.get("note")?.resources).toEqual(["remote"]);
-        expect(state.admit(record, "automatic")).toBeUndefined();
     });
 
     it("upgrades legacy retry reasons into resource prerequisites and keeps unknowns for review", () => {
@@ -236,7 +236,7 @@ describe("reflection target scopes", () => {
                 },
             ],
         } as unknown as ReflectionSnapshot;
-        const restored = recoveryState();
+        const restored = createRegistry();
         restored.restore(snapshot);
         expect(restored.get("local")).toMatchObject({ resources: ["local-database"], state: "waiting" });
         expect(restored.get("remote")).toMatchObject({ resources: ["remote"], state: "waiting" });
@@ -265,7 +265,7 @@ describe("reflection target scopes", () => {
                 },
             ],
         } as unknown as ReflectionSnapshot;
-        const restored = recoveryState();
+        const restored = createRegistry();
 
         restored.restore(snapshot);
 
@@ -275,31 +275,31 @@ describe("reflection target scopes", () => {
     });
 
     it("publishes review-state changes once at each owning transition", () => {
-        const state = recoveryState();
-        const record = state.issue("note").retainFailure(failure())!;
+        const registry = createRegistry();
+        const record = registry.issue("note").retainFailure(failure(), "new-or-existing")!;
         const changed = vi.fn();
-        state.onChanged(changed);
+        registry.onChanged(changed);
 
-        state.markForReview(record, "manual-review");
+        registry.markForReview(record, "manual-review");
         expect(changed).toHaveBeenCalledTimes(1);
         expect(record).toMatchObject({ state: "review", reason: "manual-review" });
 
-        const attempt = state.admit(record, "manual")!;
+        const attempt = registry.admit(record, "manual")!;
         expect(changed).toHaveBeenCalledTimes(1);
-        state.finishAttempt(attempt, "manual-failed");
+        registry.finishAttempt(attempt, "manual-failed");
         expect(changed).toHaveBeenCalledTimes(2);
         expect(record).toMatchObject({ state: "review", reason: "manual-failed" });
 
-        state.finishAttempt(attempt, "stale-finish");
-        state.markForReview(undefined, "no-current-target");
+        registry.finishAttempt(attempt, "stale-finish");
+        registry.markForReview(undefined, "no-current-target");
         expect(changed).toHaveBeenCalledTimes(3);
     });
 
     it("does not swallow another scope's exit as its own", async () => {
-        const state = recoveryState();
-        const obsolete = state.issue("note");
-        state.beginReset();
-        const current = state.issue("note");
+        const registry = createRegistry();
+        const obsolete = registry.issue("note");
+        registry.beginReset();
+        const current = registry.issue("note");
         await expect(
             current.run(async () => {
                 obsolete.checkpoint();

@@ -3,6 +3,7 @@ import { VERSIONING_DOCID, type EntryDoc } from "@vrtmrz/livesync-commonlib/comp
 import { EVENT_SETTING_SAVED } from "@vrtmrz/livesync-commonlib/compat/events/coreEvents";
 import { describe, expect, it, vi } from "vitest";
 import { EVENT_APPLICATION_READY, eventHub } from "@/common/events";
+import { createReplicateResultProcessor } from "@/serviceModules/replication/createReplicateResultProcessor";
 import { useReplicationFeature } from "./index";
 
 type ParseHandler = (documents: PouchDB.Core.ExistingDocument<EntryDoc>[]) => Promise<boolean>;
@@ -103,14 +104,13 @@ function setup() {
             isValidPath: vi.fn(() => true),
         },
     };
-    const host = {
-        services,
-        serviceModules: {
-            storageAccess: { isExists: vi.fn(async () => false) },
-            fileHandler: { inspectCurrentFileProvenance: vi.fn(async () => false) },
-            rebuilder: {},
-        },
+    const serviceModules = {
+        storageAccess: { isExists: vi.fn(async () => false) },
+        fileHandler: { inspectCurrentFileProvenance: vi.fn(async () => false) },
+        rebuilder: {},
     };
+    const processor = createReplicateResultProcessor({ services, serviceModules } as never);
+    const host = { services, serviceModules: { ...serviceModules, replicateResultProcessor: processor } };
 
     useReplicationFeature(host as never);
 

@@ -16,8 +16,6 @@ import { ModuleObsidianEvents } from "./modules/essentialObsidian/ModuleObsidian
 import { ModuleObsidianSettingDialogue } from "./modules/features/ModuleObsidianSettingTab.ts";
 import { ModuleObsidianDocumentHistory } from "./modules/features/ModuleObsidianDocumentHistory.ts";
 import { ModuleObsidianGlobalHistory } from "./modules/features/ModuleGlobalHistory.ts";
-import type { InjectableServiceHub } from "@vrtmrz/livesync-commonlib/compat/services/implements/injectable/InjectableServiceHub";
-import type { PendingStorageEventStore } from "@vrtmrz/livesync-commonlib/compat/managers/adapters";
 import { LocalDatabaseMaintenance } from "./features/LocalDatabaseMainte/CmdLocalDatabaseMainte.ts";
 import { ObsidianServiceHub } from "./modules/services/ObsidianServiceHub.ts";
 import { ObsidianRebuilder } from "@/serviceModules/ObsidianRebuilder.ts";
@@ -27,6 +25,7 @@ import { StorageAccessManager } from "@vrtmrz/livesync-commonlib/compat/managers
 import { ServiceFileHandler } from "./serviceModules/FileHandler.ts";
 import { FileAccessObsidian } from "./serviceModules/FileAccessObsidian.ts";
 import { StorageEventManagerObsidian } from "./managers/StorageEventManagerObsidian.ts";
+import { createReplicateResultProcessor } from "@/serviceModules/replication/createReplicateResultProcessor";
 import type { ServiceModules } from "./types.ts";
 import { setNoticeClass } from "@vrtmrz/livesync-commonlib/compat/mock_and_interop/wrapper";
 import type { ObsidianServiceContext } from "@/modules/services/ObsidianServiceContext";
@@ -78,8 +77,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
      */
     private initialiseServiceModules(
         core: LiveSyncBaseCore<ObsidianServiceContext, LiveSyncCommands>,
-        services: InjectableServiceHub<ObsidianServiceContext>,
-        pendingEventStore: PendingStorageEventStore
+        services: ObsidianServiceHub
     ): ServiceModules {
         const storageAccessManager = new StorageAccessManager();
         // If we want to implement to the other platform, implement ObsidianXXXXXService.
@@ -95,7 +93,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             return Promise.resolve(true);
         });
         const storageEventManager = new StorageEventManagerObsidian(this, core, {
-            pendingEventStore,
+            pendingEventStore: services.pendingEventStore,
             fileProcessing: services.fileProcessing,
             setting: services.setting,
             vaultService: services.vault,
@@ -154,7 +152,12 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             storageAccess: storageAccess,
             control: services.control,
         });
+        const replicateResultProcessor = createReplicateResultProcessor(
+            { services, serviceModules: { fileHandler, storageAccess } },
+            services.replicator.runBoundedLocalApplicationActivity.bind(services.replicator)
+        );
         return {
+            replicateResultProcessor,
             rebuilder,
             fileHandler,
             databaseFileAccess,
@@ -176,11 +179,10 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
         setNoticeClass(Notice);
 
         const serviceHub = new ObsidianServiceHub(this);
-        const pendingEventStore = serviceHub.pendingEventStore;
 
         this.core = new LiveSyncBaseCore(
             serviceHub,
-            (core, services) => this.initialiseServiceModules(core, services, pendingEventStore),
+            (core) => this.initialiseServiceModules(core, serviceHub),
             (core) => {
                 const extraModules = [
                     new ModuleObsidianEvents(this, core),

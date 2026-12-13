@@ -37,6 +37,12 @@ import type { PendingStorageEventStore } from "@vrtmrz/livesync-commonlib/compat
 export class ObsidianServiceHub extends InjectableServiceHub<ObsidianServiceContext> {
     readonly pendingEventStore: PendingStorageEventStore;
 
+    /** Keep the concrete activity owner available when composing Obsidian's service modules. */
+    declare protected readonly _replicator: ObsidianReplicatorService;
+    override get replicator(): ObsidianReplicatorService {
+        return this._replicator;
+    }
+
     constructor(plugin: ObsidianLiveSyncPlugin) {
         const notices = new KeyedNoticeManager();
         const noticeGroups = new ObsidianNoticeGroupManager();

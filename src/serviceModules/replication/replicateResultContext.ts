@@ -6,11 +6,14 @@ import {
     processFilePair,
 } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/offlineScanner";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
-import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
+import type {
+    NecessaryServices,
+    NecessaryServicesInterfaces,
+} from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import type { ReflectionOperationContext } from "@vrtmrz/livesync-commonlib/compat/interfaces/FileHandler";
-import type { PendingReflectionRecord } from "./reflectionRecoveryState";
+import type { PendingReflectionRecord } from "./PendingReflectionRegistry";
 
-type ReflectionInspectionHost = NecessaryServices<
+type ReflectionInspectionHost = NecessaryServicesInterfaces<
     "API" | "setting" | "conflict" | "database" | "path",
     "storageAccess" | "fileHandler"
 >;
@@ -45,7 +48,7 @@ export async function inspectReflection(
                 (!current._conflicts?.length || services.setting.currentSettings().writeDocumentsIfConflicted);
             return confirmed ? "reflected" : "pending";
         } catch (error) {
-            createInstanceLogFunction("SF:ReflectionRecovery", services.API)(error, LOG_LEVEL_VERBOSE);
+            createInstanceLogFunction("ReflectionRecovery", services.API)(error, LOG_LEVEL_VERBOSE);
             return "pending";
         }
     }
@@ -62,12 +65,13 @@ export async function reconcileScannedDocument(
     entry: LoadedEntry,
     operation: ReflectionOperationContext
 ): Promise<unknown> {
-    const { services, serviceModules } = host;
-    const file = await serviceModules.storageAccess.getFileStub(services.path.getPath(entry));
+    const { API, context, setting, vault, path, keyValueDB } = host.services;
+    const { storageAccess, fileHandler } = host.serviceModules;
+    const file = await storageAccess.getFileStub(path.getPath(entry));
     operation.checkpoint?.();
     const result = await processFilePair(
-        host,
-        createInstanceLogFunction("SF:ReflectionRecovery", services.API),
+        { services: { context, setting, vault, path, keyValueDB }, serviceModules: { storageAccess, fileHandler } },
+        createInstanceLogFunction("ReflectionRecovery", API),
         { file: file ?? undefined, doc: entry as MetaEntry },
         {
             mode: FullScanModes.NEWER_WINS,

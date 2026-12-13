@@ -15,7 +15,7 @@ import {
     type FilePathWithPrefix,
     type ObsidianLiveSyncSettings,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { ReplicateResultProcessor } from "@/serviceFeatures/replication/ReplicateResultProcessor";
+import { ReplicateResultProcessor } from "@/serviceModules/replication/ReplicateResultProcessor";
 import { ServiceFileHandler } from "@/serviceModules/FileHandler";
 import { ServiceFileAccessCLI } from "./serviceModules/ServiceFileAccessImpl";
 import { StorageEventManagerCLI } from "./managers/StorageEventManagerCLI";
