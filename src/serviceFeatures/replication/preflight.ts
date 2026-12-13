@@ -9,13 +9,9 @@ import {
     REMOTE_RESOURCE_KINDS,
     type ReplicationPreparationResult,
 } from "@vrtmrz/livesync-commonlib/replication";
-import type { LiveSyncBaseCore } from "@/LiveSyncBaseCore";
+import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 
-type ReplicationPreflightServices = Pick<LiveSyncBaseCore["services"], "API" | "replicator" | "setting">;
-
-interface ReplicationPreflightContext {
-    readonly services: ReplicationPreflightServices;
-}
+type ReplicationPreflightContext = NecessaryServices<"API" | "replicator" | "setting", never>;
 
 /** Return the generic online preflight without inspecting a provider kind. */
 export function createOnlineReplicationPreflight(

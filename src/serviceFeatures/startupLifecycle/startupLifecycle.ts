@@ -2,6 +2,7 @@ import { EVENT_REQUEST_RUN_DOCTOR, EVENT_REQUEST_RUN_FIX_INCOMPLETE, EVENT_SETTI
 import { $msg } from "@/common/translation";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
 import { LOG_LEVEL_NOTICE } from "@vrtmrz/livesync-commonlib/compat/common/logger";
+import { OBSIDIAN_LAYOUT_PRIORITY } from "@/serviceFeatures/obsidianLayoutPriority";
 import type {
     StartupLifecycleHost,
     StartupLifecycleFeatureOptions,
@@ -12,9 +13,6 @@ import { runConfigDoctor } from "./configDoctor";
 import { checkCompromisedChunks } from "./compromisedChunks";
 import { checkIncompleteDocuments } from "./incompleteDocuments";
 import { migrateBulkSendSetting } from "./bulkSettingMigration";
-
-/** Layout admission runs after ordinary priority-0 host handlers. */
-export const STARTUP_LIFECYCLE_LAYOUT_PRIORITY = 1 as const;
 
 function readValue<T>(value: T | (() => T)): T {
     return typeof value === "function" ? (value as () => T)() : value;
@@ -169,6 +167,6 @@ export function useStartupLifecycleFeature(host: StartupLifecycleHost, options: 
         return await runConfiguredStartupLifecycle(operations);
     };
 
-    host.services.appLifecycle.onLayoutReady.addHandler(layoutAdmission, STARTUP_LIFECYCLE_LAYOUT_PRIORITY);
+    host.services.appLifecycle.onLayoutReady.addHandler(layoutAdmission, OBSIDIAN_LAYOUT_PRIORITY.admission);
     host.services.appLifecycle.onFirstInitialise.addHandler(firstInitialise);
 }

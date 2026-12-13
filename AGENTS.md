@@ -32,6 +32,9 @@ distinguish history from current instructions, and preserve existing links.
 
 ## Architecture and source ownership
 
+- Follow [Service composition and legacy Modules](devs.md#service-composition-and-legacy-modules).
+  Check existing hooks and discuss unclear ownership or extensions to a shared
+  Service with a maintainer where practicable.
 - Keep file properties, size, and paths in Metadata and file content in
   Chunks. Do not store raw content in Metadata; see
   [Data structures](docs/datastructure.md).

@@ -22,7 +22,8 @@ type KeyValueDBFixture = {
     };
 };
 type SetupOptions = {
-    readonly recoveryEnabled?: boolean;
+    readonly reflectionRecovery?: boolean;
+    readonly defersSnapshotRestoration?: boolean;
     readonly deferComposition?: boolean;
     readonly getLocalDatabase?: () => object;
     readonly keyValueDB?: KeyValueDBFixture;
@@ -63,7 +64,13 @@ function setup(options: SetupOptions = {}) {
             onSettingLoaded: { addHandler: vi.fn() },
             onBeforeUnload: { addHandler: vi.fn() },
         },
-        database: { isDatabaseReady: vi.fn(() => true), onDatabaseReset: { addHandler: vi.fn() } },
+        database: {
+            isDatabaseReady: vi.fn(() => true),
+            onDatabaseReset: { addHandler: vi.fn((handler: () => Promise<boolean>) => handler) },
+            get localDatabase() {
+                return getLocalDatabase();
+            },
+        },
         conflict: { queueCheckForIfOpen: vi.fn(async () => undefined) },
         context: createServiceContext(),
         databaseEvents: {
@@ -75,6 +82,13 @@ function setup(options: SetupOptions = {}) {
         path: { getPath: vi.fn((entry: { path: string }) => entry.path) },
         replication: {
             replicationResultCount: { value: 0 },
+            reflectionRecovery: options.reflectionRecovery
+                ? {
+                      canRetainFailedReflection: () => true,
+                      canRetryResource: () => true,
+                  }
+                : undefined,
+            defersSnapshotRestoration: options.defersSnapshotRestoration === true,
             onBeforeReplicate: {
                 addHandler: vi.fn((handler: PreparationHandler, priority = 0) => {
                     beforeReplicateHandlers.set(priority, handler);
@@ -106,31 +120,26 @@ function setup(options: SetupOptions = {}) {
         },
         setting: { currentSettings: vi.fn(() => ({})) },
         tweakValue: {},
+        UI: { confirm: {} },
         vault: {
             isTargetFile: vi.fn(async () => true),
             isFileSizeTooLarge: vi.fn(() => false),
         },
     };
-    const core = {
-        startupDatabaseOptions: { recoverFileReflectionFailures: options.recoveryEnabled === true },
-        confirm: {},
-        get localDatabase() {
-            return getLocalDatabase();
-        },
-        rebuilder: {},
+    const host = {
         services,
         serviceModules: {
             fileHandler: { inspectCurrentFileProvenance: vi.fn(async () => false) },
+            rebuilder: {},
             storageAccess: { isExists: vi.fn(async () => false) },
         },
     };
-
     if (!options.deferComposition) {
-        useReplicationFeature(core as never);
+        useReplicationFeature(host as never);
     }
 
     return {
-        core,
+        host,
         services,
         failureHandlers,
         finiteSuccessHandlers,
@@ -156,10 +165,11 @@ function deletionRecoveryHarness(source: "received" | "scan" = "received") {
         deleted: true,
     };
     let current = entry;
+    const original = { getRaw: vi.fn(async () => current) };
     const context = setup({
-        recoveryEnabled: true,
+        reflectionRecovery: true,
         deferComposition: true,
-        getLocalDatabase: () => ({ getRaw: async () => current }),
+        getLocalDatabase: () => original,
         keyValueDB: {
             kvDB: {
                 get: async () => ({
@@ -180,12 +190,13 @@ function deletionRecoveryHarness(source: "received" | "scan" = "received") {
             },
         },
     });
-    const feature = createReplicationFeature(context.core as never);
+    const feature = createReplicationFeature(context.host as never);
     feature.register();
     return {
         context,
         feature,
         entry,
+        original,
         setCurrent(value: typeof entry) {
             current = value;
         },
@@ -194,21 +205,21 @@ function deletionRecoveryHarness(source: "received" | "scan" = "received") {
 
 describe("reflection service resolution", () => {
     it("captures already initialised reflection service modules during composition", () => {
-        const { core } = setup({ deferComposition: true });
-        const modules = core.serviceModules;
+        const { host } = setup({ deferComposition: true });
+        const modules = host.serviceModules;
         const lookup = vi.fn(() => modules);
-        Object.defineProperty(core, "serviceModules", {
+        Object.defineProperty(host, "serviceModules", {
             get: lookup,
         });
-        createReplicationFeature(core as never);
+        createReplicationFeature(host as never);
         expect(lookup).toHaveBeenCalled();
     });
 
     it("keeps the composed storage capability when inspecting retained work", async () => {
         const { context, feature } = deletionRecoveryHarness();
-        const previous = context.core.serviceModules.storageAccess;
+        const previous = context.host.serviceModules.storageAccess;
         const current = { isExists: vi.fn(async () => true) };
-        context.core.serviceModules = { ...context.core.serviceModules, storageAccess: current };
+        context.host.serviceModules = { ...context.host.serviceModules, storageAccess: current };
 
         await feature.recovery.reconcile();
 
@@ -223,20 +234,20 @@ describe("replication serviceFeature composition", () => {
         const { context, feature } = deletionRecoveryHarness();
         await feature.recovery.reconcile();
         expect(feature.recovery.list()).toEqual([]);
-        expect(context.core.serviceModules.storageAccess.isExists).toHaveBeenCalledExactlyOnceWith("deleted-target.md");
-        expect(context.core.serviceModules.fileHandler.inspectCurrentFileProvenance).not.toHaveBeenCalled();
+        expect(context.host.serviceModules.storageAccess.isExists).toHaveBeenCalledExactlyOnceWith("deleted-target.md");
+        expect(context.host.serviceModules.fileHandler.inspectCurrentFileProvenance).not.toHaveBeenCalled();
     });
 
     it.each(["file", "folder"])("keeps a deletion pending while its path contains a %s", async () => {
         const { context, feature } = deletionRecoveryHarness();
-        context.core.serviceModules.storageAccess.isExists.mockResolvedValue(true);
+        context.host.serviceModules.storageAccess.isExists.mockResolvedValue(true);
         await feature.recovery.reconcile();
         expect(feature.recovery.list()).toHaveLength(1);
     });
 
     it("does not confirm deletion if the current Metadata changes during the absence check", async () => {
         const { context, feature, entry, setCurrent } = deletionRecoveryHarness();
-        context.core.serviceModules.storageAccess.isExists.mockImplementation(async () => {
+        context.host.serviceModules.storageAccess.isExists.mockImplementation(async () => {
             setCurrent({ ...entry, _rev: "2-restored", deleted: false });
             return false;
         });
@@ -246,7 +257,7 @@ describe("replication serviceFeature composition", () => {
 
     it("keeps an inconclusive deletion absence check pending", async () => {
         const { context, feature } = deletionRecoveryHarness();
-        context.core.serviceModules.storageAccess.isExists.mockRejectedValue(new Error("Storage is unavailable"));
+        context.host.serviceModules.storageAccess.isExists.mockRejectedValue(new Error("Storage is unavailable"));
         await feature.recovery.reconcile();
         expect(feature.recovery.list()).toHaveLength(1);
     });
@@ -255,8 +266,8 @@ describe("replication serviceFeature composition", () => {
         const { context, feature } = deletionRecoveryHarness("scan");
         await feature.recovery.reconcile();
         expect(feature.recovery.list()).toHaveLength(1);
-        expect(context.core.serviceModules.storageAccess.isExists).not.toHaveBeenCalled();
-        expect(context.core.serviceModules.fileHandler.inspectCurrentFileProvenance).toHaveBeenCalledOnce();
+        expect(context.host.serviceModules.storageAccess.isExists).not.toHaveBeenCalled();
+        expect(context.host.serviceModules.fileHandler.inspectCurrentFileProvenance).toHaveBeenCalledOnce();
     });
 
     it("resumes held application before detached local recovery admission and acknowledges without waiting", async () => {
@@ -274,7 +285,7 @@ describe("replication serviceFeature composition", () => {
                 await released.promise;
             });
         try {
-            const context = setup({ recoveryEnabled: true });
+            const context = setup({ reflectionRecovery: true });
             const handler = context.services.databaseEvents.onAfterDatabaseRecovery.addHandler.mock.calls[0][0];
             await expect(handler()).resolves.toBe(true);
             await vi.waitFor(() => expect(retry).toHaveBeenCalledExactlyOnceWith("local-database"));
@@ -288,14 +299,14 @@ describe("replication serviceFeature composition", () => {
 
     it("keeps local database failure retention independent of remote Chunk settings", async () => {
         const entry = { _id: "local-only", _rev: "1-test", path: "local-only.md", type: "plain" };
-        const context = setup({ recoveryEnabled: true, deferComposition: true });
+        const context = setup({ reflectionRecovery: true, deferComposition: true });
         context.services.setting.currentSettings.mockReturnValue({
             remoteType: "other",
             readChunksOnline: false,
             maxMTimeForReflectEvents: 0,
         });
         context.services.database.isDatabaseReady.mockReturnValue(false);
-        const feature = createReplicationFeature(context.core as never);
+        const feature = createReplicationFeature(context.host as never);
         feature.register();
         await context.failureHandlers[0](
             { documentId: entry._id as DocumentID, revision: entry._rev },
@@ -316,8 +327,8 @@ describe("replication serviceFeature composition", () => {
     });
 
     it("exposes an inert recovery view while retaining late handler registration", () => {
-        const context = setup({ recoveryEnabled: true, deferComposition: true });
-        const feature = createReplicationFeature(context.core as never);
+        const context = setup({ reflectionRecovery: true, deferComposition: true });
+        const feature = createReplicationFeature(context.host as never);
         expect(feature.recovery.list()).toEqual([]);
         expect(context.beforeReplicateHandlers.size).toBe(0);
         expect(context.failureHandlers).toEqual([]);
@@ -337,7 +348,7 @@ describe("replication serviceFeature composition", () => {
             .spyOn(ReplicateResultProcessor.prototype, "retryWaitingReflections")
             .mockResolvedValue(undefined);
         try {
-            const context = setup({ recoveryEnabled: true });
+            const context = setup({ reflectionRecovery: true });
             const target = { documentId: "pending", revision: "1-test" };
             const failure = new Error("Content unavailable");
             await expect(context.failureHandlers[0](target, failure)).resolves.toBe(true);
@@ -363,7 +374,7 @@ describe("replication serviceFeature composition", () => {
         let acknowledged = false;
         let completion: Promise<void> | undefined;
         try {
-            const context = setup({ recoveryEnabled: true });
+            const context = setup({ reflectionRecovery: true });
             completion = context.finiteSuccessHandlers[0]().then(() => {
                 acknowledged = true;
                 producerReleased.resolve();
@@ -386,7 +397,7 @@ describe("replication serviceFeature composition", () => {
             _conflicts: ["1-other"],
         };
         const context = setup({
-            recoveryEnabled: true,
+            reflectionRecovery: true,
             deferComposition: true,
             getLocalDatabase: () => ({ getRaw: async () => entry }),
         });
@@ -395,7 +406,7 @@ describe("replication serviceFeature composition", () => {
             readChunksOnline: true,
             maxMTimeForReflectEvents: 0,
         });
-        const feature = createReplicationFeature(context.core as never);
+        const feature = createReplicationFeature(context.host as never);
         feature.register();
         await context.failureHandlers[0](
             { documentId: entry._id as DocumentID, revision: entry._rev },
@@ -431,6 +442,41 @@ describe("replication serviceFeature composition", () => {
 
         expect(() => setup({ getLocalDatabase: acquireLocalDatabase })).not.toThrow();
         expect(acquireLocalDatabase).not.toHaveBeenCalled();
+    });
+
+    it("uses the current local database when retained work is inspected after composition", async () => {
+        const { context, feature, entry, original } = deletionRecoveryHarness();
+        const replacement = { getRaw: vi.fn(async () => entry) };
+        vi.spyOn(context.host.services.database, "localDatabase", "get").mockReturnValue(replacement);
+
+        await feature.recovery.reconcile();
+
+        expect(original.getRaw).not.toHaveBeenCalled();
+        // Read the retained revision, then verify the deletion again after checking the Vault.
+        expect(replacement.getRaw).toHaveBeenCalledTimes(2);
+        expect(replacement.getRaw).toHaveBeenCalledWith(entry._id, { conflicts: true });
+        expect(feature.recovery.list()).toEqual([]);
+    });
+
+    it("discards the old snapshot on startup reset without installing reflection recovery", async () => {
+        const get = vi.fn(async () => ({ queued: [], processing: [] }));
+        const set = vi.fn(async () => undefined);
+        const context = setup({ defersSnapshotRestoration: true, keyValueDB: { kvDB: { get, set } } });
+        const restoreSnapshot = context.beforeReplicateHandlers.get(100)!;
+
+        await expect(restoreSnapshot(false)).resolves.toBe(true);
+        expect(get).not.toHaveBeenCalled();
+        expect(context.failureHandlers).toEqual([]);
+        expect(context.finiteSuccessHandlers).toEqual([]);
+
+        const [[reset]] = context.services.database.onDatabaseReset.addHandler.mock.calls;
+        await expect(reset()).resolves.toBe(true);
+        expect(set).toHaveBeenCalledExactlyOnceWith("replicationResultProcessorSnapshot", {
+            queued: [],
+            processing: [],
+        });
+        await expect(restoreSnapshot(false)).resolves.toBe(true);
+        expect(get).not.toHaveBeenCalled();
     });
 
     it("acquires the current key-value database only when snapshot recovery starts", async () => {

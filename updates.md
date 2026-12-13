@@ -19,6 +19,14 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
     - If the wizard cannot save the settings, synchronisation stays paused on devices where we had already paused it.
     - To restore a Setup URI or QR code on a device with compatible synchronisation data, choose **Apply settings only (advanced)**. The wizard saves the settings without scheduling Fetch, Rebuild, or a restart.
 
+### Improved
+
+- Self-hosted LiveSync pauses file updates and synchronisation if the local database cannot be verified. ([#1398](https://github.com/vrtmrz/obsidian-livesync/issues/1398))
+    - At start-up and after a lost connection, the plug-in checks the database before applying note changes or resuming synchronisation. We can close the warning and stay paused, or restart Obsidian to check again.
+    - Finish an initial Fetch on the version that started it before upgrading. A scheduled Fetch or Rebuild still opens its own confirmation first.
+    - To stop the plug-in before it opens the database, place `redflag.md` at the Vault root while Obsidian is closed. The log and Report remain available during the emergency stop. The two reset actions in **Maintenance** stay disabled while the local database is closed.
+    - **Delete** in **Maintenance** keeps the saved record of the previous local database. If we see a database mismatch warning after restarting Obsidian, synchronisation stays paused.
+
 ## 1.0.54
 
 4th December, 2026

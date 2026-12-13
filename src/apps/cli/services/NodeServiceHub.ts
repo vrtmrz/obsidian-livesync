@@ -18,7 +18,11 @@ import { InjectableReplicatorService } from "@vrtmrz/livesync-commonlib/compat/s
 import { InjectableTestService } from "@vrtmrz/livesync-commonlib/compat/services/implements/injectable/InjectableTestService";
 import { InjectableTweakValueService } from "@vrtmrz/livesync-commonlib/compat/services/implements/injectable/InjectableTweakValueService";
 import { InjectableVaultServiceCompat } from "@vrtmrz/livesync-commonlib/compat/services/implements/injectable/InjectableVaultService";
-import { ControlService } from "@vrtmrz/livesync-commonlib/compat/services/base/ControlService";
+import {
+    ControlService,
+    type StartupScanPolicy,
+} from "@vrtmrz/livesync-commonlib/compat/services/base/ControlService";
+import { getVaultSyncMode } from "@/apps/cli/commands/vaultSyncModes";
 import { HeadlessAPIService } from "@vrtmrz/livesync-commonlib/compat/services/implements/headless/HeadlessAPIService";
 import { NodeKeyValueDBService } from "./NodeKeyValueDBService";
 import { createNodeLocalStorage } from "./NodeLocalStorage";
@@ -35,6 +39,28 @@ import { createDeletableValueStore } from "@vrtmrz/value-store";
 import type { SettingServiceDependencies } from "@vrtmrz/livesync-commonlib/compat/services/base/SettingService";
 
 export { NodeServiceContext } from "./NodeServiceContext";
+
+/** Node start-up policy without durable failure retention. */
+class NodeControlService<T extends NodeServiceContext> extends ControlService<T> {
+    /** CLI start-up keeps content checks strict and honours the command table. */
+    protected override getStartupScanPolicy(): StartupScanPolicy {
+        const mode = getVaultSyncMode(this.context.command);
+        if (!mode) {
+            return super.getStartupScanPolicy();
+        }
+        return {
+            strictContentCheck: true,
+            ignoreSuspending: mode.startupDatabaseOptions.ignoreSuspending,
+            continueOnFileFailure: mode.startupDatabaseOptions.continueOnFileFailure,
+        };
+    }
+}
+
+/** Node replication with immutable reconstruction intent for deferred snapshots. */
+class NodeReplicationService<T extends NodeServiceContext> extends InjectableReplicationService<T> {
+    override readonly defersSnapshotRestoration =
+        getVaultSyncMode(this.context.command)?.startupDatabaseOptions.discardReplicationResultSnapshotOnReset === true;
+}
 
 class NodeAppLifecycleService<T extends ServiceContext> extends InjectableAppLifecycleService<T> {
     constructor(context: T, dependencies: AppLifecycleServiceDependencies) {
@@ -151,14 +177,6 @@ export class NodeServiceHub<T extends NodeServiceContext> extends InjectableServ
             settingService: setting,
         });
 
-        const database = new NodeDatabaseService<T>(context, {
-            pouchDB: PouchDB,
-            API: API,
-            path,
-            vault,
-            setting,
-        });
-
         const config = setting.config;
 
         const replicator = new InjectableReplicatorService(context, {
@@ -167,7 +185,17 @@ export class NodeServiceHub<T extends NodeServiceContext> extends InjectableServ
             databaseEventService: databaseEvents,
         });
 
-        const replication = new InjectableReplicationService(context, {
+        const database = new NodeDatabaseService<T>(context, {
+            pouchDB: PouchDB,
+            API: API,
+            path,
+            vault,
+            setting,
+            databaseEvents,
+            replicator,
+        });
+
+        const replication = new NodeReplicationService(context, {
             APIService: API,
             appLifecycleService: appLifecycle,
             replicatorService: replicator,
@@ -186,13 +214,14 @@ export class NodeServiceHub<T extends NodeServiceContext> extends InjectableServ
             () => nodePath.join(scopeDirectory(), "keyvalue-db.json")
         );
 
-        const control = new ControlService(context, {
+        const control = new NodeControlService(context, {
             appLifecycleService: appLifecycle,
             settingService: setting,
             databaseService: database,
             fileProcessingService: fileProcessing,
             APIService: API,
             replicatorService: replicator,
+            databaseEventService: databaseEvents,
         });
 
         const ui = new NodeUIService<T>(context, {

@@ -11,7 +11,7 @@ When adding a serviceFeature, choose a hook by the resource your handler needs a
 
 This reference follows the Obsidian host in Self-hosted LiveSync 1.0.52 (`70899e2f`) and the Commonlib 0.7.0 package selected by its [lockfile](https://github.com/vrtmrz/obsidian-livesync/blob/70899e2fd44277e564173d2c45ee7fde6f499185/package-lock.json). Use the [service index](#service-index) to find a hook and [Service dependencies](#obsidian-service-dependencies) to trace construction. For runtime paths, see [DB connection recovery](#db-connection-recovery-while-the-application-is-ready) and [Vault edits and incoming revisions](#vault-edits-and-incoming-revisions). [Other hosts](#other-hosts) identifies where the sequence differs.
 
-The start-up, readiness, and reset sections also cite Self-hosted LiveSync 1.0.54 (`48249603`) and Commonlib 0.9.1 (`9111fcf`) where the behaviour has been checked against those revisions.
+The start-up, readiness, and reset sections also cite Self-hosted LiveSync 1.0.54 (`48249603`) and Commonlib 0.9.1 (`9111fcf`) where the behaviour has been checked against those revisions. The [unreleased Obsidian start-up order](#obsidian-start-up-with-database-identity-checks-unreleased) records the subsequent change to the first database open.
 
 Two concrete examples of choosing by resource and wait boundary:
 
@@ -20,7 +20,7 @@ Two concrete examples of choosing by resource and wait boundary:
 
 ## Lifecycle at a glance
 
-Follow each column down the ordinary configured start-up path. The middle column tracks the application ready flag. The right column tracks resources that can become available earlier or be replaced later. The loop groups operations with independent triggers.
+Follow each column down the ordinary configured start-up path in the released versions above. The middle column tracks the application ready flag. The right column tracks resources that can become available earlier or be replaced later. The loop groups operations with independent triggers.
 
 ```mermaid
 sequenceDiagram
@@ -92,6 +92,8 @@ The names below are accessors on `services`. A Service can own a resource, invok
 
 Read each solid arrow **from a Service to a Service its constructor receives**. For example, `database` receives `path`, which in turn receives `setting`. Names repeated across the two views refer to the same instance. The dotted arrows show how the Hub exposes `setting.config` as `config` and passes `replicator` a callback for `API.isMobile()`. [Obsidian Service Hub][obsidian-hub]
 
+The diagrams below show the reviewed release. In the [unreleased start-up flow](#obsidian-start-up-with-database-identity-checks-unreleased), the Hub also supplies `databaseEvents` and `replicator` to `database` at construction. Both `database` and `replicator` use the same event Service. The Hub supplies `databaseEvents` and `replication` to Obsidian's `control` for scan preparation and failure handling.
+
 ### Storage, connections, and settings
 
 ```mermaid
@@ -148,6 +150,45 @@ This return leaves any database opened during load in place. Main ready exits be
 These phases describe one plug-in load. Disabling and enabling the plug-in creates a new composition. A DB reopen or a settings save can repeat narrower hooks on the same composition. [Configured start-up admission](https://github.com/vrtmrz/obsidian-livesync/blob/70899e2fd44277e564173d2c45ee7fde6f499185/src/serviceFeatures/startupLifecycle/startupLifecycle.ts) · [Load and ready tests](https://github.com/vrtmrz/obsidian-livesync/blob/70899e2fd44277e564173d2c45ee7fde6f499185/src/modules/main/ModuleLiveSyncMain.unit.spec.ts)
 
 See the [feature registration tables](#feature-registrations-during-start-up-and-foreground-recovery) to compare handlers across start-up and DB recovery.
+
+### Obsidian start-up with database identity checks (unreleased)
+
+Obsidian loads settings, registers UI and commands, and waits for the workspace
+layout. Its [ordinary database open](../../src/serviceFeatures/obsidianStartupDatabase.ts)
+runs on `appLifecycle.onLayoutReady` at the [Obsidian layout priority](../../src/serviceFeatures/obsidianLayoutPriority.ts)
+listed below. A handler returning `false` stops the chain.
+
+The CLI and WebApp [open the database at the end of `appLifecycle.onSettingLoaded`](../../src/serviceFeatures/startupDatabase.ts).
+For CLI Fetch, this happens after the path identity is resolved and any change
+is saved. If the open returns `false`, load proceeds to `onLoaded`. An exception
+stops load before that hook.
+
+| Layout priority | Operation | Effect on the database |
+| --- | --- | --- |
+| 1 | Check whether the Vault is configured | An unconfigured Vault reaches onboarding with the ordinary database still closed. |
+| 5 | Honour a manual `redflag.md` | Stop before opening a database, even if a Fetch or Rebuild is also scheduled. |
+| 10 / 20 | Handle scheduled Fetch / Rebuild | Wait for the user's decision. Cancellation preserves the saved identity. A confirmed operation owns its target. |
+| 25 | Open the database for ordinary use | Reuse a database already prepared by the confirmed operation. Otherwise open the selected database and check its identity before ordinary use. A refusal stops the chain. |
+| 30 | Run compatibility review | Reached only if the preceding handlers allow start-up to continue. |
+
+When a confirmed Fetch or Rebuild recreates its local database, the Rebuilder
+passes the recreated Pouch to `onLocalDatabaseRecreated` and awaits the hook
+before emitting `EVENT_DATABASE_REBUILT`.
+`ObsidianRebuilder` saves the identity of that Pouch. The CLI and WebApp
+inherit the default method, which completes without reading the database ID.
+
+For ordinary start-up, the main module calls `control.prepareDatabaseForStartup()`.
+The Obsidian control service reads the current content-check setting and
+forwards individual reflection failures to the replication service. The CLI
+control service applies the scan options selected by the command.
+
+The two ready checks answer different questions. A manual emergency stop leaves
+both `database.isDatabaseReady()` and `appLifecycle.isReady()` false. On a
+subsequent start without the flag, the database can pass its identity check
+while both reflection switches remain enabled. Choosing **Keep LiveSync disabled**
+then leaves the ordinary Vault scan suspended. The application stays unready
+for synchronisation, but the open database can be inspected.
+[Database identity and Fast Fetch resume](local_database_identity.md) · [Inspect a database while ordinary synchronisation stays paused](../recovery.md#inspect-a-database-while-ordinary-synchronisation-stays-paused)
 
 ### Disabling during start-up
 
@@ -226,6 +267,8 @@ stateDiagram-v2
 These tables cover selected participants in the Obsidian host at 1.0.54 (`48249603`) with Commonlib 0.9.1 (`9111fcf`). Each cell names the work a feature registers for that hook. A dash means the feature has no handler there. Numbers in the layout column are dispatch priorities, lowest first. [Handler dispatch][dispatch-current]
 
 ### Application start-up
+
+For the changed position of the first physical open, see the [unreleased layout priorities](#obsidian-start-up-with-database-identity-checks-unreleased). The table below records the 1.0.54 registrations.
 
 | Feature | `onSettingLoaded` | `onLoaded` | `onLayoutReady` | `onFirstInitialise` |
 | --- | --- | --- | --- | --- |

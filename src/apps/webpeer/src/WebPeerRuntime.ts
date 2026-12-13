@@ -109,10 +109,7 @@ export class WebPeerRuntime {
         if (deviceName) {
             await this.services.config.setValue(SETTING_KEY_P2P_DEVICE_NAME, deviceName);
         }
-        const opened = await this.services.database.openDatabase({
-            replicator: this.services.replicator,
-            databaseEvents: this.services.databaseEvents,
-        });
+        const opened = await this.services.database.openDatabase();
         if (!opened) {
             throw new Error("WebPeer local database could not be opened");
         }

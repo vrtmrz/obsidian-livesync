@@ -8,6 +8,8 @@ const runtimeMocks = vi.hoisted(() => {
     const cleanup = vi.fn();
     const currentSettings = vi.fn();
     const getFiles = vi.fn();
+    const addSettingsLoadedHandler = vi.fn<(handler: () => Promise<boolean>, priority: number) => void>();
+    const openDatabase = vi.fn(async () => true);
     const onLoad = vi.fn();
     const onReady = vi.fn();
     const onUnload = vi.fn();
@@ -29,8 +31,9 @@ const runtimeMocks = vi.hoisted(() => {
 
     const serviceHub = {
         API: { addLog, webCompatFetch: vi.fn() },
-        appLifecycle: { isReady, markIsReady },
+        appLifecycle: { isReady, markIsReady, onSettingLoaded: { addHandler: addSettingsLoadedHandler } },
         control: { onLoad, onReady, onUnload },
+        database: { openDatabase },
         databaseEvents: { onDatabaseInitialised },
         fileProcessing: { commitPendingFileEvents },
         setting: { currentSettings },
@@ -51,6 +54,7 @@ const runtimeMocks = vi.hoisted(() => {
 
     return {
         addLog,
+        addSettingsLoadedHandler,
         applicationReady,
         options: undefined as LiveSyncBrowserServiceHubOptions<never> | undefined,
         clearCache,
@@ -65,6 +69,7 @@ const runtimeMocks = vi.hoisted(() => {
         onLoad,
         onReady,
         onUnload,
+        openDatabase,
         platformModules,
         p2p,
         scanDirectory,
@@ -304,10 +309,17 @@ describe("WebAppRuntime lifecycle", () => {
     it("owns core start, directory scan, status reporting, and shutdown", async () => {
         const reportStatus = vi.fn();
         const runtime = new WebAppRuntime(createRootHandle(), { reportStatus, deviceValues: new MemoryValueStore() });
+        runtimeMocks.onLoad.mockImplementationOnce(async () => {
+            expect(runtimeMocks.addSettingsLoadedHandler).toHaveBeenCalledOnce();
+            const [openAfterSettings] = runtimeMocks.addSettingsLoadedHandler.mock.calls[0];
+            return await openAfterSettings();
+        });
 
         await runtime.start();
 
         expect(runtimeMocks.onLoad).toHaveBeenCalledOnce();
+        expect(runtimeMocks.openDatabase).toHaveBeenCalledOnce();
+        expect(runtimeMocks.openDatabase).toHaveBeenCalledBefore(runtimeMocks.onReady);
         expect(runtimeMocks.onReady).toHaveBeenCalledOnce();
         expect(runtimeMocks.scanDirectory).toHaveBeenCalledOnce();
         expect(runtimeMocks.getFiles).toHaveBeenCalledOnce();

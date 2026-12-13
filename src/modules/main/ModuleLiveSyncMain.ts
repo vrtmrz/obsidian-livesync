@@ -18,35 +18,6 @@ import type { LiveSyncCore } from "@/main.ts";
 import { initialiseWorkerModule } from "@vrtmrz/livesync-commonlib/compat/worker/bgWorker";
 import { manifestVersion, packageVersion } from "@vrtmrz/livesync-commonlib/compat/common/coreEnvVars";
 import { VaultScanResults } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/offlineScanner";
-import type { ReflectionTarget } from "@vrtmrz/livesync-commonlib/replication";
-
-const OBSIDIAN_PLATFORMS = new Set([
-    "android-app",
-    "ios",
-    "macos",
-    "mobile-app",
-    "mobile",
-    "safari",
-    "desktop",
-    "desktop-app",
-    "unknown-obsidian",
-]);
-
-function isObsidianPlatform(platform: string): boolean {
-    return OBSIDIAN_PLATFORMS.has(platform);
-}
-
-/**
- * Keep start-up scanning behind durable failure registration, and propagate registration errors.
- * The scanner consumes completion only; the replication handler's boolean is not a scan result.
- */
-async function retainStartupReflectionFailure(
-    services: { readonly replication: Pick<LiveSyncCore["services"]["replication"], "onFileReflectionFailed"> },
-    target: ReflectionTarget,
-    error: unknown
-): Promise<void> {
-    await services.replication.onFileReflectionFailed(target, error);
-}
 
 export class ModuleLiveSyncMain extends AbstractModule {
     async _onLiveSyncReady() {
@@ -74,27 +45,7 @@ export class ModuleLiveSyncMain extends AbstractModule {
         }
         // Ordinary start-up may continue when individual files could not be
         // processed. Explicit Fetch and Rebuild flows remain strict.
-        const { ignoreSuspending = false, continueOnFileFailure = true } = this.core.startupDatabaseOptions;
-        // Only ordinary Obsidian start-up honours the opt-out. Keep other hosts
-        // and explicit operation modes strict.
-        const strictContentCheck =
-            !isObsidianPlatform(this.services.API.getPlatform()) ||
-            this.settings.strictContentCheckOnStartup === true ||
-            this.core.startupDatabaseOptions.continueOnFileFailure === false;
-        const initialisationResult = await this.services.databaseEvents.initialiseDatabase(
-            false,
-            false,
-            ignoreSuspending,
-            continueOnFileFailure,
-            {
-                strictContentCheck,
-                ...(continueOnFileFailure && this.core.startupDatabaseOptions.recoverFileReflectionFailures
-                    ? {
-                          onReflectionFailed: retainStartupReflectionFailure.bind(undefined, this.services),
-                      }
-                    : {}),
-            }
-        );
+        const initialisationResult = await this.services.control.prepareDatabaseForStartup();
         if (initialisationResult === VaultScanResults.FAILED) {
             this._log($msg("Ui.Common.LocalDatabaseInitialisationFailed"), LOG_LEVEL_NOTICE);
             //TODO:stop all sync.
@@ -155,10 +106,6 @@ export class ModuleLiveSyncMain extends AbstractModule {
             this._log($msg("moduleLiveSyncMain.logPluginInitCancelled"), LOG_LEVEL_NOTICE);
             return false;
         }
-        await this.services.database.openDatabase({
-            databaseEvents: this.services.databaseEvents,
-            replicator: this.services.replicator,
-        });
         // this.core.$$realizeSettingSyncMode = this.core.$$realizeSettingSyncMode.bind(this);
         // this.$$parseReplicationResult = this.$$parseReplicationResult.bind(this);
         // this.$$replicate = this.$$replicate.bind(this);

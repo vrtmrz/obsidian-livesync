@@ -1,3 +1,4 @@
+import type { ReflectionRecoveryCapability } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
 import * as semaphoreModule from "octagonal-wheels/concurrency/semaphore_v2";
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 import { promiseWithResolvers } from "octagonal-wheels/promises";
@@ -50,13 +51,11 @@ function note(id: string): PouchDB.Core.ExistingDocument<EntryDoc> {
     } as unknown as PouchDB.Core.ExistingDocument<EntryDoc>;
 }
 
-type SetupOptions = {
+type SetupOptions = Partial<ReflectionRecoveryCapability> & {
     waitForDatabaseReset?: boolean;
     onVaultReflectionFailure?: () => void;
     getRaw?: (id: string) => Promise<unknown>;
     readDBEntryFromMeta?: (entry: object, ...args: unknown[]) => Promise<unknown>;
-    canRetainFailedReflection?: () => boolean;
-    canRetryResource?: (resource: "local-database" | "remote") => boolean;
     inspectReflection?: (entry: object) => Promise<"reflected" | "policy" | "pending">;
     reconcileScannedDocument?: (entry: object, operation: ReflectionOperationContext) => Promise<unknown>;
     applicationReady?: boolean;
@@ -107,6 +106,10 @@ function setup(options: SetupOptions = {}) {
                 databaseQueueCount: reactiveSource(0),
                 storageApplyingCount: reactiveSource(0),
                 replicationResultCount: reactiveSource(0),
+                reflectionRecovery: {
+                    canRetainFailedReflection: options.canRetainFailedReflection ?? (() => true),
+                    canRetryResource: options.canRetryResource ?? (() => true),
+                } satisfies ReflectionRecoveryCapability,
                 processVirtualDocument: vi.fn(async () => false),
                 processOptionalSynchroniseResult: vi.fn(options.processOptionalSynchroniseResult ?? (async () => false)),
                 processSynchroniseResult,
@@ -135,8 +138,6 @@ function setup(options: SetupOptions = {}) {
     const processor = new ReplicateResultProcessor(
         {
             onVaultReflectionFailure: options.onVaultReflectionFailure,
-            canRetainFailedReflection: options.canRetainFailedReflection ?? (() => true),
-            canRetryResource: options.canRetryResource ?? (() => true),
             inspectReflection: options.inspectReflection,
             reconcileScannedDocument: options.reconcileScannedDocument,
             currentSettings: () => ({

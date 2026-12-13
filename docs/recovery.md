@@ -45,6 +45,22 @@ While suspended:
 
 The flag deliberately enables file logging, which may affect performance. Remove it after the emergency has been understood.
 
+### Inspect a database while ordinary synchronisation stays paused
+
+When `redflag.md` is the only flag, start-up stops before opening the local
+database. The log and Report are available at this point. If you need to read
+the database to check integrity or storage usage, keep ordinary synchronisation
+paused while allowing the plug-in to check and open the database:
+
+1. Under **Hatch** → **Scram Switches**, enable both **Suspend file watching** and **Suspend database reflecting**. Save the settings.
+2. Close Obsidian, remove `redflag.md` from the Vault root, and reopen Obsidian.
+3. If the local database passes its identity check, choose **Keep LiveSync disabled**. The ordinary Vault scan stays suspended.
+4. Open **Hatch** → **Reporting Tools** and choose **Inspect database integrity** or **Analyse database usage**. Clear **Include remote database** to restrict an integrity check to this device.
+
+If Self-hosted LiveSync reports a mismatch or cannot verify the database, choose
+**Close and stay paused**. The Report can help diagnose the failure before
+restarting Obsidian. The suspension switches do not bypass the identity check.
+
 ## Flag-file reference
 
 Create only the flag required for the chosen operation while Obsidian is closed.

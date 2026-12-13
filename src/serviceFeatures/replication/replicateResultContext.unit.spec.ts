@@ -44,14 +44,20 @@ describe("replication result context operations", () => {
                 return this.result;
             },
         };
+        const getLocalDatabase = vi.fn();
         const context = {
-            setting,
-            path,
-            conflict,
-            storageAccess: { isExists: vi.fn(async () => false) },
-            getLocalDatabase: vi.fn(),
-            fileHandler,
-            API: {},
+            services: {
+                setting,
+                path,
+                conflict,
+                database: {
+                    get localDatabase() {
+                        return getLocalDatabase();
+                    },
+                },
+                API: {},
+            },
+            serviceModules: { storageAccess: { isExists: vi.fn(async () => false) }, fileHandler },
         } as unknown as Parameters<typeof inspectReflection>[0];
         const conflictedEntry = entry({ _conflicts: ["1-conflict"] } as Partial<LoadedEntry>);
 
@@ -64,7 +70,7 @@ describe("replication result context operations", () => {
         expect(setting.calls).toBe(2);
         expect(path.getPathCalls).toBe(2);
         expect(fileHandler.calls).toBe(1);
-        expect(context.getLocalDatabase).not.toHaveBeenCalled();
+        expect(getLocalDatabase).not.toHaveBeenCalled();
     });
 
     it("reads the current local database when confirming a received deletion", async () => {
@@ -84,15 +90,20 @@ describe("replication result context operations", () => {
                 return false;
             },
         };
-        const getLocalDatabase = vi.fn(() => database as never);
+        const getLocalDatabase = vi.fn(() => database);
         const context = {
-            setting: { currentSettings: () => ({ writeDocumentsIfConflicted: false }) },
-            conflict: { queueCheckForIfOpen: vi.fn() },
-            path: { getPath: (_value: LoadedEntry) => "note.md" },
-            storageAccess,
-            getLocalDatabase,
-            fileHandler: { inspectCurrentFileProvenance: vi.fn() },
-            API: {},
+            services: {
+                setting: { currentSettings: () => ({ writeDocumentsIfConflicted: false }) },
+                conflict: { queueCheckForIfOpen: vi.fn() },
+                path: { getPath: (_value: LoadedEntry) => "note.md" },
+                database: {
+                    get localDatabase() {
+                        return getLocalDatabase();
+                    },
+                },
+                API: {},
+            },
+            serviceModules: { storageAccess, fileHandler: { inspectCurrentFileProvenance: vi.fn() } },
         } as unknown as Parameters<typeof inspectReflection>[0];
 
         await expect(inspectReflection(context, deletedEntry, "received")).resolves.toBe("pending");

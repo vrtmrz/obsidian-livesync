@@ -455,6 +455,8 @@ export const liveSyncProvisionalEnglishMessages = {
     "Read normal-file Metadata and current conflicts locally and in CouchDB, then compare content for suspect groups. Choose original names or pseudonyms before starting.":
         "Read normal-file Metadata and current conflicts locally and in CouchDB, then compare content for suspect groups. Choose original names or pseudonyms before starting.",
     Inspect: "Inspect",
+    "The local database must be open to inspect its integrity or usage. The log and Report are available while it is closed.":
+        "The local database must be open to inspect its integrity or usage. The log and Report are available while it is closed.",
     "Inspect database integrity": "Inspect database integrity",
     "Inspection completed. Review the findings and coverage before sharing.":
         "Inspection completed. Review the findings and coverage before sharing.",

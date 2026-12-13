@@ -1,0 +1,40 @@
+import type { CLICommand, CLIVaultSyncMode } from "./types";
+
+// Commands which synchronise a physical Vault with the local database.
+const VAULT_SYNC_MODES: Readonly<Partial<Record<CLICommand, CLIVaultSyncMode>>> = {
+    daemon: {
+        watchFiles: true,
+        reflectReplicationResults: true,
+        startupDatabaseOptions: { ignoreSuspending: false, continueOnFileFailure: true },
+    },
+    mirror: {
+        watchFiles: false,
+        reflectReplicationResults: false,
+        startupDatabaseOptions: { ignoreSuspending: true, continueOnFileFailure: false },
+    },
+    rebuild: {
+        watchFiles: false,
+        reflectReplicationResults: false,
+        scanOnStartup: false,
+        startupDatabaseOptions: {
+            ignoreSuspending: false,
+            continueOnFileFailure: false,
+            discardReplicationResultSnapshotOnReset: true,
+        },
+    },
+    fetch: {
+        watchFiles: false,
+        reflectReplicationResults: true,
+        scanOnStartup: false,
+        startupDatabaseOptions: {
+            ignoreSuspending: false,
+            continueOnFileFailure: false,
+            discardReplicationResultSnapshotOnReset: true,
+        },
+    },
+};
+
+/** Return the command's Vault policy, if it performs Vault synchronisation. */
+export function getVaultSyncMode(command?: CLICommand): CLIVaultSyncMode | undefined {
+    return command === undefined ? undefined : VAULT_SYNC_MODES[command];
+}

@@ -61,14 +61,13 @@ function setup() {
             },
         },
         context,
-        database: { isDatabaseReady: vi.fn(() => true) },
+        database: { isDatabaseReady: vi.fn(() => true), localDatabase },
         databaseEvents: {
             onDatabaseInitialised: { addHandler: vi.fn() },
             onBeforeDatabaseRecovery: { addHandler: vi.fn() },
             onAfterDatabaseRecovery: { addHandler: vi.fn() },
         },
         keyValueDB: { kvDB: keyValueDB },
-        localDatabase,
         path: { getPath: vi.fn((entry: { path: string }) => entry.path) },
         replication: {
             databaseQueueCount: { value: 0 },
@@ -97,26 +96,23 @@ function setup() {
         },
         setting: { currentSettings: vi.fn(() => settings) },
         tweakValue: {},
+        UI: { confirm: {} },
         vault: {
             isFileSizeTooLarge: vi.fn(() => false),
             isTargetFile: vi.fn(async () => true),
             isValidPath: vi.fn(() => true),
         },
     };
-    const core = {
-        confirm: {},
-        get localDatabase() {
-            return localDatabase;
-        },
-        rebuilder: {},
+    const host = {
         services,
         serviceModules: {
             storageAccess: { isExists: vi.fn(async () => false) },
             fileHandler: { inspectCurrentFileProvenance: vi.fn(async () => false) },
+            rebuilder: {},
         },
     };
 
-    useReplicationFeature(core as never);
+    useReplicationFeature(host as never);
 
     return {
         context,

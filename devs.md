@@ -167,22 +167,32 @@ consequences, and the lifetime of a recovery decision, see
 
 ### Service composition and legacy Modules
 
-The application is composed from Services, ServiceModules, serviceFeatures, add-ons, and a legacy Module layer:
+Choose the owner by asking who needs the result and who is responsible for delivering it.
 
-- **Service Hub**: the long-lived registry of service contracts. Add a simple extension, such as a pre-replication check, to the handler owned by the relevant Service.
-- **ServiceModule**: a host-created, long-lived stateful or resource-owning capability shared through the typed `ServiceModules` record. Current examples include storage access, file handling, and database rebuilding.
-- **serviceFeature**: a typed composition function which accepts only its declared Services and ServiceModules. It registers lifecycle handlers, commands, user-interface bindings, or other host glue, and may return a focused view. It is not a runtime registry entry.
-- **AbstractModule** and **AbstractObsidianModule**: the legacy application Module layer. Existing Modules are loaded by the application and bound after the Service graph has been composed; this broad core access is not the preferred dependency boundary for new orchestration.
+- A **Service** provides operations to serviceFeatures and ServiceModules. It declares its own Service dependencies. For example, the database Service owns opening the selected database. A caller chooses when to open it.
+- A **ServiceModule** owns work that no single Service can reasonably provide. For example, the Rebuilder coordinates replacing the local database, scanning Vault files, and rebuilding the remote. The host supplies it through the typed `ServiceModules` record, even if only one feature needs it.
+- A **serviceFeature** provides behaviour for the user, including automatic behaviour such as pausing synchronisation when a database cannot be verified. Its registration function connects handlers, commands, or UI to the Services and ServiceModules it declares. Keep it independent of `LiveSyncBaseCore` and legacy Modules.
+- The **Service Hub** shows which concrete Services the host constructs and how they depend on each other. **Core** orders registration. Keep host-specific decisions in the host's Services and features.
+- **AbstractModule** and **AbstractObsidianModule** support existing application Modules. Keep any adaptation that needs a legacy Module at the host boundary.
 
-The normal composition order is the Service Hub, Replicator provider registration, ServiceModules, serviceFeatures, add-ons, and finally legacy Module binding. A serviceFeature may therefore consume an already constructed ServiceModule. Preferring a serviceFeature for new composition is a dependency-boundary rule, not an initialisation-order rule.
+Core registers Replicator providers and constructs ServiceModules before it registers features. The host and its add-ons register before the shared replication handlers and basic commands. Core then binds legacy Modules. See the [registration order and failure boundaries](docs/design_docs/service_feature_and_legacy_module_boundaries.md#how-the-legacy-module-layer-works).
 
-To choose a hook for work that needs loaded settings, an open database, or a running processor, follow the [Service Hub lifecycle diagram and hook tables](docs/design_docs/service_hub_lifecycle.md).
+Check the [Service Hub lifecycle diagram and hook tables](docs/design_docs/service_hub_lifecycle.md) before extending a Service. Consider these two Services.
+
+- `DatabaseEventService` lets a feature participate in database transitions. The replication result processor pauses file reflection before a replacement and releases its hold when the connection is usable again.
+- `ReplicatorService` manages the active Replicator and its replacement. Setup can test a proposed connection without changing the active one. `ReplicationService` handles requests to synchronise.
+
+Both Services retain historical conventions. Check the caller, the point at which a handler can still refuse the operation, and the lifetime of its result. Ask a maintainer when ownership is unclear. Where practicable, discuss new Service methods with a maintainer first, including the missing operation and its effect on other hosts.
+
+Aim for a common `useFeature(host)` signature. Pass whole Services and ServiceModules by key. Extract a method or value only when the receiving contract needs it, for example a callback or a snapshot for one operation. Keep the receiver and the time of the read explicit.
+
+Use a host Context for facts or capabilities with one source of truth that may be needed throughout that host. First consider whether `APIService` already exposes the capability or `ControlService` owns the decision. Keep platform-specific facts on the corresponding host Context. Keep a feature's private state local to that feature.
 
 Declare the feature host type explicitly when a narrow dependency contract is intended. `NecessaryServices<T, U, THub>` selects service keys from `THub` and module keys from `ServiceModules`; it retains `context` only when the selected source provides it, and defaults to `ServiceHub`. `createServiceFeature()` returns the supplied function with its complete signature and result type, but it does not infer dependency keys from the callback body. Unannotated legacy callbacks retain the full default `ServiceHub` contract for compatibility. Put feature-only collaborators, such as a borrowed `LogFunction`, in the feature's own dependency type.
 
 Mutable state is permitted in a serviceFeature. State alone is not a reason to create a class, a ServiceModule, or retain an AbstractModule. Prefer one private context, with module-level functions which receive that context, when identity and polymorphism are not part of the contract. Separate the state, transitions, and invariants from the surrounding function which registers lifecycle handlers and connects downstream effects. Give the stateful boundary narrow collaborators rather than `LiveSyncBaseCore`.
 
-Use a class when stable object identity, replaceable implementations, or an explicit external-resource lifecycle such as serialised ownership, `dispose()`, or `abort()` is part of the contract. Use a ServiceModule when that operational capability or resource lifecycle must also be shared explicitly by several consumers. Do not introduce a class merely to group dependencies or make private functions callable.
+Use a class when stable object identity, replaceable implementations, or an explicit external-resource lifecycle such as serialised ownership, `dispose()`, or `abort()` is part of the contract. Do not introduce a class merely to group dependencies or make private functions callable.
 
 Several narrow views over one lifetime do not require several state owners or a public façade class. One private context may back all of those views, provided that the context remains private and each consumer receives only its declared contract. Keep actual resource owners separate when identity, serialised replacement, abort, retirement, or disposal order is part of their behaviour.
 

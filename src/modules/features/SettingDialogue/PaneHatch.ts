@@ -25,7 +25,7 @@ import {
 import { HiddenFileSync } from "@/features/HiddenFileSync/CmdHiddenFileSync.ts";
 import { EVENT_REQUEST_SHOW_HISTORY } from "@/modules/features/DocumentHistory/events.ts";
 import type { ObsidianLiveSyncSettingTab } from "./ObsidianLiveSyncSettingTab.ts";
-import type { PageFunctions } from "./SettingPane.ts";
+import { visibleOnly, type PageFunctions } from "./SettingPane.ts";
 import { setButtonDestructiveState } from "./settingComponentStyles.ts";
 import { isNotFoundError } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
 import {
@@ -106,6 +106,17 @@ export function paneHatch(this: ObsidianLiveSyncSettingTab, paneEl: HTMLElement,
                     });
                 })
             );
+        this.createEl(
+            paneEl,
+            "p",
+            {
+                text: $msg(
+                    "The local database must be open to inspect its integrity or usage. The log and Report are available while it is closed."
+                ),
+            },
+            undefined,
+            visibleOnly(() => !this.services.database.isDatabaseReady())
+        );
         new Setting(paneEl)
             .setName($msg("Inspect database integrity"))
             .setDesc(

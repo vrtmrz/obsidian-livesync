@@ -385,12 +385,13 @@ treated as successful work.
 
 - A **Service Hub** is the long-lived registry of service contracts for one
   application composition.
-- A **Service** owns a stable shared capability and its lifecycle.
-- A **ServiceModule** is a host-created, long-lived stateful or resource-owning
-  capability shared through the typed `ServiceModules` record.
-- A **serviceFeature** is a typed composition function which accepts declared
-  Services and ServiceModules, registers host integration, and can return a
-  focused view. It is not a runtime registry entry.
+- A **Service** provides operations to serviceFeatures and ServiceModules
+  and declares its own Service dependencies.
+- A **ServiceModule** owns an operation that no single Service can reasonably
+  provide. The host supplies it through the typed `ServiceModules` record.
+- A **serviceFeature** provides behaviour for the user. Its registration
+  function accepts declared Services and ServiceModules and may return a
+  focused view.
 - A **legacy Module** is an existing application structure retained for
   compatibility. New behaviour does not acquire the complete core merely to
   imitate that locator pattern.

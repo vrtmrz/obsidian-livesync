@@ -1,6 +1,6 @@
 import { useP2PSettingsPreparation } from "@/serviceFeatures/useP2PSettingsPreparation";
 import { NodeServiceContext, NodeServiceHub } from "./services/NodeServiceHub";
-import { LiveSyncBaseCore, type StartupDatabaseOptions } from "@/LiveSyncBaseCore";
+import { LiveSyncBaseCore } from "@/LiveSyncBaseCore";
 import { initialiseServiceModulesCLI } from "./serviceModules/CLIServiceModules";
 import {
     LOG_LEVEL_VERBOSE,
@@ -20,6 +20,7 @@ import {
 import { runCommand } from "./commands/runCommand";
 import { isCLICommand } from "./commands/types";
 import type { CLICommand, CLICommandContext, CLIOptions } from "./commands/types";
+import { getVaultSyncMode } from "./commands/vaultSyncModes";
 import { getForceRequirementError } from "./commands/utils";
 import { getPathFromUXFileInfo } from "@vrtmrz/livesync-commonlib/compat/common/typeUtils";
 import { stripAllPrefixes } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
@@ -29,6 +30,7 @@ import { parseFilePath, type FilePath } from "@vrtmrz/livesync-commonlib/storage
 import { useP2PReplicatorFeature, type UseP2PReplicatorResult } from "@vrtmrz/livesync-commonlib/p2p";
 import { useOfflineScanner } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/offlineScanner";
 import type { ReplicationSchedulingControl } from "@/serviceFeatures/replicationScheduling";
+import { registerDatabaseOpenAfterSettings } from "@/serviceFeatures/startupDatabase";
 import { createNodeStandardIo, fsPromises as fs, path } from "@vrtmrz/livesync-commonlib/node";
 import type { StandardIo } from "@vrtmrz/livesync-commonlib/context";
 import { writeStderrLine, writeStdoutLine } from "./cliOutput";
@@ -55,47 +57,6 @@ import {
 } from "./runtimeState";
 
 const SETTINGS_FILE = ".livesync/settings.json";
-
-interface CLIVaultSyncMode {
-    readonly watchFiles: boolean;
-    readonly reflectReplicationResults: boolean;
-    readonly scanOnStartup?: boolean;
-    readonly startupDatabaseOptions: StartupDatabaseOptions;
-}
-
-// Commands which synchronise a physical Vault with the local database.
-const VAULT_SYNC_MODES: Readonly<Partial<Record<CLICommand, CLIVaultSyncMode>>> = {
-    daemon: {
-        watchFiles: true,
-        reflectReplicationResults: true,
-        startupDatabaseOptions: { ignoreSuspending: false, continueOnFileFailure: true },
-    },
-    mirror: {
-        watchFiles: false,
-        reflectReplicationResults: false,
-        startupDatabaseOptions: { ignoreSuspending: true, continueOnFileFailure: false },
-    },
-    rebuild: {
-        watchFiles: false,
-        reflectReplicationResults: false,
-        scanOnStartup: false,
-        startupDatabaseOptions: {
-            ignoreSuspending: false,
-            continueOnFileFailure: false,
-            discardReplicationResultSnapshotOnReset: true,
-        },
-    },
-    fetch: {
-        watchFiles: false,
-        reflectReplicationResults: true,
-        scanOnStartup: false,
-        startupDatabaseOptions: {
-            ignoreSuspending: false,
-            continueOnFileFailure: false,
-            discardReplicationResultSnapshotOnReset: true,
-        },
-    },
-};
 
 defaultLoggerEnv.minLogLevel = LOG_LEVEL_DEBUG;
 
@@ -369,7 +330,7 @@ export async function main(
         process.exitCode = 1;
         return;
     }
-    const vaultSyncMode = VAULT_SYNC_MODES[options.command];
+    const vaultSyncMode = getVaultSyncMode(options.command);
     if (options.interval && options.command !== "daemon") {
         writeStderrLine(
             standardIo,
@@ -485,7 +446,7 @@ export async function main(
     };
 
     // Create service context and hub
-    const context = new NodeServiceContext(databasePath, standardIo, vaultPath);
+    const context = new NodeServiceContext(databasePath, standardIo, vaultPath, options.command);
     const serviceHubInstance = new NodeServiceHub<NodeServiceContext>(databasePath, context);
     serviceHubInstance.API.addLog.setHandler((message: unknown, level: LOG_LEVEL) => {
         let levelStr = "";
@@ -621,8 +582,8 @@ export async function main(
                     return true;
                 }, 0);
             }
-        },
-        vaultSyncMode?.startupDatabaseOptions
+            registerDatabaseOpenAfterSettings(core);
+        }
     );
     if (!replicationScheduling) {
         throw new Error("Replication scheduling was not provided during core feature composition.");

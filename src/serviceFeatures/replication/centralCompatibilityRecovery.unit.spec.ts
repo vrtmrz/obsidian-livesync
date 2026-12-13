@@ -50,10 +50,14 @@ describe("central compatibility recovery", () => {
                         choices[choice === "fetch" ? 0 : choice === "unlock" ? 1 : 2]
                 );
                 const recovery = createCentralCompatibilityRecovery({
-                    confirm: { askSelectStringDialogue, confirmWithMessage },
-                    getLocalDatabase,
-                    rebuilder: { scheduleFetch },
+                    serviceModules: { rebuilder: { scheduleFetch } },
                     services: {
+                        UI: { confirm: { askSelectStringDialogue, confirmWithMessage } },
+                        database: {
+                            get localDatabase() {
+                                return getLocalDatabase();
+                            },
+                        },
                         appLifecycle: { scheduleRestart },
                         replicator: {
                             runWithActiveReplicatorContext: async (task: (context: unknown) => unknown) =>
@@ -169,9 +173,9 @@ describe("central compatibility recovery", () => {
         setGlobalLogFunction(log);
         try {
             const recovery = createCentralCompatibilityRecovery({
-                confirm: {},
-                rebuilder: {},
+                serviceModules: { rebuilder: {} },
                 services: {
+                    UI: { confirm: {} },
                     appLifecycle: {},
                     API: {},
                     replicator: {},
@@ -216,9 +220,9 @@ describe("central compatibility recovery", () => {
             preferredTweakValue,
         });
         const recovery = createCentralCompatibilityRecovery({
-            confirm: {},
-            rebuilder: {},
+            serviceModules: { rebuilder: {} },
             services: {
+                UI: { confirm: {} },
                 appLifecycle: {},
                 API: {},
                 setting: { currentSettings: () => ({}) },
@@ -283,9 +287,9 @@ describe("central compatibility recovery", () => {
             }
         );
         const recovery = createCentralCompatibilityRecovery({
-            confirm: {},
-            rebuilder: {},
+            serviceModules: { rebuilder: {} },
             services: {
+                UI: { confirm: {} },
                 appLifecycle: {},
                 API: {},
                 setting: { currentSettings: () => ({}) },
@@ -327,11 +331,13 @@ describe("central compatibility recovery", () => {
             task(replacementContext)
         );
         const recovery = createCentralCompatibilityRecovery({
-            confirm: {
-                askSelectStringDialogue: vi.fn(async (_message: string, choices: string[]) => choices[1]),
-            },
-            rebuilder: {},
+            serviceModules: { rebuilder: {} },
             services: {
+                UI: {
+                    confirm: {
+                        askSelectStringDialogue: vi.fn(async (_message: string, choices: string[]) => choices[1]),
+                    },
+                },
                 appLifecycle: { scheduleRestart: vi.fn() },
                 API: {},
                 replicator: { runWithActiveReplicatorContext },
@@ -376,10 +382,14 @@ describe("central compatibility recovery", () => {
             task(failedContext)
         );
         const recovery = createCentralCompatibilityRecovery({
-            confirm: { askSelectStringDialogue, confirmWithMessage },
-            getLocalDatabase,
-            rebuilder: { scheduleFetch },
+            serviceModules: { rebuilder: { scheduleFetch } },
             services: {
+                UI: { confirm: { askSelectStringDialogue, confirmWithMessage } },
+                database: {
+                    get localDatabase() {
+                        return getLocalDatabase();
+                    },
+                },
                 appLifecycle: { scheduleRestart },
                 replicator: { runWithActiveReplicatorContext },
             },

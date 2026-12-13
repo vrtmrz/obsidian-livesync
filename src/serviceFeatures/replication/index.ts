@@ -1,9 +1,9 @@
 import { NO_INTERACTION } from "@vrtmrz/livesync-commonlib/replication";
 import { clearHandlers } from "@vrtmrz/livesync-commonlib/compat/replication/SyncParamsHandler";
+import type { InjectableServiceHub } from "@vrtmrz/livesync-commonlib/compat/services/implements/injectable/InjectableServiceHub";
+import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import { UnresolvedErrorManager } from "@vrtmrz/livesync-commonlib/compat/services/base/UnresolvedErrorManager";
-import type { ServiceContext } from "@vrtmrz/livesync-commonlib/context";
 import { fireAndForget } from "octagonal-wheels/promises";
-import type { IMinimumLiveSyncCommands, LiveSyncBaseCore } from "@/LiveSyncBaseCore";
 import { EVENT_APPLICATION_READY, EVENT_VAULT_REFLECTION_FAILED } from "@/common/events";
 import { createAutomaticReplicationTriggers } from "./automaticTriggers";
 import { createCentralCompatibilityRecovery } from "./centralCompatibilityRecovery";
@@ -11,12 +11,7 @@ import { createOnlineReplicationPreflight, createSecuritySeedPreflight } from ".
 import { ReplicateResultProcessor, type ReflectionRecoveryView } from "./ReplicateResultProcessor";
 import { LOG_LEVEL_VERBOSE } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
-import {
-    canRetainFailedReflection,
-    canRetryReflectionResource,
-    inspectReflection,
-    reconcileScannedDocument,
-} from "./replicateResultContext";
+import { inspectReflection, reconcileScannedDocument } from "./replicateResultContext";
 
 type LocalApplicationActivityOwner = {
     runBoundedLocalApplicationActivity<T>(task: () => T | PromiseLike<T>, options?: { label?: string }): Promise<T>;
@@ -29,6 +24,31 @@ function ownsLocalApplicationActivity(value: object): value is LocalApplicationA
 }
 
 /**
+ * Host services and modules consumed by the replication feature.
+ *
+ * Database handles stay lazy through `services.database.localDatabase` and
+ * `services.keyValueDB.kvDB`. The scanner host is the same host, which already
+ * satisfies the `processFilePair` contract.
+ */
+export type ReplicationFeatureHost = NecessaryServices<
+    | "API"
+    | "appLifecycle"
+    | "conflict"
+    | "database"
+    | "databaseEvents"
+    | "keyValueDB"
+    | "path"
+    | "replication"
+    | "replicator"
+    | "setting"
+    | "tweakValue"
+    | "UI"
+    | "vault",
+    "fileHandler" | "rebuilder" | "storageAccess",
+    InjectableServiceHub
+>;
+
+/**
  * Prepare result application, automatic triggers, preflight, and central
  * compatibility recovery without registering their handlers.
  *
@@ -38,45 +58,27 @@ function ownsLocalApplicationActivity(value: object): value is LocalApplicationA
  * ServiceModules must already be constructed; their capabilities are retained
  * for this feature's lifetime.
  */
-export function createReplicationFeature<TContext extends ServiceContext, TCommands extends IMinimumLiveSyncCommands>(
-    core: LiveSyncBaseCore<TContext, TCommands>
-) {
-    const { services } = core;
-    const { storageAccess, fileHandler } = core.serviceModules;
-    const recoveryEnabled = core.startupDatabaseOptions?.recoverFileReflectionFailures === true;
+export function createReplicationFeature(host: ReplicationFeatureHost) {
+    const { services, serviceModules } = host;
+    // Keep the modules selected at composition. The services resolve live database handles on demand.
+    const featureHost = { services, serviceModules };
     // Obsidian adds an application-activity owner to its ReplicatorService.
     // Generic hosts retain the former direct-execution fallback.
     const localApplicationActivityOwner = ownsLocalApplicationActivity(services.replicator)
         ? services.replicator
         : undefined;
-    const discardSnapshotOnReset = core.startupDatabaseOptions?.discardReplicationResultSnapshotOnReset ?? false;
-    const reflectionPolicyContext = { recoveryEnabled, setting: services.setting };
-    const reflectionInspectionContext = {
-        setting: services.setting,
-        conflict: services.conflict,
-        path: services.path,
-        storageAccess,
-        getLocalDatabase: () => core.localDatabase,
-        fileHandler,
-        API: services.API,
-    };
-    const scannedDocumentContext = {
-        scannerHost: core,
-        path: services.path,
-        storageAccess,
-        API: services.API,
-    };
+    // Host-specific replication keeps its own recovery and snapshot intent.
+    // A missing capability registers no retry listeners.
+    const reflectionRecovery = services.replication.reflectionRecovery;
+    const defersSnapshotRestoration = services.replication.defersSnapshotRestoration;
     const resultProcessor = new ReplicateResultProcessor(
         {
             onVaultReflectionFailure: () => services.context.events.emitEvent(EVENT_VAULT_REFLECTION_FAILED),
-            canRetainFailedReflection: () => canRetainFailedReflection(reflectionPolicyContext),
-            canRetryResource: (resource) => canRetryReflectionResource(reflectionPolicyContext, resource),
-            inspectReflection: (entry, source) => inspectReflection(reflectionInspectionContext, entry, source),
-            reconcileScannedDocument: (entry, operation) =>
-                reconcileScannedDocument(scannedDocumentContext, entry, operation),
+            inspectReflection: (entry, source) => inspectReflection(featureHost, entry, source),
+            reconcileScannedDocument: (entry, operation) => reconcileScannedDocument(featureHost, entry, operation),
             currentSettings: () => services.setting.currentSettings(),
             getKeyValueDB: () => services.keyValueDB.kvDB,
-            getLocalDatabase: () => core.localDatabase,
+            getLocalDatabase: () => services.database.localDatabase,
             requestActiveReplicatorRetirement: () => {
                 // Do not await a retirement transition from result application: it
                 // may be draining the replication work which delivered this item.
@@ -86,15 +88,9 @@ export function createReplicationFeature<TContext extends ServiceContext, TComma
                 localApplicationActivityOwner
                     ? await localApplicationActivityOwner.runBoundedLocalApplicationActivity(task, options)
                     : await task(),
-            services: {
-                appLifecycle: services.appLifecycle,
-                database: services.database,
-                path: services.path,
-                replication: services.replication,
-                vault: services.vault,
-            },
+            services,
         },
-        discardSnapshotOnReset
+        defersSnapshotRestoration
     );
     const register = () => {
         services.databaseEvents.onBeforeDatabaseRecovery.addHandler(async () => {
@@ -105,7 +101,7 @@ export function createReplicationFeature<TContext extends ServiceContext, TComma
             // A readable connection also completes recovery after a transaction-only failure.
             // Resuming this hold is idempotent and preserves explicit user suspension.
             resultProcessor.resumeAfterDatabaseRecovery();
-            if (recoveryEnabled) {
+            if (reflectionRecovery) {
                 // A retry may await a file lock still held by the recovery producer.
                 fireAndForget(async () => {
                     try {
@@ -117,7 +113,7 @@ export function createReplicationFeature<TContext extends ServiceContext, TComma
             }
             return Promise.resolve(true);
         });
-        if (discardSnapshotOnReset || recoveryEnabled) {
+        if (defersSnapshotRestoration || reflectionRecovery) {
             services.database.onDatabaseReset.addHandler(async () => {
                 await resultProcessor.completeStartupDatabaseReset();
                 return true;
@@ -136,25 +132,9 @@ export function createReplicationFeature<TContext extends ServiceContext, TComma
             resumeResultApplication: () => resultProcessor.resume(),
             suspendResultApplication: () => resultProcessor.suspend(),
         });
-        const preflightContext = {
-            services: {
-                API: services.API,
-                replicator: services.replicator,
-                setting: services.setting,
-            },
-        };
-        const onlinePreflight = createOnlineReplicationPreflight(unresolvedErrorManager, preflightContext);
-        const securitySeedPreflight = createSecuritySeedPreflight(unresolvedErrorManager, preflightContext);
-        const centralCompatibilityRecovery = createCentralCompatibilityRecovery({
-            confirm: core.confirm,
-            rebuilder: core.rebuilder,
-            services: {
-                appLifecycle: services.appLifecycle,
-                replicator: services.replicator,
-                setting: services.setting,
-                tweakValue: services.tweakValue,
-            },
-        });
+        const onlinePreflight = createOnlineReplicationPreflight(unresolvedErrorManager, featureHost);
+        const securitySeedPreflight = createSecuritySeedPreflight(unresolvedErrorManager, featureHost);
+        const centralCompatibilityRecovery = createCentralCompatibilityRecovery(featureHost);
 
         services.replicator.onBeforeReplicatorPublication.addHandler(() => {
             // Key-derivation handlers belong to the candidate which is about to
@@ -182,7 +162,7 @@ export function createReplicationFeature<TContext extends ServiceContext, TComma
             return true;
         }, 100);
         services.replication.onReplicationFailed.addHandler(centralCompatibilityRecovery.handleReplicationFailure);
-        if (recoveryEnabled) {
+        if (reflectionRecovery) {
             const stopObservingReflections = services.context.events.onEvent("event-file-changed", ({ file }) => {
                 if (!resultProcessor.hasPendingReflections) {
                     return;
@@ -223,10 +203,8 @@ export function createReplicationFeature<TContext extends ServiceContext, TComma
 }
 
 /** Compose directly when the host does not need the recovery view during its earlier UI composition. */
-export function useReplicationFeature<TContext extends ServiceContext, TCommands extends IMinimumLiveSyncCommands>(
-    core: LiveSyncBaseCore<TContext, TCommands>
-): ReflectionRecoveryView {
-    const feature = createReplicationFeature(core);
+export function useReplicationFeature(host: ReplicationFeatureHost): ReflectionRecoveryView {
+    const feature = createReplicationFeature(host);
     feature.register();
     return feature.recovery;
 }

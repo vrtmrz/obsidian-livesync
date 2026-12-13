@@ -31,7 +31,9 @@ import { Semaphore } from "octagonal-wheels/concurrency/semaphore_v2";
 import { withCounting } from "octagonal-wheels/concurrency/counting";
 import { withLock } from "octagonal-wheels/concurrency/lock";
 import type { ReactiveSource } from "octagonal-wheels/dataobject/reactive_v2";
-import type { LiveSyncBaseCore } from "@/LiveSyncBaseCore";
+import type { InjectableServiceHub } from "@vrtmrz/livesync-commonlib/compat/services/implements/injectable/InjectableServiceHub";
+import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
+import type { KeyValueDatabase } from "@vrtmrz/livesync-commonlib/compat/interfaces/KeyValueDatabase";
 import { isNotFoundError } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
 import type PouchDB from "pouchdb-core";
 import { promiseWithResolvers, type PromiseWithResolvers } from "octagonal-wheels/promises";
@@ -62,7 +64,7 @@ type ReplicateResultProcessorSettings = Pick<
     "maxMTimeForReflectEvents" | "suspendParseReplicationResult"
 > & { pathNormalizationVersion?: 0 | 1 };
 type ReplicateResultProcessorServices = Pick<
-    LiveSyncBaseCore["services"],
+    InjectableServiceHub,
     "appLifecycle" | "database" | "path" | "replication" | "vault"
 >;
 
@@ -79,18 +81,16 @@ type ReplicateResultProcessorServices = Pick<
  * reset may replace their backing instances, so retaining an earlier concrete
  * database would be invalid.
  */
-export interface ReplicateResultProcessorContext {
+interface ReplicateResultProcessorContext {
     readonly onVaultReflectionFailure?: () => void;
-    readonly canRetainFailedReflection?: () => boolean;
-    readonly canRetryResource?: (resource: RecoveryResource) => boolean;
     readonly inspectReflection?: (
         entry: LoadedEntry,
         source: PendingReflectionRecord["source"]
     ) => Promise<"reflected" | "policy" | "pending">;
     readonly reconcileScannedDocument?: (entry: LoadedEntry, operation: ReflectionOperationContext) => Promise<unknown>;
     readonly currentSettings: () => ReplicateResultProcessorSettings;
-    readonly getKeyValueDB: () => LiveSyncBaseCore["kvDB"];
-    readonly getLocalDatabase: () => LiveSyncBaseCore["localDatabase"];
+    readonly getKeyValueDB: () => KeyValueDatabase;
+    readonly getLocalDatabase: () => LiveSyncLocalDB;
     readonly requestActiveReplicatorRetirement: () => void;
     readonly runLocalApplicationActivity: <T>(
         task: () => T | PromiseLike<T>,
@@ -115,8 +115,9 @@ function shortenRev(rev: string | undefined): string {
 }
 export class ReplicateResultProcessor {
     private readonly recoveryState = new ReflectionRecoveryState({
-        canRetainFailures: () => this.context.canRetainFailedReflection?.() === true,
-        canRetryResource: (resource) => this.context.canRetryResource?.(resource) === true,
+        canRetainFailures: () => this.services.replication.reflectionRecovery?.canRetainFailedReflection() === true,
+        canRetryResource: (resource) =>
+            this.services.replication.reflectionRecovery?.canRetryResource(resource) === true,
         isApplicationReady: () => this.services.appLifecycle.isReady(),
         isWaitingForReset: () => this.waitingForDatabaseReset,
         onListenerError: (error) => this.logError(error),

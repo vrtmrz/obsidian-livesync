@@ -58,9 +58,11 @@ import { useObsidianReplicationRibbonFeature } from "./serviceFeatures/obsidianR
 import { useSyncGuardFeature } from "./serviceFeatures/syncGuard";
 import { SyncGuardOverlay } from "./serviceFeatures/syncGuard/SyncGuardOverlay";
 import { useStartupLifecycleFeature } from "./serviceFeatures/startupLifecycle";
+import { registerObsidianDatabaseOpen } from "./serviceFeatures/obsidianStartupDatabase";
 import { useJoinedDevicesFeature } from "./serviceFeatures/useJoinedDevices";
 import { useDatabaseDiagnosticsFeature } from "./serviceFeatures/useDatabaseDiagnostics";
 import { useDatabaseConnectionRecovery } from "./serviceFeatures/databaseConnectionRecovery";
+import { useLocalDatabaseIdentityFeature } from "./serviceFeatures/localDatabaseIdentity";
 export type LiveSyncCore = LiveSyncBaseCore<ObsidianServiceContext, LiveSyncCommands>;
 export default class ObsidianLiveSyncPlugin extends Plugin {
     core: LiveSyncCore;
@@ -230,6 +232,8 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
                 useSetupManagerHandlersFeature(core, setupManager);
                 useOfflineScanner(core);
                 useRedFlagFeatures(core);
+                useLocalDatabaseIdentityFeature(core);
+                registerObsidianDatabaseOpen(core);
                 useCheckRemoteSize(core);
                 useInteractiveConflictResolutionFeature(
                     core,
@@ -244,8 +248,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
                     waitForCompatibilityReview: () => compatibilityReview.openReview(),
                 });
                 useReviewHarness(core, this, compatibilityReview);
-            },
-            { recoverFileReflectionFailures: true }
+            }
         );
     }
 

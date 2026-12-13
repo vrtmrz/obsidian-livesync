@@ -111,18 +111,20 @@ export class LiveSyncBrowserServiceHub<T extends ServiceContext> extends Injecta
             settingService: setting,
             APIService: API,
         });
+        const config = setting.config;
+        const replicator = new InjectableReplicatorService(context, {
+            settingService: setting,
+            appLifecycleService: appLifecycle,
+            databaseEventService: databaseEvents,
+        });
         const database = new LiveSyncBrowserDatabaseService(context, {
             pouchDB: PouchDB,
             path,
             vault,
             setting,
             API,
-        });
-        const config = setting.config;
-        const replicator = new InjectableReplicatorService(context, {
-            settingService: setting,
-            appLifecycleService: appLifecycle,
-            databaseEventService: databaseEvents,
+            databaseEvents,
+            replicator,
         });
         const remote = new InjectableRemoteService(context, {
             pouchDB: PouchDB,
@@ -151,6 +153,7 @@ export class LiveSyncBrowserServiceHub<T extends ServiceContext> extends Injecta
             settingService: setting,
             APIService: API,
             replicatorService: replicator,
+            databaseEventService: databaseEvents,
         });
         const ui = new LiveSyncBrowserUIService(
             context,

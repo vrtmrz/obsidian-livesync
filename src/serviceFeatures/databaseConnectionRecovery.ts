@@ -4,9 +4,10 @@ import type { DatabaseUse } from "@vrtmrz/livesync-commonlib/compat/services/bas
 import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "octagonal-wheels/common/logger";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
 import { EVENT_DATABASE_RECOVERY_SUSPENSION_REQUESTED } from "@/common/events";
+import { reportLocalDatabaseOpenFailure } from "./localDatabaseIdentity";
 
 type RecoveryHost = NecessaryServices<
-    "API" | "database" | "databaseEvents" | "appLifecycle" | "fileProcessing" | "replicator" | "setting",
+    "API" | "UI" | "database" | "databaseEvents" | "appLifecycle" | "fileProcessing" | "replicator" | "setting",
     never
 >;
 
@@ -185,11 +186,20 @@ async function replaceLostDatabase(
     }
     context.attemptedSinceResume = true;
 
-    const reopened = await services.database.reopenDatabase(
-        selected,
-        { databaseEvents: services.databaseEvents, replicator: services.replicator },
-        { prepareForRecovery: !attempt.databaseOnly, isCurrent: attempt.isCurrent }
-    );
+    let reopened: boolean;
+    try {
+        reopened = await services.database.reopenDatabase(selected, {
+            prepareForRecovery: !attempt.databaseOnly,
+            isCurrent: attempt.isCurrent,
+        });
+    } catch (error) {
+        const isCurrent = () => attempt.isCurrent() && attempt.selection.isCurrent();
+        if (isCurrent()) {
+            context.recoveryFailed = true;
+            await reportLocalDatabaseOpenFailure({ services }, error, isCurrent);
+        }
+        return false;
+    }
     if (!attempt.isCurrent()) {
         return false;
     }

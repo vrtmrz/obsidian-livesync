@@ -52,6 +52,7 @@ async function readRunningState(page: Page) {
             showVerboseLog: settings.showVerboseLog,
             lessInformationInLog: settings.lessInformationInLog,
             onboarding: Boolean(document.querySelector(selector)),
+            databaseReady: services.database.isDatabaseReady(),
             ready: services.appLifecycle.isReady(),
             scanned: initialized === true,
             transfers: { sent, arrived, active: services.replicator.finiteReplicationActivityCount.value },
@@ -95,11 +96,7 @@ async function verifyFailedSaveRecovery(
     await page.waitForFunction(
         ({ expected, selector }) => {
             const core = (window as ObsidianWindow).app?.plugins?.plugins["obsidian-livesync"]?.core;
-            return (
-                core?.services.database.isDatabaseReady() &&
-                core.settings.lessInformationInLog === expected &&
-                (core.settings.isConfigured || document.querySelector(selector) !== null)
-            );
+            return core?.settings?.lessInformationInLog === expected && document.querySelector(selector) !== null;
         },
         { expected: editedValue, selector: invitation }
     );
@@ -112,6 +109,7 @@ async function verifyFailedSaveRecovery(
     assert.equal(reloaded.activeRemote, before.activeRemote);
     assert.deepEqual(reloaded.profiles, before.profiles);
     assert.equal(reloaded.onboarding, true);
+    assert.equal(reloaded.databaseReady, false);
     assert.equal(reloaded.scanned, false);
 }
 

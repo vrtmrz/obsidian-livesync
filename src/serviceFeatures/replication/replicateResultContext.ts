@@ -1,9 +1,4 @@
-import {
-    LOG_LEVEL_VERBOSE,
-    REMOTE_COUCHDB,
-    type LoadedEntry,
-    type MetaEntry,
-} from "@vrtmrz/livesync-commonlib/compat/common/types";
+import { LOG_LEVEL_VERBOSE, type LoadedEntry, type MetaEntry } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { isAnyNote } from "@vrtmrz/livesync-commonlib/compat/common/utils";
 import {
     FilePairProcessResults,
@@ -11,83 +6,51 @@ import {
     processFilePair,
 } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/offlineScanner";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
+import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import type { ReflectionOperationContext } from "@vrtmrz/livesync-commonlib/compat/interfaces/FileHandler";
-import type { LiveSyncBaseCore } from "@/LiveSyncBaseCore";
-import type { ReplicateResultProcessorContext } from "./ReplicateResultProcessor";
+import type { PendingReflectionRecord } from "./reflectionRecoveryState";
 
-type RecoveryResource = Parameters<NonNullable<ReplicateResultProcessorContext["canRetryResource"]>>[0];
-type ReflectionSource = Parameters<NonNullable<ReplicateResultProcessorContext["inspectReflection"]>>[1];
-type SettingOwner = Pick<LiveSyncBaseCore["services"]["setting"], "currentSettings">;
+type ReflectionInspectionHost = NecessaryServices<
+    "API" | "setting" | "conflict" | "database" | "path",
+    "storageAccess" | "fileHandler"
+>;
 
-type ReflectionPolicyContext = {
-    readonly recoveryEnabled: boolean;
-    readonly setting: SettingOwner;
-};
-
-type ReflectionInspectionContext = {
-    readonly setting: SettingOwner;
-    readonly conflict: Pick<LiveSyncBaseCore["services"]["conflict"], "queueCheckForIfOpen">;
-    readonly path: Pick<LiveSyncBaseCore["services"]["path"], "getPath">;
-    readonly storageAccess: Pick<LiveSyncBaseCore["serviceModules"]["storageAccess"], "isExists">;
-    readonly getLocalDatabase: ReplicateResultProcessorContext["getLocalDatabase"];
-    readonly fileHandler: Pick<LiveSyncBaseCore["serviceModules"]["fileHandler"], "inspectCurrentFileProvenance">;
-    readonly API: LiveSyncBaseCore["services"]["API"];
-};
-
-type ScannedDocumentContext = {
-    readonly scannerHost: Parameters<typeof processFilePair>[0];
-    readonly path: Pick<LiveSyncBaseCore["services"]["path"], "getPath">;
-    readonly storageAccess: Pick<LiveSyncBaseCore["serviceModules"]["storageAccess"], "getFileStub">;
-    readonly API: LiveSyncBaseCore["services"]["API"];
-};
-
-/** Keep failures only when this host enables recovery and ordinary reflection is not time-limited. */
-export function canRetainFailedReflection(context: ReflectionPolicyContext): boolean {
-    return context.recoveryEnabled && context.setting.currentSettings().maxMTimeForReflectEvents <= 0;
-}
-
-/** Apply current settings to the recovered resource without broadening the reflection policy. */
-export function canRetryReflectionResource(context: ReflectionPolicyContext, resource: RecoveryResource): boolean {
-    if (!context.recoveryEnabled) {
-        return false;
-    }
-    const settings = context.setting.currentSettings();
-    return (
-        settings.maxMTimeForReflectEvents <= 0 &&
-        (resource === "local-database" || (settings.remoteType === REMOTE_COUCHDB && settings.readChunksOnline))
-    );
-}
+type ScannedDocumentHost = NecessaryServices<
+    "API" | "setting" | "vault" | "path" | "keyValueDB",
+    "storageAccess" | "fileHandler"
+>;
 
 /** Confirm current provenance or deletion; keep unresolved and policy-owned work distinct. */
 export async function inspectReflection(
-    context: ReflectionInspectionContext,
+    host: ReflectionInspectionHost,
     entry: LoadedEntry,
-    source: ReflectionSource
+    source: PendingReflectionRecord["source"]
 ): Promise<"reflected" | "policy" | "pending"> {
-    if (entry._conflicts?.length && !context.setting.currentSettings().writeDocumentsIfConflicted) {
-        await context.conflict.queueCheckForIfOpen(context.path.getPath(entry));
+    const { services, serviceModules } = host;
+    if (entry._conflicts?.length && !services.setting.currentSettings().writeDocumentsIfConflicted) {
+        await services.conflict.queueCheckForIfOpen(services.path.getPath(entry));
         return "policy";
     }
     if (source === "received" && (entry.deleted || entry._deleted)) {
         try {
-            if (await context.storageAccess.isExists(context.path.getPath(entry))) {
+            if (await serviceModules.storageAccess.isExists(services.path.getPath(entry))) {
                 return "pending";
             }
-            const current = await context.getLocalDatabase().getRaw<LoadedEntry>(entry._id, { conflicts: true });
+            const current = await services.database.localDatabase.getRaw<LoadedEntry>(entry._id, { conflicts: true });
             const confirmed =
                 current._id === entry._id &&
                 current._rev === entry._rev &&
                 isAnyNote(current) &&
                 (current.deleted || current._deleted) &&
-                (!current._conflicts?.length || context.setting.currentSettings().writeDocumentsIfConflicted);
+                (!current._conflicts?.length || services.setting.currentSettings().writeDocumentsIfConflicted);
             return confirmed ? "reflected" : "pending";
         } catch (error) {
-            createInstanceLogFunction("SF:ReflectionRecovery", context.API)(error, LOG_LEVEL_VERBOSE);
+            createInstanceLogFunction("SF:ReflectionRecovery", services.API)(error, LOG_LEVEL_VERBOSE);
             return "pending";
         }
     }
-    const confirmed = await context.fileHandler.inspectCurrentFileProvenance?.(
-        context.path.getPath(entry),
+    const confirmed = await serviceModules.fileHandler.inspectCurrentFileProvenance?.(
+        services.path.getPath(entry),
         entry._rev!
     );
     return confirmed ? "reflected" : "pending";
@@ -95,15 +58,16 @@ export async function inspectReflection(
 
 /** Re-enter the ordinary scanner with the existing attempt scope and preserve its failure. */
 export async function reconcileScannedDocument(
-    context: ScannedDocumentContext,
+    host: ScannedDocumentHost,
     entry: LoadedEntry,
     operation: ReflectionOperationContext
 ): Promise<unknown> {
-    const file = await context.storageAccess.getFileStub(context.path.getPath(entry));
+    const { services, serviceModules } = host;
+    const file = await serviceModules.storageAccess.getFileStub(services.path.getPath(entry));
     operation.checkpoint?.();
     const result = await processFilePair(
-        context.scannerHost,
-        createInstanceLogFunction("SF:ReflectionRecovery", context.API),
+        host,
+        createInstanceLogFunction("SF:ReflectionRecovery", services.API),
         { file: file ?? undefined, doc: entry as MetaEntry },
         {
             mode: FullScanModes.NEWER_WINS,
