@@ -24,6 +24,7 @@ import { runCommand } from "./commands/runCommand";
 import { createDefaultCliSettings } from "./cliSettingsDefaults";
 import { main, type CliCommandRunner } from "./main";
 import { cloneSettings } from "./settingsPersistence";
+import { isReconstructionCommand } from "./runtimeState";
 import type { CLICommand } from "./commands/types";
 
 vi.mock("@vrtmrz/livesync-commonlib/node", async (importOriginal) => {
@@ -113,7 +114,7 @@ describe("CLI database preparation", () => {
         await expect(main(standardIo, runner)).rejects.toThrow(`__EXIT__:${exitCode}`);
     }
 
-    it.each(["fetch", "rebuild"] as const)("does not replay the old reflection snapshot before %s", async (command) => {
+    it.each(["fetch", "fetch-fast", "rebuild"] as const)("skips snapshot replay before %s", async (command) => {
         const restore = vi.spyOn(ReplicateResultProcessor.prototype, "restoreFromSnapshot");
         const runner = vi.fn<CliCommandRunner>(async () => false);
 
@@ -123,7 +124,7 @@ describe("CLI database preparation", () => {
         expect(restore).not.toHaveBeenCalled();
     });
 
-    it.each(["fetch", "rebuild"] as const)(
+    it.each(["fetch", "fetch-fast", "rebuild"] as const)(
         "invalidates old reflection work after the %s database reset",
         async (command) => {
             const snapshotKey = "replicationResultProcessorSnapshot";
@@ -370,6 +371,7 @@ describe("CLI database preparation", () => {
     it.each([
         { command: "daemon" as const, ignoreSuspending: false, continueOnFileFailure: true, defers: false },
         { command: "mirror" as const, ignoreSuspending: true, continueOnFileFailure: false, defers: false },
+        { command: "fetch-fast" as const, ignoreSuspending: false, continueOnFileFailure: false, defers: true },
         { command: "fetch" as const, ignoreSuspending: false, continueOnFileFailure: false, defers: true },
         { command: "rebuild" as const, ignoreSuspending: false, continueOnFileFailure: false, defers: true },
         { command: "ls" as const, ignoreSuspending: false, continueOnFileFailure: true, defers: false },
@@ -381,13 +383,7 @@ describe("CLI database preparation", () => {
                 // Observe ahead of the scanner handler so the recorded policy is complete even if the scan refuses.
                 core.services.databaseEvents.initialiseDatabase.addHandler(
                     async (showingNotice, reopenDatabase, scanIgnoreSuspending, scanContinue, scanOptions) => {
-                        observed.push([
-                            showingNotice,
-                            reopenDatabase,
-                            scanIgnoreSuspending,
-                            scanContinue,
-                            scanOptions,
-                        ]);
+                        observed.push([showingNotice, reopenDatabase, scanIgnoreSuspending, scanContinue, scanOptions]);
                         return true;
                     },
                     -100
@@ -398,7 +394,7 @@ describe("CLI database preparation", () => {
                 return false;
             });
 
-            await start(command, runner, 1, command === "fetch" || command === "rebuild");
+            await start(command, runner, 1, isReconstructionCommand(command));
 
             expect(runner).toHaveBeenCalledOnce();
             expect(observed).toEqual([
@@ -582,7 +578,7 @@ describe("CLI database preparation", () => {
         expect(watch).not.toHaveBeenCalled();
     });
 
-    it("retains the adopted initial Fetch identity without --write-settings", async () => {
+    it.each(["fetch", "fetch-fast"] as const)("persists the initial %s path identity", async (command) => {
         await writeFile(
             settingsPath,
             JSON.stringify({
@@ -602,7 +598,7 @@ describe("CLI database preparation", () => {
             dispose,
         });
         await start(
-            "fetch",
+            command,
             async (_options, { core }) => {
                 expect(core.services.setting.currentSettings().pathNormalizationVersion).toBe(0);
                 return true;
@@ -621,7 +617,7 @@ describe("CLI database preparation", () => {
         expect(inspect).toHaveBeenCalledOnce();
     });
 
-    it.each(["rebuild", "fetch"] as const)("does not scan or mirror legacy Vault files before %s", async (command) => {
+    it.each(["rebuild", "fetch", "fetch-fast"] as const)("does not import Vault files before %s", async (command) => {
         const storedPaths: string[] = [];
         const runner = vi.fn<CliCommandRunner>(async (_options, { core }) => {
             for await (const doc of core.services.database.localDatabase.findAllNormalDocs()) {
@@ -682,7 +678,7 @@ describe("CLI database preparation", () => {
         expect(await readFile(join(vaultPath, "notes/local.md"), "utf-8")).toBe("local content");
     });
 
-    it.each(["fetch", "rebuild"] as const)(
+    it.each(["fetch", "fetch-fast", "rebuild"] as const)(
         "persists the selected database after %s without other command settings",
         async (command) => {
             const before = JSON.parse(await readFile(settingsPath, "utf-8"));
@@ -699,6 +695,37 @@ describe("CLI database preparation", () => {
             const after = JSON.parse(await readFile(settingsPath, "utf-8"));
             expect(after.additionalSuffixOfDatabaseName).toBe("headless-app");
             expect(after.customChunkSize).toBe(before.customChunkSize);
+        }
+    );
+
+    it.each(["download", "scan", "finalisation"] as const)(
+        "keeps fetch-fast incomplete on %s failure and never applies deletions before successful transfer",
+        async (failure) => {
+            const before = await readFile(settingsPath, "utf8");
+            const scan = vi.mocked(offlineScanner.synchroniseAllFilesBetweenDBandStorage);
+            scan.mockClear();
+            if (failure !== "download") {
+                scan.mockResolvedValueOnce(
+                    failure === "scan" ? offlineScanner.VaultScanResults.COMPLETED_WITH_FILE_FAILURES : true
+                );
+            }
+            const download = vi.fn(async (_autoResume: boolean) => {
+                if (failure === "download") throw new Error("transfer failed");
+            });
+            const finish = vi.fn(async () => false);
+            const runner: CliCommandRunner = async (options, context) => {
+                const { rebuilder } = context.core.serviceModules;
+                vi.spyOn(rebuilder, "$fetchLocalDBFast").mockImplementation(download);
+                vi.spyOn(rebuilder, "finishRebuild").mockImplementation(finish);
+                return runCommand(options, context);
+            };
+            await start("fetch-fast", runner, 1, true, true, ["--delete-remote-deleted"]);
+            expect(download).toHaveBeenCalledExactlyOnceWith(false);
+            expect(scan).toHaveBeenCalledTimes(failure === "download" ? 0 : 1);
+            expect(finish).toHaveBeenCalledTimes(failure === "finalisation" ? 1 : 0);
+            expect(await readFile(settingsPath, "utf8")).toBe(before);
+            const marker = await readFile(join(directory, ".livesync", "reconstruction.json"), "utf8");
+            expect(JSON.parse(marker)).toMatchObject({ command: "fetch-fast", phase: "running" });
         }
     );
 

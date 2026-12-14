@@ -1,13 +1,13 @@
 import { path } from "@vrtmrz/livesync-commonlib/node";
-import type { CLICommand } from "./types";
+import { isFetchCommand, type CLICommand } from "./types";
 
 export function getForceRequirementError(command: CLICommand, force = false): string | undefined {
     if (force) return undefined;
     if (command === "rebuild") {
         return "Command 'rebuild' requires --force because it replaces the local and remote databases.";
     }
-    if (command === "fetch") {
-        return "Command 'fetch' requires --force because it replaces the local database with remote state.";
+    if (isFetchCommand(command)) {
+        return `Command '${command}' requires --force because it replaces the local database with remote state.`;
     }
     return undefined;
 }
