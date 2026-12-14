@@ -31,6 +31,7 @@ Use these references for the area being changed, together with its relevant ADR.
 | Overall synchronisation and terminology | [Technical overview](tech_info.md), [glossary](glossary.md), and [terminology conventions](terms.md) |
 | Recovering unapplied logical deletions | [Deletion recovery design](design_docs/database_to_vault_deletion_recovery.md): accepted implementation design; published in Self-hosted LiveSync 1.0.48 with Commonlib 0.4.2 |
 | Local database connection recovery | [Local database connection recovery](design_docs/local_database_connection_recovery.md) covers #1360 in 1.0.51 with Commonlib 0.6.0 and the unreleased change to iOS Vault scans for #1393. Natural connection loss and recovery on a physical iPhone remain unverified. |
+| Local database identity | [Checking the local database before use](design_docs/local_database_identity.md) covers the checks in 1.0.55 with Commonlib 0.10.0. The cause of the Android database replacement in #1398 remains unknown. |
 | File reflection recovery | [File reflection recovery](design_docs/chunk_transport_failure_recovery.md): accepted implementation for #1224 and #1360, included in 1.0.51 with Commonlib 0.6.0. Recovery after an offline start follows in 1.0.52 with Commonlib 0.7.0. Automatic resumption on a physical iPhone remains unverified. |
 | File writing, Vault reflection, and recovery ownership | [Write and reflection paths](design_docs/file_write_and_reflection_paths.md): entry policies, completion, retry ownership, and runtime access costs |
 | Metadata, Chunks, and database representations | [Data structures](datastructure.md) |
@@ -69,7 +70,6 @@ These records are useful for design work. Their proposed representation or behav
 
 | Document | Recorded state |
 |---|---|
-| [Checking the local database before use](design_docs/local_database_identity.md) | Proposed for #1398. Verify database identity at start-up and foreground reopen. |
 | [File path index and watched CLI file names](design_docs/file_path_index.md) | Implementation design for #1346, included in 1.0.50; shared name index and collision queries; Commonlib 0.5.0 adopted |
 | [Tiered Chunk Storage with Live Compaction](design_docs/tired_chunk_pack.md) | In design |
 | [Tiered Chunk Storage for Bucket Sync](design_docs/tired_chunk_pack_bucket.md) | In design |

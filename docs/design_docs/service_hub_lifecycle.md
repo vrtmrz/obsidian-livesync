@@ -11,7 +11,7 @@ When adding a serviceFeature, choose a hook by the resource your handler needs a
 
 This reference follows the Obsidian host in Self-hosted LiveSync 1.0.52 (`70899e2f`) and the Commonlib 0.7.0 package selected by its [lockfile](https://github.com/vrtmrz/obsidian-livesync/blob/70899e2fd44277e564173d2c45ee7fde6f499185/package-lock.json). Use the [service index](#service-index) to find a hook and [Service dependencies](#obsidian-service-dependencies) to trace construction. For runtime paths, see [DB connection recovery](#db-connection-recovery-while-the-application-is-ready) and [Vault edits and incoming revisions](#vault-edits-and-incoming-revisions). [Other hosts](#other-hosts) identifies where the sequence differs.
 
-The start-up, readiness, and reset sections also cite Self-hosted LiveSync 1.0.54 (`48249603`) and Commonlib 0.9.1 (`9111fcf`) where the behaviour has been checked against those revisions. The [unreleased Obsidian start-up order](#obsidian-start-up-with-database-identity-checks-unreleased) records the subsequent change to the first database open.
+The start-up, readiness, and reset sections also cite Self-hosted LiveSync 1.0.54 (`48249603`) and Commonlib 0.9.1 (`9111fcf`) where the behaviour has been checked against those revisions. The [Obsidian start-up order in 1.0.55](#obsidian-start-up-with-database-identity-checks) describes when the host first opens the database with Commonlib 0.10.0.
 
 Two concrete examples of choosing by resource and wait boundary:
 
@@ -92,7 +92,7 @@ The names below are accessors on `services`. A Service can own a resource, invok
 
 Read each solid arrow **from a Service to a Service its constructor receives**. For example, `database` receives `path`, which in turn receives `setting`. Names repeated across the two views refer to the same instance. The dotted arrows show how the Hub exposes `setting.config` as `config` and passes `replicator` a callback for `API.isMobile()`. [Obsidian Service Hub][obsidian-hub]
 
-The diagrams below show the reviewed release. In the [unreleased start-up flow](#obsidian-start-up-with-database-identity-checks-unreleased), the Hub also supplies `databaseEvents` and `replicator` to `database` at construction. Both `database` and `replicator` use the same event Service. The Hub supplies `databaseEvents` and `replication` to Obsidian's `control` for scan preparation and failure handling.
+The diagrams below show the reviewed release. In the [1.0.55 start-up flow](#obsidian-start-up-with-database-identity-checks), the Hub also supplies `databaseEvents` and `replicator` to `database` at construction. Both `database` and `replicator` use the same event Service. The Hub supplies `databaseEvents` and `replication` to Obsidian's `control` for scan preparation and failure handling.
 
 ### Storage, connections, and settings
 
@@ -125,7 +125,7 @@ Every Service that the Hub constructs receives the shared `ObsidianServiceContex
 
 The plug-in constructor creates the Hub before constructing the core. Core registers central Replicator providers, creates ServiceModules and legacy Modules, and runs shared and host feature composition (including P2P provider registration) around add-on construction, before binding legacy Module handlers. A feature can borrow a ServiceModule here and resolve its active DB later when its handler runs. [Composition root](https://github.com/vrtmrz/obsidian-livesync/blob/70899e2fd44277e564173d2c45ee7fde6f499185/src/LiveSyncBaseCore.ts) · [Feature order](https://github.com/vrtmrz/obsidian-livesync/blob/70899e2fd44277e564173d2c45ee7fde6f499185/src/serviceFeatures/coreFeatures.ts) · [Commonlib composition guide][composition]
 
-In the unreleased implementation, the host [constructs the result processor](../../src/serviceModules/replication/createReplicateResultProcessor.ts) with the other ServiceModules. Obsidian receives its recovery view before add-on registration. The [replication handlers](../../src/serviceFeatures/replication/index.ts) start listening after the add-ons register. The processor obtains the current database and key-value store when it uses them, so construction requires neither store to be open.
+In 1.0.55, the host [constructs the result processor](../../src/serviceModules/replication/createReplicateResultProcessor.ts) with the other ServiceModules. Obsidian receives its recovery view before add-on registration. The [replication handlers](../../src/serviceFeatures/replication/index.ts) start listening after the add-ons register. The processor obtains the current database and key-value store when it uses them, so construction requires neither store to be open.
 
 In the table, ‘main load’ and ‘main ready’ refer to `ModuleLiveSyncMain._onLiveSyncLoad()` and `_onLiveSyncReady()`. Within a sequential hook, lower priorities run first and equal priorities follow registration order. Both `all` and `bailFirstFailure` stop the remaining handlers on `false` or an exception and return `false`. Whether the surrounding operation also stops depends on the caller. [Handler dispatch][dispatch] · [Start-up calls][startup] · [Control Service][control]
 
@@ -153,9 +153,9 @@ These phases describe one plug-in load. Disabling and enabling the plug-in creat
 
 See the [feature registration tables](#feature-registrations-during-start-up-and-foreground-recovery) to compare handlers across start-up and DB recovery.
 
-### Obsidian start-up with database identity checks (unreleased)
+### Obsidian start-up with database identity checks
 
-Obsidian loads settings, registers UI and commands, and waits for the workspace
+In 1.0.55, Obsidian loads settings, registers UI and commands, and waits for the workspace
 layout. Its [ordinary database open](../../src/serviceFeatures/obsidianStartupDatabase.ts)
 runs on `appLifecycle.onLayoutReady` at the [Obsidian layout priority](../../src/serviceFeatures/obsidianLayoutPriority.ts)
 listed below. A handler returning `false` stops the chain.
@@ -270,7 +270,7 @@ These tables cover selected participants in the Obsidian host at 1.0.54 (`482496
 
 ### Application start-up
 
-For the changed position of the first physical open, see the [unreleased layout priorities](#obsidian-start-up-with-database-identity-checks-unreleased). The table below records the 1.0.54 registrations.
+For the changed position of the first physical open, see the [1.0.55 layout priorities](#obsidian-start-up-with-database-identity-checks). The table below records the 1.0.54 registrations.
 
 | Feature | `onSettingLoaded` | `onLoaded` | `onLayoutReady` | `onFirstInitialise` |
 | --- | --- | --- | --- | --- |

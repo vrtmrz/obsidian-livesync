@@ -12,26 +12,93 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+## 1.0.55
+
+14th December, 2026
+
+This round of improvements gave us plenty to reflect on. I think that is partly why it took a little longer than expected.
+
+Some of the changes in this release are quite far-reaching. We will keep making adjustments, one step at a time. If you notice anything unusual, please do let us know.
+
+**Before updating**, please finish any initial Fetch on the version that started it.
+
+### Improved Overall Reliability through Structural Optimisation
+
+Parts of the plug-in had grown rather haphazardly over time. We have gradually brought related tasks together. We have also simplified the synchronisation lifecycle.
+
+- More reliable recovery of unfinished work
+    - The plug-in now keeps track of pending changes and their retries in one place.
+    - This helps it pick up where it left off after a restart.
+
+- Safer start-up and setup
+    - We have removed some of the more fragile handovers between stages and made others safer.
+    - At start-up, the plug-in reuses the database prepared by Fetch or Rebuild.
+    - If the setup wizard cannot schedule Fetch or Rebuild, the previous settings stay in place.
+
 ### Fixed
 
-- We can type several digits in **Minimum interval for syncing** without losing focus after the first digit. Saving internal values such as encrypted connection details no longer redraws the settings page.
-- The setup wizard opens the selected Fetch or Rebuild confirmation after restart. ([#1407](https://github.com/vrtmrz/obsidian-livesync/issues/1407))
-    - When joining an existing remote, we can continue to the Fetch options. When initialising a remote from this Vault, we can review the Rebuild confirmation.
-    - If the wizard cannot save the settings, synchronisation stays paused on devices where we had already paused it.
-    - To restore a Setup URI or QR code on a device with compatible synchronisation data, choose **Apply settings only (advanced)**. The wizard confirms when it has applied the imported settings and lists any settings it has turned off in a separate notice. It does not schedule Fetch, Rebuild, or a restart.
+- **The plug-in now preserves the synchronisation state across setup, shutdown, and restart.**
+    - Continuing setup after Obsidian restarts ([#1407](https://github.com/vrtmrz/obsidian-livesync/issues/1407))
+        - The welcome message could reappear and leave setup unfinished.
+        - Joining an existing remote opens the Fetch options. Initialising a remote from this Vault opens the Rebuild confirmation.
+    - Preserving a manual pause
+        - If we pause synchronisation before setup, it stays paused even if the wizard cannot save the settings.
+    - Keeping track of unfinished file updates across restarts
+        - If the plug-in cannot read the list of pending changes, it leaves the list intact on shutdown.
+
+- **Emoji now survive synchronisation with the legacy V1 splitter.**
+    - Transferring text files through S3 ([Commonlib PR #256](https://github.com/vrtmrz/livesync-commonlib/pull/256), [#1389](https://github.com/vrtmrz/obsidian-livesync/issues/1389))
+        - An emoji split across two Chunks could appear as two replacement characters on other devices.
+        - The splitter now adjusts the Chunk boundary to keep the character intact.
+        - This change cannot restore characters already lost.
+
+- **We can now include or exclude files and folders with spaces in their names.**
+    - File filters for normal files and Hidden File Sync ([Commonlib #246](https://github.com/vrtmrz/livesync-commonlib/issues/246))
+        - Regular expressions now retain literal spaces. For example, `^Private Notes/` matches `Private Notes/` but not `PrivateNotes/`.
+        - Review any patterns that relied on spaces being removed. If an exclusion failed, check which files were uploaded.
+
+- **We can now transfer our batching preferences to another device.**
+    - Transferring **Batch database update** by QR code
+        - Older codes stored the minimum delay. New codes also record whether batching is enabled.
+        - To transfer both settings, update the plug-in on both devices. Then generate a new code.
+
+- **Saving settings in the background no longer interrupts number entry.**
+    - The **Minimum interval for syncing** field keeps focus after the first digit.
 
 ### Improved
 
-- Self-hosted LiveSync pauses file updates and synchronisation if the local database cannot be verified. ([#1398](https://github.com/vrtmrz/obsidian-livesync/issues/1398))
-    - At start-up and after a lost connection, the plug-in checks the database before applying note changes or resuming synchronisation. We can close the warning and stay paused, or restart Obsidian to check again.
-    - Finish an initial Fetch on the version that started it before upgrading. A scheduled Fetch or Rebuild still opens its own confirmation first.
-    - To stop the plug-in before it opens the database, place `redflag.md` at the Vault root while Obsidian is closed. The log and Report remain available during the emergency stop. The two reset actions in **Maintenance** stay disabled while the local database is closed.
-    - **Delete** in **Maintenance** keeps the saved record of the previous local database. If we see a database mismatch warning after restarting Obsidian, synchronisation stays paused.
+- **Synchronisation now stays paused if the plug-in cannot verify the local database.**
+    - Checking the local database at start-up and after a lost connection ([#1398](https://github.com/vrtmrz/obsidian-livesync/issues/1398))
+        - An empty database can still open in place of the original. The plug-in checks its identity before assigning a new node ID.
+        - If verification fails, file updates also pause. Close the warning to stay paused, or restart Obsidian to check again.
+        - A scheduled Fetch or Rebuild still opens its confirmation first.
+    - Resuming an interrupted Fast Fetch
+        - Fast Fetch can resume from its saved position in the same database. If the name matches but the database ID differs, synchronisation stays paused.
+    - Deleting the local database
+        - **Delete** in **Maintenance** keeps the record of the previous database. This can trigger a mismatch warning after restart.
 
-- In **Hatch** under **Scram Switches**, select **Apply** after changing one or both switches. The plug-in asks us to restart Obsidian only once.
+- **An emergency stop now takes effect before the plug-in opens the local database.**
+    - Close Obsidian and place `redflag.md` at the Vault root. Then restart Obsidian.
+    - The log and Report remain available. Both reset actions in **Maintenance** stay disabled while the database is closed.
 
-- **Discard** in **Maintenance** now restarts Obsidian after a single confirmation. It discards pending edits and resets the settings and local database. Vault files and remote data stay in place.
-    - To return to setup while keeping saved settings and the local database, use **Back to non-configured** in **Hatch**. Confirming either action discards unsaved edits.
+- **Changing both Scram Switches now prompts us to restart only once.**
+    - In **Hatch**, change one or both switches and select **Apply**.
+
+- **We can now return to setup or restore settings without losing the local database.**
+    - Choosing what to keep when returning to setup
+        - **Back to non-configured** in **Hatch** keeps saved settings and the local database.
+        - Please back up the Vault before using **Discard** in **Maintenance**. Confirm once to reset the settings and local database. Obsidian then restarts. Vault files and remote data stay in place.
+        - Both actions discard unsaved settings edits on confirmation.
+    - Restoring settings without a Fetch, Rebuild, or restart
+        - When importing a Setup URI or QR code, choose **Apply settings only (advanced)**. Use this option only on a device with compatible synchronisation data.
+        - The wizard confirms the import. A separate notice lists any settings it turned off.
+
+- **P2P Status is now available before we create our first profile.**
+    - Run **P2P Sync : Open P2P Status** from the command palette. Select **+** (**Create P2P remote**).
+
+### Acknowledgements
+
+- Thank you, @NginxL, for fixing the V1 text splitter ([Commonlib PR #256](https://github.com/vrtmrz/livesync-commonlib/pull/256)).
 
 ## 1.0.54
 
@@ -209,52 +276,3 @@ There were a few hiccups with this release. On several occasions, I considered p
 Thank you for your contributions!
 
 - @levity, for avoiding full Vault scans during case-insensitive CLI file lookups (#1347).
-
-## 1.0.50
-
-12th November, 2026
-
-### Fixed
-
-- File-name collision checks no longer rebuild the whole path map after content-only edits.
-
-#### P2P synchronisation
-
-- Later P2P changes can continue to reach following devices when an earlier change notification was ignored before the peer was accepted. (#1247)
-    - Change notifications no longer wait for a reply from the receiving device. A missed final notification still requires a later change or explicit synchronisation.
-
-### CLI
-
-#### Fixed
-
-- CLI daemon collision checks no longer enumerate every file and its metadata after each content edit. (#1346)
-    - The daemon maintains file names from filesystem observations and checks current directory names before accepting a path.
-
-- We can synchronise CLI Vaults whose root or parent directories have dot-prefixed names, including through symlinks that resolve to those locations. (#1340)
-    - Watch exclusions now apply within the selected Vault. Startup scans and live monitoring share the same exclusions, including PouchDB view indexes.
-    - Hidden entries, the configured database storage entries, and `.livesync/ignore` rules remain excluded.
-
-#### Added
-
-- We can include ordinary directories with database-like names by specifying `--include-db-like-dirs` on each invocation. The CLI's database storage entries, hidden entries, and user ignore rules remain excluded.
-
-## 1.0.49
-
-11th November, 2026
-
-### Changed
-
-#### Encryption
-
-- With E2EE enabled, CouchDB documents containing unencrypted file content are now rejected by default.
-    - To retain the previous behaviour for third-party integrations that intentionally write plaintext, expand **Advanced** in the E2EE dialogue and enable **Accept unencrypted content**. The setting is off by default.
-    - Enabling it allows anyone with write access to the remote database to supply plaintext file content. Content sent by this plug-in remains encrypted.
-    - The setting is included in exported settings Markdown, Setup URIs, and QR codes. Changing this setting alone does not require Fetch or Rebuild.
-
-### Miscellaneous
-
-- Updated dependencies.
-
-### Acknowledgements
-
-- @Hama1cco, for reporting plaintext content acceptance with E2EE enabled.
