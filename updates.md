@@ -12,6 +12,25 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Improved
+
+- **Start-up now stops and asks before recording many missing files as deleted.**
+    - Starting while the Vault folder is incomplete
+        - If a backup restore, or a network or cloud folder, has not finished when Obsidian starts, the missing files look as though we deleted them while Obsidian was closed. Recording them as deleted would delete them on every device.
+        - When more than ten files are missing, or more than a tenth of a larger Vault, the plug-in now stops before synchronising. The **Many files are missing from this Vault** dialogue lists their paths.
+        - **Keep Self-hosted LiveSync stopped** is the default and records nothing. Once the files are back, restart Obsidian.
+        - If we deleted, moved, or renamed the files on purpose, **Record the deletions this once** lets that start-up record them. The plug-in then checks the Vault again. If more files than the limit are missing and any of them was not in the dialogue, it asks again and records nothing.
+        - Fewer missing files are recorded as deleted without a question, as before. A Vault of ten files or fewer is therefore not protected.
+    - See [Many files are missing from this Vault](https://github.com/vrtmrz/obsidian-livesync/blob/main/docs/troubleshooting.md#many-files-are-missing-from-this-vault) for what to check before answering.
+
+### CLI
+
+- **`daemon` and `mirror` now stop at the same limit instead of recording many missing files as deleted.**
+    - The command exits with code `1` before reconciling any file. It names the first ten missing paths on standard error, and `--verbose` logs each path on its own line.
+    - Check that the Vault folder is complete, then run the command again. If the files were deleted, moved, or renamed on purpose, add `--ignore-offline-deletion-limit` for that run only.
+    - The option records every file missing during that run, not only the paths we reviewed. Keep it out of service units and scripts which start the CLI unattended.
+    - See [Start-up stops because many files are missing](https://github.com/vrtmrz/obsidian-livesync/blob/main/src/apps/cli/README.md#start-up-stops-because-many-files-are-missing).
+
 ## 1.0.56
 
 14th December, 2026

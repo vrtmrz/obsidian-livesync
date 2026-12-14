@@ -99,6 +99,7 @@
         "test:e2e:obsidian:startup-scan-resume": "node --import tsx test/e2e-obsidian/scripts/startup-scan-resume.ts",
         "test:e2e:obsidian:stale-file-restart": "tsx test/e2e-obsidian/scripts/stale-file-restart.ts",
         "test:e2e:obsidian:deletion-recovery": "tsx test/e2e-obsidian/scripts/deletion-recovery.ts",
+        "test:e2e:obsidian:offline-deletion-limit": "tsx test/e2e-obsidian/scripts/offline-deletion-limit.ts",
         "test:e2e:obsidian:local-file-retry": "tsx test/e2e-obsidian/scripts/local-file-retry.ts",
         "test:e2e:obsidian:folder-batch": "tsx test/e2e-obsidian/scripts/folder-batch.ts",
         "test:e2e:obsidian:file-name-source": "tsx test/e2e-obsidian/scripts/file-name-source.ts",
