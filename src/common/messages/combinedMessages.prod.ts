@@ -457,6 +457,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     },
     "Add trailing slash and continue": {
         def: "Add trailing slash and continue",
+        zh: "添加末尾斜杠并继续",
     },
     "AddOn Module (ConfigSync) has not been loaded. This is very unexpected situation. Please report this issue.": {
         def: "AddOn Module (ConfigSync) has not been loaded. This is very unexpected situation. Please report this issue.",
@@ -648,6 +649,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         },
     "Another Journal operation is already in progress. Try again when it finishes.": {
         def: "Another Journal operation is already in progress. Try again when it finishes.",
+        zh: "另一个日志操作正在进行中，请在完成后重试。",
     },
     "Application ID": {
         def: "Application ID",
@@ -957,6 +959,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     },
     "Check Object Storage folder prefix": {
         def: "Check Object Storage folder prefix",
+        zh: "检查对象存储文件夹前缀",
     },
     "Check server requirements": {
         def: "Check server requirements",
@@ -1415,6 +1418,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         {
             def: "CouchDB only. Version 0 preserves legacy path identity; version 1 uses Unicode NFC. Physical file names stay unchanged. Update every device and stop synchronisation, then Rebuild both databases from a complete authoritative Vault and Fetch on the other devices. Resolve colliding file names first. P2P and Object Storage do not support version 1.",
             ja: "CouchDB専用です。バージョン0は従来のパス識別を維持し、バージョン1はUnicode NFC形式でパスを識別します。物理ファイル名は変更されません。すべてのデバイスをアップデートして同期を停止した後、必要なファイルがすべてそろった正本のVaultから両方のデータベースを再構築し、他のデバイスでデータを取得してください。重複するファイル名は事前に解決してください。なお、P2Pおよびオブジェクトストレージはバージョン1に対応していません。",
+            zh: "仅适用于 CouchDB。版本 0 沿用旧版路径标识方式，版本 1 使用 Unicode NFC。磁盘上的文件名保持原样。请先解决文件名冲突，更新所有设备并停止同步。然后以一份完整、可作为基准的库为来源重建本地和远端数据库，再在其他设备上获取数据。P2P 和对象存储不支持版本 1。",
             "zh-tw":
                 "僅適用於 CouchDB。版本 0 保留舊版路徑識別方式，版本 1 使用 Unicode NFC。實際檔名維持原樣。請先處理檔名碰撞，更新所有裝置並停止同步。使用保存完整且正確檔案的 Vault 重建本機和遠端資料庫，再讓其他裝置取回同步資料。P2P 和物件儲存不支援版本 1。",
         },
@@ -1428,6 +1432,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     },
     "Could not clear the local Journal history. Check the log and try again.": {
         def: "Could not clear the local Journal history. Check the log and try again.",
+        zh: "无法清除本地日志历史记录。请查看日志后重试。",
     },
     "Create or connect to database and continue": {
         def: "Create or connect to database and continue",
@@ -2104,7 +2109,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "設定診断ツールを起動しました（理由: ${activateReason}）。\n問題の可能性がある設定がいくつか見つかりました。一つずつ確認していきましょう。\n\nこれから、次の項目について確認します。\n\n${issues}\n\n開始しますか？",
         ko: "안녕하세요! ${activateReason}(으)로 인해 구성 진단 마법사가 실행되었습니다!\n아쉽게도 일부 구성에서 잠재적인 문제가 감지되었습니다.\n걱정하지 마세요. 하나씩 함께 해결해 보겠습니다.\n\n미리 알려드리자면, 다음 항목들에 대해 여쭤보겠습니다.\n\n${issues}\n\n시작할까요?",
         ru: "Привет! Диагностика настроек активирована из-за ${activateReason}!\nК сожалению, некоторые настройки были обнаружены как потенциальные проблемы.\nНе волнуйтесь. Давайте решим их по очереди.\n\nСообщаем вам заранее, мы спросим о следующих пунктах.\n\n${issues}\n\nНачнём?",
-        zh: "您好！配置医生已根据您的要求启动(感谢您)！！遗憾的是,检测到部分配置存在潜在问题。请放心,我们将逐一解决这些问题。\n\n提前告知您,我们将就以下事项进行确认：\n\n为数据块计算修订版本(此前行为)\n增强块大小\n\n我们开始处理吗?",
+        zh: "配置医生已启动，原因是${activateReason}。检测到以下配置可能有问题，可以逐项检查。\n\n${issues}\n\n现在开始检查吗？",
         "zh-tw":
             "嗨！由於 ${activateReason}，設定診斷已啟動！\n很遺憾，偵測到部分設定可能有問題。\n請放心，我們會逐一解決這些問題。\n\n先讓你知道，我們會就以下項目詢問你：\n\n${issues}\n\n要開始了嗎？",
     },
@@ -3959,7 +3964,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "ピアツーピア同期",
         ko: "피어 투 피어(P2P) 동기화 (실험 기능)",
         ru: "title_p2p_sync",
-        zh: "Peer-to-Peer 同步 (实验性)",
+        zh: "点对点同步",
         "zh-tw": "Peer-to-Peer 同步",
     },
     "K.P2P": {
@@ -3970,7 +3975,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "Peer-to-Peer",
         ko: "피어-to-피어",
         ru: "Peer-к-Peer",
-        zh: "Peer-to-Peer",
+        zh: "对等设备与对等设备直连",
         "zh-tw": "Peer-to-Peer",
     },
     "K.Peer": {
@@ -3981,7 +3986,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "Peer",
         ko: "피어",
         ru: "Устройство",
-        zh: "Peer",
+        zh: "对等设备",
         "zh-tw": "Peer",
     },
     "K.ScanCustomization": {
@@ -4003,7 +4008,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "P2P 同期",
         ko: "P2P 동기화",
         ru: "P2P Синхр.",
-        zh: "P2P同步(实验性)",
+        zh: "P2P 同步",
         "zh-tw": "P2P 同步",
     },
     "K.title_p2p_sync": {
@@ -4014,11 +4019,12 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "ピアツーピア同期",
         ko: "피어 투 피어(P2P) 동기화",
         ru: "Синхронизация между устройствами",
-        zh: "Peer-to-Peer 同步",
+        zh: "点对点同步",
         "zh-tw": "Peer-to-Peer 同步",
     },
     "Keep as typed and continue": {
         def: "Keep as typed and continue",
+        zh: "按当前输入保留并继续",
     },
     "Keep empty folder": {
         def: "Keep empty folder",
@@ -4201,6 +4207,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     "Legacy path identity": {
         def: "Legacy path identity",
         ja: "従来のパス識別",
+        zh: "旧版路径标识",
         "zh-tw": "舊版路徑識別",
     },
     "Limit: {datetime} ({timestamp})": {
@@ -5237,14 +5244,17 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     },
     "moduleLog.syncMode.configured": {
         def: "Configured automatic synchronisation: ${modes}.",
+        zh: "已配置自动同步：${modes}。",
         "zh-tw": "已設定的自動同步方式：${modes}。",
     },
     "moduleLog.syncMode.manual": {
         def: "Manual synchronisation only. Automatic synchronisation is disabled.",
+        zh: "仅限手动同步。自动同步已关闭。",
         "zh-tw": "目前只使用手動同步，自動同步已停用。",
     },
     "moduleLog.syncMode.periodic": {
         def: "Periodic",
+        zh: "定时同步",
         "zh-tw": "定期同步",
     },
     "moduleMigration.fix0256.buttons.checkItLater": {
@@ -5948,14 +5958,17 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         },
     "Object Storage Journal replication is not available. Retry this action when the connection is ready.": {
         def: "Object Storage Journal replication is not available. Retry this action when the connection is ready.",
+        zh: "对象存储日志复制当前不可用。请在连接就绪后重试此操作。",
     },
     "Object Storage only. Lists Journals from the beginning and receives only those this device has not processed. The full remote listing may take time. This action does not send local changes, and processed history is retained.":
         {
             def: "Object Storage only. Lists Journals from the beginning and receives only those this device has not processed. The full remote listing may take time. This action does not send local changes, and processed history is retained.",
+            zh: "仅适用于对象存储。从头列出远端日志并仅接收本设备尚未处理的条目。列出全部远端条目可能需要一些时间。此操作不会发送本地变更，且会保留已处理历史记录。",
         },
     "Object Storage only. Runs a normal receive first. If the receive does not complete, the local scan does not start. It then scans local changes from the beginning and sends only unknown changes. The full local scan may take time; Journal history is retained.":
         {
             def: "Object Storage only. Runs a normal receive first. If the receive does not complete, the local scan does not start. It then scans local changes from the beginning and sends only unknown changes. The full local scan may take time; Journal history is retained.",
+            zh: "仅适用于对象存储。先执行一次常规接收；若接收未完成，则不会开始本地扫描。随后从头扫描本地变更，并仅发送远端未知的变更。完整扫描本地变更可能需要一些时间；日志历史记录会保留。",
         },
     "Obsidian version": {
         def: "Obsidian version",
@@ -6719,7 +6732,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "現在のオリジン: ${origin}",
         ko: "현재 출처: ${origin}",
         ru: "Текущий origin: ${origin}",
-        zh: "当前源: {origin}",
+        zh: "当前源：${origin}",
         "zh-tw": "目前來源：${origin}",
     },
     "obsidianLiveSyncSettingTab.msgDiscardConfirmation": {
@@ -6875,7 +6888,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "オリジン確認: ${org}",
         ko: "출처 확인: ${org}",
         ru: "Проверка origin: ${org}",
-        zh: "源检查: {org}",
+        zh: "源检查：${org}",
         "zh-tw": "來源檢查：${org}",
     },
     "obsidianLiveSyncSettingTab.msgRebuildRequired": {
@@ -7827,7 +7840,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "⚠ CORS Originが一致しません ${from}->${to}",
         ko: "⚠ CORS 출처가 일치하지 않습니다 ${from}->${to}",
         ru: "⚠ CORS Origin не совпадает ${from}->${to}",
-        zh: "⚠ CORS 源不匹配 {from}->{to}",
+        zh: "⚠ CORS 源不匹配：${from} → ${to}",
         "zh-tw": "⚠ CORS 來源不相符 ${from}->${to}",
     },
     "obsidianLiveSyncSettingTab.warnNoAdmin": {
@@ -8085,7 +8098,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "ピアツーピア同期は無効になっています。本当に有効にしますか？",
         ko: "피어 투 피어(P2P) 동기화가 비활성화되어 있습니다. 정말로 활성화하시겠습니까?",
         ru: "title_p2p_sync отключён. Вы действительно хотите включить?",
-        zh: "Peer-to-Peer 同步 已禁用。你确定要启用它吗？",
+        zh: "点对点同步 已禁用。你确定要启用它吗？",
         "zh-tw": "Peer-to-Peer 同步目前已停用。你確定要啟用它嗎？",
     },
     "P2P.FailedToOpen": {
@@ -8107,7 +8120,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "自動同期ピアが見つかりません。ピアツーピア同期ペインでピアを設定してください。",
         ko: "자동 동기화 피어를 찾을 수 없습니다. 피어 투 피어(P2P) 동기화 (실험 기능) 창에서 피어를 설정해 주세요.",
         ru: "Автосинхронизируемые устройства не найдены.",
-        zh: "未找到自动同步的对等方，请在 Peer-to-Peer 同步 (实验性) 面板中设置对等方",
+        zh: "未找到自动同步的对等方，请在 点对点同步 面板中设置对等方",
         "zh-tw": "找不到自動同步的 Peer。請到「Peer-to-Peer 同步」面板設定 Peer。",
     },
     "P2P.NoKnownPeers": {
@@ -8129,7 +8142,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "このレプリケーターを使用すると、クラウドサービスを介さずに、ピアツーピア接続でデバイス間を直接同期できます。\nTrystero を基盤としており、デバイス間で接続情報を交換して接続を確立するためにシグナリングサーバーを使用します。シグナリングサーバーが Vault のデータを受信または保存することはありません。\n\nシグナリングサーバー（Nostr リレー）は誰でもホストできます。利便性とテストのため vrtmrz が実験用サーバーを運用していますが、別のサーバーを指定することもできます。\n\nシグナリングサーバーは一部のデバイスの接続情報を参照できます。第三者が運営するサーバーを利用する際は、この点に留意してください。",
         ko: " 이 복제기는 피어 투 피어 연결을 이용해 다른 기기와 보관함을 동기화할 수 있게 해 줍니다.\n클라우드 서비스를 사용하지 않고도 다른 기기와 보관함을 동기화할 수 있습니다.\n이 복제기는 Trystero를 기반으로 합니다. 기기 간 연결을 맺기 위해 시그널링 서버도 사용합니다. 시그널링 서버는 기기 사이의 연결 정보를 교환하는 데 쓰이며, 사용자의 데이터는 알지도 저장하지도 않습니다(또는 그래야 합니다).\n\n시그널링 서버는 누구나 운영할 수 있습니다. 단순한 Nostr 릴레이일 뿐입니다. 편의를 위해, 그리고 복제기의 동작을 확인할 수 있도록 vrtmrz가 시그널링 서버 인스턴스를 하나 운영하고 있습니다. vrtmrz가 제공하는 실험용 서버를 사용해도 되고, 다른 서버를 사용해도 됩니다.\n\n참고로, 시그널링 서버가 데이터를 저장하지 않더라도 일부 기기의 연결 정보는 볼 수 있습니다. 이 점을 유의해 주세요. 또한 다른 사람이 제공하는 서버를 사용할 때는 주의하시기 바랍니다.",
         ru: "Этот репликатор позволяет синхронизировать хранилище с другими устройствами с использованием однорангового соединения.",
-        zh: " This replicator allows us to synchronise our vault with other devices\nusing a peer-to-peer connection. We can        use this to synchronise our vault with our other devices without using a cloud service.\nThis replicator is based on Trystero. It also uses a signaling server to establish a connection between devices. The signaling server is used to exchange connection information between devices. It does (or,should) not know or store any of our data.\n\nThe signaling server can be hosted by anyone. This is just a Nostr relay. For the sake of simplicity and checking the behaviour of the replicator, an instance of the signaling server is hosted by vrtmrz. You can use the experimental server provided by vrtmrz, or you can use any other server.\n\nBy the way, even if the signaling server does not store our data, it can see the connection information of some of our devices. Please be aware of this. Also, be cautious when using the server provided by someone else.",
+        zh: "点对点同步可直接在你的设备之间同步库，无需云服务。此复制器基于 Trystero，通过信令服务器交换连接信息。按设计，信令服务器不会读取或存储库数据。\n\n任何人都可以托管信令服务器，它是一个 Nostr 中继。为方便使用和测试，vrtmrz 提供了一个实验性公共中继。你也可以使用其他中继。\n\n即使信令服务器不存储库数据，它仍能看到部分设备的连接信息。使用他人提供的服务器时，请留意这一点。",
         "zh-tw":
             "這個複寫器讓我們能透過 Peer-to-Peer 連線，將 Vault 與其他裝置同步，\n不需要透過雲端服務就能與其他裝置同步 Vault。\n此複寫器以 Trystero 為基礎，同樣需要透過訊號伺服器建立裝置之間的連線。訊號伺服器僅用於在裝置間交換連線資訊，它不會（也不應該）得知或儲存我們的任何資料。\n\n訊號伺服器可以由任何人架設，本質上只是一個 Nostr 中繼站。為了簡化操作並驗證複寫器的行為，vrtmrz 提供了一個訊號伺服器的執行實例。你可以使用 vrtmrz 提供的這個實驗性伺服器，也可以使用任何其他伺服器。\n\n另外，即使訊號伺服器不會儲存我們的資料，它仍能看到部分裝置的連線資訊，請留意這點。若使用他人提供的伺服器，也請格外謹慎。",
     },
@@ -8141,7 +8154,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "ピアツーピアレプリケーターについて",
         ko: "피어 투 피어 복제기입니다.",
         ru: "P2P репликатор.",
-        zh: "The Experimental Implementation of the Peer-to-Peer Replicator.",
+        zh: "点对点复制器",
         "zh-tw": "Peer-to-Peer 複寫器。",
     },
     "P2P.Note.important_note_sub": {
@@ -8152,7 +8165,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "この機能は実験的です。使用する前にデータをバックアップしてください。開発への貢献を歓迎します。",
         ko: "이 기능은 아직 실험 단계입니다. 사용하기 전에 반드시 데이터를 백업해 주세요. 그리고 이 기능의 개발에 기여해 주신다면 매우 감사하겠습니다.",
         ru: "Эта функция всё ещё на стадии разработки. Пожалуйста, убедитесь, что ваши данные зарезервированы.",
-        zh: "This feature is still in the experimental stage. Please be aware that this feature may not work as expected. Furthermore, it may have some bugs, security issues, and other issues. Please use this feature at your own risk. Please contribute to the development of this feature.",
+        zh: "此功能仍处于早期阶段，使用前请务必备份数据。欢迎参与开发。",
         "zh-tw":
             "此功能仍處於最前沿的實驗階段。使用前請務必確保資料已備份。如果你願意協助開發這項功能，我們會非常感激。",
     },
@@ -8164,7 +8177,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "この機能について（重要な注意事項を含む、一度お読みください）",
         ko: "이 기능은 무엇인가요? (설명과 참고사항이 적혀있습니다. 한 번 읽어보세요!)",
         ru: "Что это за функция? (важные замечания)",
-        zh: "What is this  feature? (and some important notes, please read once)",
+        zh: "点对点同步如何工作？（请先阅读以下注意事项）",
         "zh-tw": "這是什麼功能？（有些重要事項，請務必先閱讀一次）",
     },
     "P2P.NotEnabled": {
@@ -8175,7 +8188,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "ピアツーピア同期が有効になっていません。新しい接続を開始できません。",
         ko: "피어 투 피어(P2P) 동기화가 활성화되지 않았습니다. 새로운 연결을 열 수 없습니다.",
         ru: "title_p2p_sync не включён. Мы не можем открыть новое подключение.",
-        zh: "Peer-to-Peer 同步 未启用，无法建立新连接。",
+        zh: "点对点同步 未启用，无法建立新连接。",
         "zh-tw": "Peer-to-Peer 同步尚未啟用，無法開啟新連線。",
     },
     "P2P.P2PReplication": {
@@ -8186,7 +8199,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "Peer-to-Peerレプリケーション",
         ko: "피어-to-피어 복제",
         ru: "P2P Репликация",
-        zh: "Peer-to-Peer 复制",
+        zh: "对等设备与对等设备直连 复制",
         "zh-tw": "Peer-to-Peer 複寫",
     },
     "P2P.PaneTitle": {
@@ -8197,7 +8210,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "ピアツーピア同期",
         ko: "피어 투 피어(P2P) 동기화 (실험 기능)",
         ru: "long_p2p_sync",
-        zh: "Peer-to-Peer 同步 (实验性)",
+        zh: "点对点同步",
         "zh-tw": "Peer-to-Peer 同步",
     },
     "P2P.ReplicatorInstanceMissing": {
@@ -8374,6 +8387,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     "Path identity mode": {
         def: "Path identity mode",
         ja: "パス識別モード",
+        zh: "路径标识模式",
         "zh-tw": "路徑識別模式",
     },
     "Path Obfuscation": {
@@ -8928,6 +8942,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     },
     "Receive Journals": {
         def: "Receive Journals",
+        zh: "接收日志",
     },
     "Recovery and Repair": {
         def: "Recovery and Repair",
@@ -9269,7 +9284,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "いずれかのデバイスが再構築を実行しているため、リモートデータベースがロックされています。\nデータベースの破損を防ぐため、再構築が完了するまでこのデバイスは同期を一時停止する必要があります。\n\n次の3つの選択肢から指定してください：\n\n- このデバイスの同期をリセット\n  ほとんどの場合、これが推奨される選択肢です。ローカルデータベースを削除し、リモートデータベースから同期データを再取得します。時間がかかる場合があるため、安定したネットワーク環境で実行してください。\n- リモートデータベースのロックを解除\n  他のレプリケーション方式によってこのデバイスがすでに確実に同期されている場合にのみ使用してください。単に同じファイルが存在するだけでは不十分です。確信がない場合はこのオプションを使用しないでください。\n- 再確認のためキャンセル\n  操作をキャンセルします。次回のリクエスト時に再度確認が表示されます。",
         ko: "원격 데이터베이스가 잠겨 있습니다. 이는 일부 터미널에서 데이터베이스를 재구축했기 때문입니다.\n따라서 현재 기기는 데이터베이스 손상을 방지하기 위해 연결을 일시적으로 보류해야 합니다.\n\n선택할 수 있는 세 가지 방법이 있습니다:\n\n- 이 기기의 동기화 재설정\n  가장 권장되고 신뢰할 수 있는 방법입니다. 로컬 데이터베이스를 초기화한 뒤, 원격 데이터베이스의 전체 데이터를 다시 가져옵니다. 대부분의 경우 안전하게 수행할 수 있으나, 시간이 다소 걸리며 안정적인 네트워크 환경에서 진행해야 합니다.\n- 원격 데이터베이스 잠금 해제\n  이 방법은 다른 동기화 방식으로 이미 완전하고 안정적으로 동기화된 경우에만 사용할 수 있습니다. 단순히 파일이 같다는 의미가 아니므로, 확신이 없다면 사용을 피하는 것이 좋습니다.\n- 재확인을 위해 취소\n  이번 작업을 취소하고, 다음 요청 시 다시 안내받습니다.\n",
         ru: "Удалённая база данных заблокирована. Это связано с перестроением на одном из устройств.",
-        zh: "Remote database is locked. This is due to a rebuild on one of the terminals.\nThe device is therefore asked to withhold the connection to avoid database corruption.\n\nThere are three options that we can do:\n\n- 重置此设备上的同步\n  The most preferred and reliable way. This will dispose the local database once, and fetch all from the remote database again, In most case, we can perform this safely. However, it takes some time and should be done in stable network.\n- 解锁远程数据库\n  This method can only be used if we are already reliably synchronised by other replication methods. This does not simply mean that we have the same files. If you are not sure, you should avoid it.\n- 取消并重新确认\n    This will cancel the operation. And we will asked again on next request.\n",
+        zh: "有设备重建了远端数据库，远端现已锁定。为避免损坏数据库，本设备已暂停连接。\n\n请选择下一步操作：\n\n- 重置此设备上的同步\n  推荐使用，最为可靠。此操作会丢弃本地数据库，再从远端重新获取全部同步信息。大多数情况下可安全执行，但需要一些时间，请确保网络稳定。\n- 解锁远程数据库\n  仅当本设备已通过其他复制方式可靠地完成同步时才可解锁。仅凭两端文件相同无法确认这一点。如不确定，请勿解锁。\n- 取消并重新确认\n  取消本次操作。下次连接时会再次询问。\n",
         "zh-tw":
             "遠端資料庫已鎖定，這是因為其中一台裝置執行過重建。\n因此系統要求此裝置暫停連線，以避免資料庫損毀。\n\n我們有三種做法：\n\n- 重設此裝置上的同步\n  最建議且最可靠的方式。這會先捨棄本機資料庫，再從遠端資料庫重設所有同步資訊。多數情況下都能安全執行，但會花上一些時間，且應在網路穩定時進行。\n- 解鎖遠端資料庫\n  只有在已透過其他複寫方式可靠同步的情況下才能使用此方式。這不只是指雙方擁有相同的檔案。如果你不確定，請避免使用。\n- 取消，稍後再確認\n    這會取消此操作，下次請求時會再次詢問。\n",
     },
@@ -9358,7 +9373,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "互換性レビューのため、リモート同期を一時停止しました。詳細と利用可能な操作については、「Review why synchronisation is paused」コマンドを実行してください。",
         ko: "업데이트가 감지되었습니다. 설정 대화 상자를 열어 변경 로그를 확인해 주세요. 복제가 취소되었습니다.",
         ru: "Обновление обнаружено. Откройте настройки и проверьте историю изменений.",
-        zh: "An update has been detected. Please open the Settings dialogue and check the Change Log. Replication has been cancelled.",
+        zh: "远端同步已暂停，等待兼容性检查。请运行「Review why synchronisation is paused」命令，查看原因和可执行的操作。",
         "zh-tw": "偵測到更新。請開啟設定對話框並查看變更紀錄，複寫已取消。",
     },
     "Requires restart of Obsidian": {
@@ -9418,12 +9433,15 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     },
     "Rescan and send": {
         def: "Rescan and send",
+        zh: "重新扫描并发送",
     },
     "Rescan local changes and send": {
         def: "Rescan local changes and send",
+        zh: "重新扫描本地变更并发送",
     },
     "Rescan remote Journals and receive": {
         def: "Rescan remote Journals and receive",
+        zh: "重新扫描远端日志并接收",
     },
     Resend: {
         def: "Resend",
@@ -10788,7 +10806,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "セットアップ URI",
         ko: "Setup URI",
         ru: "Setup URI",
-        zh: "Setup URI",
+        zh: "配置 URI",
         "zh-tw": "Setup URI",
     },
     "Setup.UseSetupURI.PlaceholderPassphrase": {
@@ -11438,6 +11456,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     },
     "The folder prefix does not end with '/'. Without the slash, it may overlap with another folder prefix.": {
         def: "The folder prefix does not end with '/'. Without the slash, it may overlap with another folder prefix.",
+        zh: "文件夹前缀未以 '/' 结尾。若缺少末尾斜杠，可能会与其他文件夹前缀重叠。",
     },
     "The following accepted nodes are missing its node information:\n- ${missingNodes}\n\nThis indicates that they have not been connected for some time or have been left on an older version.\nIt is preferable to update all devices if possible. If you have any devices that are no longer in use, you can clear all accepted nodes by locking the remote once.":
         {
@@ -11514,12 +11533,15 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     },
     "The local Journal rescan and send completed.": {
         def: "The local Journal rescan and send completed.",
+        zh: "已完成本地变更重新扫描并发送。",
     },
     "The local Journal rescan and send failed. Check the log for details before retrying.": {
         def: "The local Journal rescan and send failed. Check the log for details before retrying.",
+        zh: "本地变更重新扫描并发送失败。重试前请先查看日志了解详情。",
     },
     "The local Journal rescan and send stopped before completion. Run it again when ready.": {
         def: "The local Journal rescan and send stopped before completion. Run it again when ready.",
+        zh: "本地变更重新扫描并发送在完成前已停止。准备好后请再次运行。",
     },
     "The maximum duration for which chunks can be incubated within the document. Chunks exceeding this period will graduate to independent chunks.":
         {
@@ -11603,12 +11625,15 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     },
     "The remote Journal listing and receive completed.": {
         def: "The remote Journal listing and receive completed.",
+        zh: "已完成远端日志列出并接收。",
     },
     "The remote Journal listing and receive failed. Check the log for details before retrying.": {
         def: "The remote Journal listing and receive failed. Check the log for details before retrying.",
+        zh: "远端日志列出并接收失败。重试前请先查看日志了解详情。",
     },
     "The remote Journal listing and receive stopped before completion. Run it again when ready.": {
         def: "The remote Journal listing and receive stopped before completion. Run it again when ready.",
+        zh: "远端日志列出并接收在完成前已停止。准备好后请再次运行。",
     },
     "The Room ID for P2P connection. This should be same among your devices.": {
         def: "The Room ID for P2P connection. This should be same among your devices.",
@@ -14106,6 +14131,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     },
     "Ui.SetupWizard.ImportedSettingsApplied": {
         def: "The imported settings have been applied successfully.",
+        zh: "已成功应用导入的设置。",
     },
     "Ui.SetupWizard.Intro.ExistingOption": {
         def: "I am adding a device to an existing synchronisation setup",
@@ -14299,20 +14325,24 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     },
     "Ui.SetupWizard.OutroExistingUser.FetchSyncGuidance": {
         def: "Fetch disables **automatic synchronisation** on this device.\n\nAfter restarting, follow the Fetch prompts. Wait for the files to appear in the Vault and review them before choosing a synchronisation mode or triggers in **Sync Settings**.",
+        zh: "获取数据会关闭本设备的**自动同步**。\n\n重启后，请按提示获取数据。等文件出现在库中并检查无误后，再到**同步设置**中选择同步模式或触发条件。",
         "zh-tw":
             "取回同步資料時，這台裝置的**自動同步**會停用。\n\n重新啟動後，請依畫面提示取回資料。等檔案出現在 Vault 裡並確認內容後，再到「**同步設定**」選擇同步模式或觸發條件。",
     },
     "Ui.SetupWizard.OutroExistingUser.Next": {
         def: "Next",
+        zh: "下一步",
         "zh-tw": "下一步",
     },
     "Ui.SetupWizard.OutroExistingUser.P2PFetchSyncGuidance": {
         def: "Fetch disables **P2P auto-start and change announcements** on this device.\n\nAfter restarting, follow the Fetch prompts. Wait for the files to appear in the Vault and review them. Test manual synchronisation in **P2P Status** before re-enabling automatic options.",
+        zh: "获取数据会关闭本设备的 **P2P 自动启动和变更通知**。\n\n重启后，请按提示获取数据。等文件出现在库中并检查无误后，在 **P2P 状态**中测试手动同步，再重新启用自动选项。",
         "zh-tw":
             "取回同步資料時，這台裝置的 **P2P 自動啟動與變更通知**會停用。\n\n重新啟動後，請依畫面提示取回資料。等檔案出現在 Vault 裡後，請先確認內容，再到「**P2P 狀態**」測試手動同步，確認可用後再重新啟用自動選項。",
     },
     "Ui.SetupWizard.OutroExistingUser.RestartConfirmationTitle": {
         def: "Before restarting",
+        zh: "重启前须知",
         "zh-tw": "重新啟動前請確認",
     },
     "Ui.SetupWizard.OutroNewP2PUser.GuidanceNotice": {
@@ -14682,6 +14712,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     },
     "Ui.SetupWizard.SettingsTurnedOff": {
         def: "Setup turned off the following settings\n${confs}",
+        zh: "设置向导已关闭以下选项\n${confs}",
     },
     "Ui.SetupWizard.SetupRemote.BucketOption": {
         def: "S3-compatible Object Storage",
@@ -14777,6 +14808,7 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     "Unicode NFC path identity": {
         def: "Unicode NFC path identity",
         ja: "Unicode NFC パス識別",
+        zh: "Unicode NFC 路径标识",
         "zh-tw": "Unicode NFC 路徑識別",
     },
     "Unique name between all synchronized devices. To edit this setting, please disable customization sync once.": {
@@ -15289,7 +15321,6 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
             es: "(Seleccione esto si ya utilizas la sincronización en otro ordenador o teléfono). Esta opción es adecuada si quieres añadir este dispositivo a una configuración de LiveSync existente。",
             ko: "(다른 컴퓨터나 스마트폰에서 이미 동기화를 사용 중이라면 선택하세요.) 이 기기를 기존 LiveSync 구성에 추가하려는 경우에 적합합니다.",
             ru: "(Выберите этот вариант, если вы уже используете синхронизацию на другом компьютере или смартфоне.) Он подходит, если вы хотите добавить это устройство к уже существующей конфигурации LiveSync.",
-            zh: "（如果你已经在另一台电脑或手机上使用同步，请选择此项。）此选项适合将当前设备加入现有 LiveSync 配置的用户。",
         },
     "Compute revisions for chunks (Previous behaviour)": {
         es: "Calcular revisiones para chunks (comportamiento anterior)",
