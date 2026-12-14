@@ -1,6 +1,7 @@
 # Checking the local database before use
 
-Proposed for [issue #1398](https://github.com/vrtmrz/obsidian-livesync/issues/1398).
+Self-hosted LiveSync 1.0.55 with Commonlib 0.10.0 includes the database identity
+checks for [issue #1398](https://github.com/vrtmrz/obsidian-livesync/issues/1398).
 The Android report describes an empty local database and a new node ID after a
 foreground reconnect. The cause of the storage change is unknown. Self-hosted
 LiveSync should resume automatically when it can identify the database it used

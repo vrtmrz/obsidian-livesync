@@ -219,7 +219,7 @@ remains outstanding.
 
 ## Implementation and publication
 
-In the unreleased implementation, Obsidian, the CLI, and WebApp each construct
+In 1.0.55, Obsidian, the CLI, and WebApp each construct
 one `ReplicateResultProcessor` ServiceModule. Only Obsidian enables the recovery
 policy. The processor consults that policy when retaining a failure and when
 handling a resource recovery signal. It saves the runnable queue and reserved

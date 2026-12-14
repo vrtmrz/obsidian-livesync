@@ -27,7 +27,7 @@ Do not select `AbstractModule` or `AbstractObsidianModule` merely to obtain conv
 
 ## How the legacy Module layer works
 
-The unreleased implementation preserves the registration order in `LiveSyncBaseCore`.
+Self-hosted LiveSync 1.0.55 preserves the registration order in `LiveSyncBaseCore`.
 
 1. Retain the constructed Service Hub and register Replicator providers.
 2. Construct the host’s `ServiceModules` record, including its replication result processor.
