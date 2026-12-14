@@ -1,5 +1,16 @@
 import type { CLICommand, CLIVaultSyncMode } from "./types";
 
+const fetchMode: CLIVaultSyncMode = {
+    watchFiles: false,
+    reflectReplicationResults: true,
+    scanOnStartup: false,
+    startupDatabaseOptions: {
+        ignoreSuspending: false,
+        continueOnFileFailure: false,
+        discardReplicationResultSnapshotOnReset: true,
+    },
+};
+
 // Commands which synchronise a physical Vault with the local database.
 const VAULT_SYNC_MODES: Readonly<Partial<Record<CLICommand, CLIVaultSyncMode>>> = {
     daemon: {
@@ -22,16 +33,8 @@ const VAULT_SYNC_MODES: Readonly<Partial<Record<CLICommand, CLIVaultSyncMode>>> 
             discardReplicationResultSnapshotOnReset: true,
         },
     },
-    fetch: {
-        watchFiles: false,
-        reflectReplicationResults: true,
-        scanOnStartup: false,
-        startupDatabaseOptions: {
-            ignoreSuspending: false,
-            continueOnFileFailure: false,
-            discardReplicationResultSnapshotOnReset: true,
-        },
-    },
+    fetch: fetchMode,
+    "fetch-fast": fetchMode,
 };
 
 /** Return the command's Vault policy, if it performs Vault synchronisation. */

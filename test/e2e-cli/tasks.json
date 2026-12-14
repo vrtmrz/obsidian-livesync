@@ -38,6 +38,9 @@
     "test:fetch-database-continuity": {
         "test": ["test-fetch-database-continuity.ts"]
     },
+    "test:fetch-fast": {
+        "test": ["test-fetch-fast.ts"]
+    },
     "test:fetch-on-demand-chunks": {
         "test": ["test-fetch-on-demand-chunks.ts"]
     },

@@ -18,6 +18,8 @@ export interface CLIVaultSyncMode {
     readonly startupDatabaseOptions: CLIStartupDatabaseOptions;
 }
 
+export type FetchCommand = "fetch" | "fetch-fast";
+
 export type CLICommand =
     | "daemon"
     | "sync"
@@ -38,7 +40,7 @@ export type CLICommand =
     | "resolve"
     | "mirror"
     | "rebuild"
-    | "fetch"
+    | FetchCommand
     | "remote-add"
     | "remote-rm"
     | "remote-ls"
@@ -51,6 +53,10 @@ export type CLICommand =
     | "remote-status"
     | "init-settings";
 
+export function isFetchCommand(command: CLICommand): command is FetchCommand {
+    return command === "fetch" || command === "fetch-fast";
+}
+
 export interface CLIOptions {
     databasePath?: string;
     vaultPath?: string;
@@ -58,6 +64,8 @@ export interface CLIOptions {
     verbose?: boolean;
     debug?: boolean;
     force?: boolean;
+    /** One explicit fetch-fast invocation may apply retained logical deletions to the Vault. */
+    deleteRemoteDeleted?: boolean;
     writeSettings?: boolean;
     /** Restore the former zero exit code after a returned remote-administration verification failure. */
     compatRemoteAdminExitZero?: boolean;
@@ -122,6 +130,7 @@ export const VALID_COMMANDS = new Set([
     "mirror",
     "rebuild",
     "fetch",
+    "fetch-fast",
     "remote-add",
     "remote-rm",
     "remote-ls",

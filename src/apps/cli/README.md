@@ -68,14 +68,15 @@ livesync-cli [database-path] [command] [args...]
 
 - `database-path`: Path to the directory where `.livesync` folder and `settings.json` are (or will be) located.
     - Note: In previous versions, this was referred to as the "vault" path. Now it is clearly distinguished from the actual vault (the directory containing your `.md` files).
-- `--vault <path>` / `-V <path>`: (daemon/mirror/rebuild/fetch/resolve) Path to the Vault directory containing `.md` files.
+- `--vault <path>` / `-V <path>`: (daemon/mirror/rebuild/fetch/fetch-fast/resolve) Path to the Vault directory containing `.md` files.
     - Allows the PouchDB database directory and the actual vault directory to be different locations.
     - For `mirror` command, the positional `[vault-path]` argument takes precedence over `--vault`.
 - `--include-db-like-dirs`: Include ordinary directories whose names match the default database-name exclusions. See [database-like directory exclusions](#database-like-directory-exclusions). Hidden entries and user ignore rules remain excluded.
-- `--force` / `-f`: Required by `rebuild` and `fetch` because they replace a database. It also retains its existing `init-settings` overwrite behaviour.
+- `--force` / `-f`: Required by `rebuild`, `fetch`, and `fetch-fast` because they replace a database. It also retains its existing `init-settings` overwrite behaviour.
+- `--delete-remote-deleted` (`fetch-fast` only): Remove Vault files with a retained, conflict-free logical deletion in the fetched database. **Please back up local edits first.** This can remove files with newer, unsynchronised changes.
 - `--write-settings`: Write setting migrations and other lasting changes after the command succeeds.
     - `init-settings` writes its target file. `setup`, `remote-add`, `remote-rm`, `remote-set`, and `remote-activate` write their settings changes without this option.
-    - `fetch` and `rebuild` always retain the selected local database suffix after success. Other lasting changes from these commands still require this option.
+    - `fetch`, `fetch-fast`, and `rebuild` always retain the selected local database suffix after success. Other lasting changes from these commands still require this option.
     - All remaining commands leave the settings file unchanged by default.
     - Temporary values used to suspend synchronisation or select a remote for one command are never written.
 - `--compat-remote-admin-exit-zero`: Preserve the former zero exit code when `mark-resolved`, `lock-remote`, or `unlock-remote` returns a provider verification failure.
@@ -96,6 +97,10 @@ livesync-cli [database-path] [command] [args...]
     - The selected local database suffix is saved automatically, including when `--write-settings` is omitted.
     - Differing local files can remain and be preserved as conflict branches alongside the fetched content. For recovery from an intact remote, preserve the existing Vault separately and Fetch into an empty Vault; `--force` does not force file overwriting.
     - CouchDB content checks obtain missing Chunks through the ordinary retrieval policy, including when **Fetch chunks on demand** (`readChunksOnline`) omits them from replication. **Use Only Local Chunks** (`useOnlyLocalChunk`) still prevents direct remote requests. If required content remains unavailable, Fetch fails and retains its reconstruction record; use `--verbose` to inspect the affected path and shortened revision.
+    - A logically deleted file can still be present in the Vault even when `info` reports `File not found`. Replacing the database discards the record linking the file to its last reflected revision.
+- `fetch-fast`: Replace the local database using Fast Fetch, then reflect the result to the Vault. Requires `--force`. CouchDB supports streaming unless **Use Internal API** (`useRequestAPI`) is enabled. Other transports fall back to Standard Fetch for the download.
+    - By default, a local file paired with a logical deletion is kept. To apply these deletions, add `--delete-remote-deleted` for this invocation. The same choice applies if the download falls back to Standard Fetch. A missing database entry alone never authorises this option to delete a file.
+    - Each invocation downloads from the beginning. Automatic retries during the same streaming transfer can continue from its last saved checkpoint.
 - `ls [prefix]`: List files currently stored in the local database.
 - `push <src> <dst>`: Push a local file `<src>` into the database at path `<dst>`.
 - `pull <src> <dst>`: Pull a file `<src>` from the database into local file `<dst>`.
@@ -143,11 +148,14 @@ succeed.
 
 ### Interrupted reconstruction and older runtime state
 
-An interrupted `fetch` or `rebuild` leaves a record in
+An interrupted `fetch`, `fetch-fast`, or `rebuild` leaves a record in
 `<database-path>/.livesync/reconstruction.json`. Ordinary synchronisation and
 mutating commands stop while reconstruction is incomplete. Preserve the Vault,
 database directory, and settings, check the reported failure, then retry the
 same command with `--force` and the same database, Vault, and settings paths.
+For an interrupted `fetch-fast`, repeat `fetch-fast --force`. Only repeat
+`--delete-remote-deleted` if the remaining deletions should still be applied.
+Files already removed stay removed.
 `rebuild` replaces remote state as well: confirm that the Vault remains the
 authoritative copy before retrying it. Do not remove the record merely to
 restart `daemon`.
@@ -161,7 +169,7 @@ Older CLI versions stored runtime state without recording its database and
 Vault owner. If unowned state is present, the CLI preserves it and stops
 ordinary mutating commands. Read commands remain available for inspection.
 Back up unique edits and establish the authoritative copy before explicitly
-using `fetch --force` or `rebuild --force`. The old runtime files remain
+using `fetch --force`, `fetch-fast --force`, or `rebuild --force`. The old runtime files remain
 available for diagnosis; they are not automatically imported into a new scope.
 
 This check runs before scanning, event replay, and synchronisation. Its message
@@ -189,6 +197,12 @@ livesync-cli ./my-db --vault /path/to/obsidian-vault rebuild --force --write-set
 
 # Replace the local database and Vault files from the configured remote
 livesync-cli ./my-db --vault /path/to/obsidian-vault fetch --force --write-settings
+
+# Use Fast Fetch and keep local files paired with logical deletions
+livesync-cli ./my-db --vault /path/to/obsidian-vault fetch-fast --force
+
+# After backing up local edits, also apply remote logical deletions
+livesync-cli ./my-db --vault /path/to/obsidian-vault fetch-fast --force --delete-remote-deleted
 
 # Manual file operations
 livesync-cli ./my-db push ./note.md folder/note.md
@@ -496,11 +510,12 @@ Arguments:
 
 Options:
   --settings, -s <path>   Path to settings file (default: .livesync/settings.json in local database directory)
-  --force, -f             Required by rebuild/fetch; overwrite existing file on init-settings
+  --force, -f             Required by rebuild, fetch, and fetch-fast to replace databases
+  --delete-remote-deleted (fetch-fast only) Apply logical deletions even over unsynchronised edits
   --verbose, -v           Enable verbose logging
   --debug, -d             Enable debug logging (includes verbose)
   --interval <N>, -i <N>  (daemon only) Poll CouchDB every N seconds instead of using the _changes feed
-  --vault <path>, -V <path>  (daemon/mirror/rebuild/fetch/resolve) Path to vault directory, decoupled from database-path
+  --vault <path>, -V <path>  (daemon/mirror/rebuild/fetch/fetch-fast/resolve) Path to vault directory, decoupled from database-path
   --write-settings         Write setting changes after a successful command
   --compat-remote-admin-exit-zero
                            Preserve the former zero exit code when remote-administration verification fails
@@ -517,6 +532,7 @@ Commands:
   p2p-host                Start P2P host mode and wait until interrupted (Ctrl+C)
   rebuild                 Rebuild local and remote databases from the selected Vault (requires --force)
   fetch                   Replace the local database with remote state and reflect it to the Vault (requires --force)
+  fetch-fast              Stream CouchDB changes into a fresh local database and reflect it to the Vault (requires --force)
   push <src> <dst>        Push local file <src> into local database path <dst>
   pull <src> <dst>        Pull file <src> from local database into local file <dst>
   pull-rev <src> <dst> <rev>   Pull specific revision <rev> into local file <dst>

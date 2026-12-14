@@ -12,6 +12,11 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### CLI
+
+- We can now use `fetch-fast --force` to populate the local database from a CouchDB stream and reflect the files to the Vault. An interrupted command starts from the beginning when we run it again.
+- To remove Vault files marked as deleted on the remote, add `--delete-remote-deleted` to `fetch-fast --force` ([#1408](https://github.com/vrtmrz/obsidian-livesync/issues/1408)). Please back up local edits first. This option can remove unsynchronised changes. The existing `fetch` command is unchanged.
+
 ## 1.0.55
 
 14th December, 2026

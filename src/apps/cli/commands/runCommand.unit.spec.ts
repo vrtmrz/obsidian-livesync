@@ -47,6 +47,7 @@ function createCoreMock() {
     } as any;
     return {
         services: {
+            API: { getAppID: () => "test-app" },
             context: {
                 standardIo: createStandardIoMock(),
             },
@@ -125,6 +126,8 @@ function createCoreMock() {
             rebuilder: {
                 $rebuildEverything: vi.fn(async () => undefined),
                 $fetchLocal: vi.fn(async () => undefined),
+                $fetchLocalDBFast: vi.fn(async () => undefined),
+                clearFastFetchCheckpoint: vi.fn(async () => undefined),
             },
         },
     } as any;
@@ -528,7 +531,7 @@ describe("runCommand abnormal cases", () => {
         });
     });
 
-    it.each(["rebuild", "fetch"] as const)("requires --force before activating for %s", async (command) => {
+    it.each(["rebuild", "fetch", "fetch-fast"] as const)("checks --force before %s activation", async (command) => {
         const core = createCoreMock();
         const activated = vi.fn(() => Promise.resolve());
         Object.defineProperty(core.services.control, "activated", { get: activated });
@@ -538,6 +541,7 @@ describe("runCommand abnormal cases", () => {
         expect(activated).not.toHaveBeenCalled();
         expect(core.serviceModules.rebuilder.$rebuildEverything).not.toHaveBeenCalled();
         expect(core.serviceModules.rebuilder.$fetchLocal).not.toHaveBeenCalled();
+        expect(core.serviceModules.rebuilder.$fetchLocalDBFast).not.toHaveBeenCalled();
         expect(core.services.context.standardIo.writeStderr).toHaveBeenCalledWith(
             expect.stringContaining("requires --force")
         );
@@ -566,15 +570,39 @@ describe("runCommand abnormal cases", () => {
         expect(core.serviceModules.rebuilder.$rebuildEverything).not.toHaveBeenCalled();
     });
 
-    it("rejects fetch in remediation mode even when forced", async () => {
+    it("selects the reconstruction suffix before clearing old progress and starting Fast Fetch", async () => {
+        const core = createCoreMock();
+        const { rebuilder } = core.serviceModules;
+        const options = { ...makeOptions("fetch-fast", []), force: true };
+        await expect(runCommand(options, { ...context, core })).resolves.toBe(true);
+        expect(core.services.setting.applyPartial).toHaveBeenCalledWith(
+            expect.objectContaining({ additionalSuffixOfDatabaseName: "test-app" })
+        );
+        expect(core.services.setting.applyPartial).toHaveBeenCalledBefore(rebuilder.clearFastFetchCheckpoint);
+        expect(rebuilder.clearFastFetchCheckpoint).toHaveBeenCalledBefore(rebuilder.$fetchLocalDBFast);
+        expect(rebuilder.$fetchLocalDBFast).toHaveBeenCalledExactlyOnceWith(true);
+        expect(rebuilder.$fetchLocal).not.toHaveBeenCalled();
+    });
+
+    it("stops before Fast Fetch if discarding previous progress fails", async () => {
+        const core = createCoreMock();
+        const { rebuilder } = core.serviceModules;
+        rebuilder.clearFastFetchCheckpoint.mockRejectedValue(new Error("checkpoint unavailable"));
+        const options = { ...makeOptions("fetch-fast", []), force: true };
+        await expect(runCommand(options, { ...context, core })).resolves.toBe(false);
+        expect(rebuilder.$fetchLocalDBFast).not.toHaveBeenCalled();
+    });
+
+    it.each(["fetch", "fetch-fast"] as const)("rejects %s in remediation mode even when forced", async (command) => {
         const core = createCoreMock();
         core.services.setting.currentSettings().maxMTimeForReflectEvents = 1;
-        const options = makeOptions("fetch", []);
+        const options = makeOptions(command, []);
         options.force = true;
 
         await expect(runCommand(options, { ...context, core })).resolves.toBe(false);
 
         expect(core.serviceModules.rebuilder.$fetchLocal).not.toHaveBeenCalled();
+        expect(core.serviceModules.rebuilder.$fetchLocalDBFast).not.toHaveBeenCalled();
         expect(core.services.context.standardIo.writeStderr).toHaveBeenCalledWith(
             expect.stringContaining("remediation mode")
         );

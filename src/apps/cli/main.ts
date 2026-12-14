@@ -18,7 +18,7 @@ import {
     LOG_LEVEL_NOTICE,
 } from "octagonal-wheels/common/logger";
 import { runCommand } from "./commands/runCommand";
-import { isCLICommand } from "./commands/types";
+import { isCLICommand, isFetchCommand } from "./commands/types";
 import type { CLICommand, CLICommandContext, CLIOptions } from "./commands/types";
 import { getVaultSyncMode } from "./commands/vaultSyncModes";
 import { getForceRequirementError } from "./commands/utils";
@@ -87,6 +87,7 @@ Commands:
     p2p-host                Start P2P host mode and wait until interrupted
     rebuild                 Rebuild local and remote databases from the selected Vault (requires --force)
     fetch                   Replace the local database with remote state and reflect it to the Vault (requires --force)
+    fetch-fast              Stream CouchDB changes into a fresh local database and reflect it to the Vault (requires --force)
     push <src> <dst>        Push local file <src> into local database path <dst>
     pull <src> <dst>        Pull file <src> from local database into local file <dst>
     pull-rev <src> <dst> <rev>   Pull file <src> at specific revision <rev> into local file <dst>
@@ -119,9 +120,10 @@ Commands:
                             Show remote database status
 
 Options:
-  --vault <path>, -V <path>  (daemon/mirror/rebuild/fetch/resolve) Path to the vault directory containing .md files
+  --vault <path>, -V <path>  (daemon/mirror/rebuild/fetch/fetch-fast/resolve) Path to the vault directory containing .md files
                               (defaults to database-path; allows separate PouchDB and vault dirs)
-  --force, -f             Required for rebuild and fetch because they replace databases
+  --force, -f             Required for rebuild, fetch, and fetch-fast because they replace databases
+  --delete-remote-deleted (fetch-fast only) Apply logical deletions to the Vault, even over unsynchronised edits
   --interval <N>, -i <N>  (daemon only) Poll CouchDB every N seconds instead of using the _changes feed
   --write-settings         Write setting changes after a successful command
   --include-db-like-dirs    Include user directories whose names resemble database directories
@@ -177,6 +179,7 @@ export function parseArgs(standardIo: StandardIo = createNodeStandardIo()): CLIO
     let verbose = false;
     let debug = false;
     let force = false;
+    let deleteRemoteDeleted = false;
     let writeSettings = false;
     let compatRemoteAdminExitZero = false;
     let includeDbLikeDirs = false;
@@ -236,6 +239,9 @@ export function parseArgs(standardIo: StandardIo = createNodeStandardIo()): CLIO
             case "-f":
                 force = true;
                 break;
+            case "--delete-remote-deleted":
+                deleteRemoteDeleted = true;
+                break;
             case "--write-settings":
                 writeSettings = true;
                 break;
@@ -268,6 +274,15 @@ export function parseArgs(standardIo: StandardIo = createNodeStandardIo()): CLIO
         }
     }
 
+    if (deleteRemoteDeleted && command !== "fetch-fast") {
+        writeStderrLine(standardIo, "Error: --delete-remote-deleted is only available with fetch-fast");
+        process.exit(1);
+    }
+    if (command === "fetch-fast" && commandArgs.length > 0) {
+        writeStderrLine(standardIo, `Error: Unexpected argument for fetch-fast: '${commandArgs[0]}'`);
+        process.exit(1);
+    }
+
     if (!databasePath && command !== "init-settings") {
         writeStderrLine(standardIo, "Error: database-path is required");
         process.exit(1);
@@ -285,6 +300,7 @@ export function parseArgs(standardIo: StandardIo = createNodeStandardIo()): CLIO
         verbose,
         debug,
         force,
+        deleteRemoteDeleted,
         writeSettings,
         compatRemoteAdminExitZero,
         includeDbLikeDirs,
@@ -590,7 +606,7 @@ export async function main(
     }
 
     let initialFetchPathIdentity: 0 | 1 | undefined;
-    if (options.command === "fetch") {
+    if (isFetchCommand(options.command)) {
         core.services.appLifecycle.onSettingLoaded.addHandler(async () => {
             const settings = core.services.setting.currentSettings();
             const version = await resolveInitialFetchPathIdentity(settings, () =>
@@ -655,7 +671,7 @@ export async function main(
                 };
                 const details = legacyIssues.map((issue) => `${issue.path}: ${reasons[issue.reason]}`).join("; ");
                 const advice =
-                    "Preserve these files, back up unique edits, and verify the authoritative source before choosing fetch --force or rebuild --force.";
+                    "Preserve these files, back up unique edits, and verify the authoritative source before choosing fetch --force, fetch-fast --force, or rebuild --force.";
                 const blocked =
                     !isReconstructionCommand(options.command) &&
                     (isMutatingCommand(options.command) || options.writeSettings);

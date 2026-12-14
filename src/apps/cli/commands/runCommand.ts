@@ -12,7 +12,8 @@ import {
     createRemoteConfigurationId,
 } from "@vrtmrz/livesync-commonlib/remote-configurations";
 import { stripAllPrefixes } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
-import type { CLICommandContext, CLIOptions } from "./types";
+import { isFetchCommand, type CLICommandContext, type CLIOptions } from "./types";
+import { runFetchCommand } from "./fetch";
 import { getForceRequirementError, toArrayBuffer, toDatabaseRelativePath } from "./utils";
 import { collectPeers, openP2PHost, parseTimeoutSeconds, syncWithPeer } from "./p2p";
 import { compatGlobal } from "@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions";
@@ -24,7 +25,6 @@ import {
     NO_INTERACTION,
     REPLICATION_PROGRESS_PRESENTATIONS,
     REMOTE_RESOURCE_KINDS,
-    UnsupportedEncryptedDocumentFormatError,
     USER_INITIATED_REPLICATION_AUTHORITY,
 } from "@vrtmrz/livesync-commonlib/replication";
 import { withOwnedRemoteResource } from "@/common/core/replication/ownedRemoteResource";
@@ -48,10 +48,10 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
         writeStderrLine(standardIo, `[Error] ${forceRequirementError}`);
         return false;
     }
-    if (options.command === "fetch" && isRemediationModeActive(core.services.setting.currentSettings())) {
+    if (isFetchCommand(options.command) && isRemediationModeActive(core.services.setting.currentSettings())) {
         writeStderrLine(
             standardIo,
-            `[Error] The fetch command cannot run while remediation mode is active. Clear the modification-time limit before fetching.`
+            `[Error] The ${options.command} command cannot run while remediation mode is active. Clear the modification-time limit before fetching.`
         );
         return false;
     }
@@ -480,30 +480,8 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
         }
     }
 
-    if (options.command === "fetch") {
-        writeStderrLine(standardIo, "[Command] fetch");
-        try {
-            // Fetch replaces the local database from remote; do not persist legacy local files first.
-            await core.serviceModules.rebuilder.$fetchLocal(false, true);
-            return true;
-        } catch (error) {
-            if (UnsupportedEncryptedDocumentFormatError.findIn(error)) {
-                writeStderrLine(
-                    standardIo,
-                    "[Error] Fetch stopped because the remote database contains data in an unsupported E2EE format."
-                );
-                writeStderrLine(
-                    standardIo,
-                    "Please back up the Vaults and the remote database. " +
-                        "On another device whose Vault contains all the files and changes you need, " +
-                        "rebuild the remote database ('rebuild --force' in the CLI). " +
-                        "Then run 'fetch --force' again on this device."
-                );
-            } else {
-                writeStderrLine(standardIo, "[Error] Fetch failed:", error);
-            }
-            return false;
-        }
+    if (isFetchCommand(options.command)) {
+        return runFetchCommand(core, options.command, options.deleteRemoteDeleted === true);
     }
 
     if (options.command === "remote-add") {

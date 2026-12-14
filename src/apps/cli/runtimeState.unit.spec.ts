@@ -40,6 +40,16 @@ describe("CLI reconstruction state", () => {
 
     afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
+    it.each([
+        ["fetch", "fetch-fast"],
+        ["fetch-fast", "fetch"],
+    ] as const)("requires the original %s command after interruption", (command, other) => {
+        state.prepare(command, true);
+        expect(() => state.prepare(other, true)).toThrow(`interrupted ${command}`);
+        expect(() => state.prepare("sync", false)).toThrow(`interrupted ${command}`);
+        expect(() => state.prepare(command, true)).not.toThrow();
+    });
+
     it("retains the persisted settings fingerprint across hash implementations", () => {
         state.prepare("fetch", true);
         expect(JSON.parse(fs.readFileSync(state.markerPath, "utf-8"))).toMatchObject({

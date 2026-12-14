@@ -1,7 +1,7 @@
 // This module belongs exclusively to the Node.js CLI host.
 import { Sha256 } from "@aws-crypto/sha256-js";
 import { fs, path } from "@vrtmrz/livesync-commonlib/node";
-import type { CLICommand } from "./commands/types";
+import { isFetchCommand, type CLICommand, type FetchCommand } from "./commands/types";
 
 function sha256Hex(value: string): string {
     const hash = new Sha256();
@@ -57,8 +57,10 @@ export function readOptionalFile(filePath: string): string | undefined {
     }
 }
 
-export function isReconstructionCommand(command: CLICommand): command is "fetch" | "rebuild" {
-    return command === "fetch" || command === "rebuild";
+type ReconstructionCommand = FetchCommand | "rebuild";
+
+export function isReconstructionCommand(command: CLICommand): command is ReconstructionCommand {
+    return isFetchCommand(command) || command === "rebuild";
 }
 
 const READ_COMMANDS = new Set<CLICommand>([
@@ -78,7 +80,7 @@ export function isMutatingCommand(command: CLICommand): boolean {
 
 interface ReconstructionMarker {
     version: 1;
-    command: "fetch" | "rebuild";
+    command: ReconstructionCommand;
     databasePath: string;
     vaultPath: string;
     settingsPath: string;
