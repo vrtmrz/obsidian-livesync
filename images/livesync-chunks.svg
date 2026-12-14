@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="540" viewBox="0 0 1024 540" role="img" aria-labelledby="title desc">
+  <title id="title">How Self-hosted LiveSync synchronises an edit</title>
+  <desc id="desc">Both devices start with Trip.md at 09:00, using chunks A, B, and C. Device A changes the meeting time to 10:00. The new metadata references A, D, and C in order. Device B receives chunk D and reuses A and C to update the file. We can back up our vault files independently with DiffZip or any backup solution we prefer.</desc>
+  <style>
+    text { font: 21px Arial, sans-serif; text-anchor: middle; fill: #29271f }
+    .heading { font-size: 24px; font-weight: bold }
+    .label { font-size: 19px }
+    .chunk { font-weight: bold }
+    .new { fill: #fff; font-weight: bold }
+    .line { fill: none; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round }
+    @media (prefers-color-scheme: dark) {
+      .caption { fill: #e6edf3 }
+      .line { stroke: #c9c4b2 }
+      .transfer { stroke: #ff8696 }
+      .backup { stroke: #80ce96 }
+    }
+  </style>
+  <defs>
+    <g id="device">
+      <rect x="-156" width="312" height="98" rx="16" fill="#ebe5fa"/>
+      <rect x="-156" y="170" width="312" height="152" rx="16" fill="#ffe3df"/>
+      <text class="heading" y="206">LiveSync local DB</text>
+    </g>
+  </defs>
+  <g transform="translate(216 22)">
+    <use href="#device"/>
+    <text class="heading" y="38">Device A · Vault</text>
+    <text y="70">Trip.md · 09:00 → 10:00</text>
+    <g transform="translate(0 221)">
+      <rect x="-136" width="56" height="46" rx="8" fill="#fff"/>
+      <rect x="-68" width="48" height="46" rx="8" fill="#fff" opacity=".6"/>
+      <path d="M-13 23h26m-6-6 6 6-6 6" fill="none" stroke="#575137" stroke-width="2"/>
+      <rect x="20" width="48" height="46" rx="8" fill="#af232f"/>
+      <rect x="80" width="56" height="46" rx="8" fill="#fff"/>
+      <text class="chunk" x="-108" y="31">A</text>
+      <text class="chunk" x="-44" y="31" opacity=".65">B</text>
+      <text class="new" x="44" y="31">D</text>
+      <text class="chunk" x="108" y="31">C</text>
+    </g>
+    <path class="line" stroke="#575137" d="M0 108v50m-9-10 9 10 9-10"/>
+    <text class="caption label" x="70" y="140">Record edit</text>
+    <text class="label" y="302">New revision</text>
+  </g>
+  <g transform="translate(808 22)">
+    <use href="#device"/>
+    <text class="heading" y="38">Device B · Vault</text>
+    <text y="70">Trip.md · Meet at 10:00</text>
+    <g transform="translate(0 221)">
+      <rect x="-98" width="56" height="46" rx="8" fill="#fff"/>
+      <rect x="-28" width="56" height="46" rx="8" fill="#af232f"/>
+      <rect x="42" width="56" height="46" rx="8" fill="#fff"/>
+      <text class="chunk" x="-70" y="31">A</text>
+      <text class="new" y="31">D</text>
+      <text class="chunk" x="70" y="31">C</text>
+    </g>
+    <path class="line" stroke="#575137" d="M0 160v-50m-9 10 9-10 9 10"/>
+    <text class="caption label" x="70" y="140">Update file</text>
+    <text class="label" y="302">Reuse A and C</text>
+  </g>
+  <text class="caption label" x="512" y="196">Updated metadata</text>
+  <text class="caption chunk" x="512" y="226">A → D → C</text>
+  <path class="line transfer" stroke="#af232f" d="M385 266h87m80 0h87m-11-9 11 9-11 9"/>
+  <rect x="484" y="243" width="56" height="46" rx="8" fill="#af232f"/>
+  <text class="new" x="512" y="274">D</text>
+  <text class="caption label" x="512" y="324">New chunk</text>
+  <text class="caption chunk" x="512" y="379">Synchronisation via CouchDB, Object Storage, or direct P2P</text>
+  <text class="caption label" x="512" y="409">Exchange metadata and chunks, detect concurrent edits, and preserve our changes.</text>
+  <path class="line backup" stroke="#327548" stroke-dasharray="9 8" d="M60 71H26v409h172"/>
+  <path class="line backup" stroke="#327548" d="M188 471l11 9-11 9"/>
+  <rect x="212" y="441" width="600" height="78" rx="15" fill="#e0efdf"/>
+  <text class="heading" x="512" y="473">DiffZip or any backup solution we prefer</text>
+  <text x="512" y="502">Keep independent backups of our vault files.</text>
+</svg>
