@@ -27,7 +27,30 @@ This plug-in may be particularly useful for researchers, engineers, and develope
 >[!IMPORTANT]
 > - Before installing or upgrading this plug-in, please back up your vault.
 > - Do not enable this plug-in alongside another synchronisation solution (including iCloud and Obsidian Sync).
-> - For backups, we also provide a plug-in called [Differential ZIP Backup](https://github.com/vrtmrz/diffzip).
+
+## How It Works
+
+**Our local vaults remain collections of ordinary files.** We can open and edit them even if we stop using Self-hosted LiveSync.
+
+The synchronisation engine splits file contents into chunks. It records each file’s path and the order of its chunks in the metadata for each revision. When we edit a note, our devices can reuse unchanged chunks and exchange the new chunks and updated metadata.
+
+![Changing the meeting time in Trip.md from 09:00 to 10:00 creates chunk D. Device B receives D and the updated metadata, then reuses A and C to update the file.](images/livesync-chunks.svg)
+
+This lets us transfer changes incrementally and avoid storing duplicate chunks. The revision history helps the plug-in detect concurrent edits and merge compatible changes. We can also enable end-to-end encryption.
+
+### Synchronisation and backups serve different purposes
+
+Synchronisation keeps our devices consistent. If we accidentally delete a note, that deletion can reach our other devices too. Backups let us keep an independent copy of our files.
+
+We can use any backup solution we prefer. [Differential ZIP Backup (DiffZip)](https://github.com/vrtmrz/diffzip) can automatically back up our files in standard ZIP archives, so we can restore them without Self-hosted LiveSync. It also supports lightweight synchronisation by comparing individual files and selectively applying changes.
+
+### Our data remains ours
+
+We can also use the [Self-hosted LiveSync CLI](src/apps/cli/README.md) to access our synchronised data without running Obsidian.
+
+**We should always be free to access, back up, or migrate our data and to stop using Self-hosted LiveSync without losing access to our files.**
+
+For more about this design philosophy, see [Sovereign Synchronisation with Self-hosted LiveSync 1.0](https://fancy-syncing.vrtmrz.net/blog/0038-livesync-data-sovereignty) (in Japanese).
 
 ## How to Use
 
