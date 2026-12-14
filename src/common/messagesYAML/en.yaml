@@ -58,6 +58,7 @@ Activate: Activate
 Active Remote Configuration: Active Remote Configuration
 Add default patterns: Add default patterns
 Add new connection: Add new connection
+Add trailing slash and continue: Add trailing slash and continue
 AddOn Module (ConfigSync) has not been loaded. This is very unexpected situation. Please report this issue.:
     AddOn Module (ConfigSync) has not been loaded. This is very unexpected
     situation. Please report this issue.
@@ -129,6 +130,7 @@ Check and convert non-path-obfuscated files: Check and convert non-path-obfuscat
 Check for documents that have not been converted to path-obfuscated IDs and convert them if necessary.:
     Check for documents that have not been converted to path-obfuscated IDs and
     convert them if necessary.
+Check Object Storage folder prefix: Check Object Storage folder prefix
 Check server requirements: Check server requirements
 Checking connection... Please wait.: Checking connection... Please wait.
 Chunks: Chunks
@@ -167,6 +169,7 @@ Connection Settings: Connection Settings
 Continue anyway: Continue anyway
 Copy: Copy
 Copy Report to clipboard: Copy Report to clipboard
+Could not clear the local Journal history. Check the log and try again.: Could not clear the local Journal history. Check the log and try again.
 CouchDB Configuration: CouchDB Configuration
 CouchDB Connection Tweak: CouchDB Connection Tweak
 "CouchDB only. Version 0 preserves legacy path identity; version 1 uses Unicode NFC. Physical file names stay unchanged. Update every device and stop synchronisation, then Rebuild both databases from a complete authoritative Vault and Fetch on the other devices. Resolve colliding file names first. P2P and Object Storage do not support version 1.":
@@ -544,6 +547,7 @@ K:
     ScanCustomization: Scan customization
     short_p2p_sync: P2P Sync
     title_p2p_sync: Peer-to-Peer Sync
+Keep as typed and continue: Keep as typed and continue
 Keep empty folder: Keep empty folder
 lang_def: Default
 lang-de: Deutsche
@@ -1777,6 +1781,7 @@ The connection to the server has been configured successfully. As the next step,
     The connection to the server has been configured successfully. As the next
     step,
 The files in this Vault are almost identical to the server's.: The files in this Vault are almost identical to the server's.
+The folder prefix does not end with '/'. Without the slash, it may overlap with another folder prefix.: The folder prefix does not end with '/'. Without the slash, it may overlap with another folder prefix.
 "The following accepted nodes are missing its node information:\n- ${missingNodes}\n\nThis indicates that they have not been connected for some time or have been left on an older version.\nIt is preferable to update all devices if possible. If you have any devices that are no longer in use, you can clear all accepted nodes by locking the remote once.":
     |-
     The following accepted nodes are missing its node information:
@@ -2650,3 +2655,32 @@ Desktop only. Allow sleep on this device even when the general option is disable
     disabled.
 Enable advanced mode: Enable advanced mode
 Enable power user mode: Enable power user mode
+Another Journal operation is already in progress. Try again when it finishes.: Another Journal operation is already in progress. Try again when it finishes.
+Object Storage Journal replication is not available. Retry this action when the connection is ready.: Object Storage Journal replication is not available. Retry this action when the connection is ready.
+Object Storage only. Runs a normal receive first. If the receive does not complete, the local scan does not start. It then scans local changes from the beginning and sends only unknown changes. The full local scan may take time; Journal history is retained.:
+    Object Storage only. Runs a normal receive first. If the receive does not
+    complete, the local scan does not start. It then scans local changes from
+    the beginning and sends only unknown changes. The full local scan may take
+    time; Journal history is retained.
+Object Storage only. Lists Journals from the beginning and receives only those this device has not processed. The full remote listing may take time. This action does not send local changes, and processed history is retained.:
+    Object Storage only. Lists Journals from the beginning and receives only
+    those this device has not processed. The full remote listing may take time.
+    This action does not send local changes, and processed history is retained.
+Receive Journals: Receive Journals
+Rescan and send: Rescan and send
+Rescan local changes and send: Rescan local changes and send
+Rescan remote Journals and receive: Rescan remote Journals and receive
+The local Journal rescan and send completed.: The local Journal rescan and send completed.
+The local Journal rescan and send stopped before completion. Run it again when ready.:
+    The local Journal rescan and send stopped before completion. Run it again
+    when ready.
+The local Journal rescan and send failed. Check the log for details before retrying.:
+    The local Journal rescan and send failed. Check the log for details before
+    retrying.
+The remote Journal listing and receive completed.: The remote Journal listing and receive completed.
+The remote Journal listing and receive stopped before completion. Run it again when ready.:
+    The remote Journal listing and receive stopped before completion. Run it
+    again when ready.
+The remote Journal listing and receive failed. Check the log for details before retrying.:
+    The remote Journal listing and receive failed. Check the log for details
+    before retrying.

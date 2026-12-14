@@ -74,6 +74,8 @@ describe("CLI parseArgs", () => {
         expect(combined).toContain("--compat-remote-admin-exit-zero");
         expect(combined).toContain("--include-db-like-dirs");
         expect(combined).toContain("journal-skip <journal-key>");
+        expect(combined).toContain("journal-rescan <send|receive>");
+        expect(combined).toContain("journal-reset <send|receive|both>");
         expect(combined).toContain("fetch-fast");
         expect(combined).toContain("--delete-remote-deleted");
     });
@@ -127,6 +129,87 @@ describe("CLI parseArgs", () => {
         expect(parsed.databasePath).toBe("./databasePath");
         expect(parsed.command).toBe("journal-skip");
         expect(parsed.commandArgs).toEqual(["7-docs.jsonl.gz"]);
+    });
+
+    it.each(["send", "receive"] as const)("parses journal-rescan %s", (direction) => {
+        process.argv = ["node", "livesync-cli", "./databasePath", "journal-rescan", direction];
+
+        const parsed = parseArgs();
+
+        expect(parsed.command).toBe("journal-rescan");
+        expect(parsed.commandArgs).toEqual([direction]);
+        expect(parsed.force).toBe(false);
+    });
+
+    it.each(["send", "receive", "both"] as const)("parses journal-reset %s with --force", (direction) => {
+        process.argv = ["node", "livesync-cli", "./databasePath", "journal-reset", direction, "--force"];
+
+        const parsed = parseArgs();
+
+        expect(parsed.command).toBe("journal-reset");
+        expect(parsed.commandArgs).toEqual([direction]);
+        expect(parsed.force).toBe(true);
+    });
+
+    it.each([
+        { command: "journal-rescan", args: ["send"] },
+        { command: "journal-reset", args: ["both", "--force"] },
+    ])("accepts --vault as the runtime scope for $command", ({ command, args }) => {
+        process.argv = ["node", "livesync-cli", "./databasePath", "--vault", "./actual-vault", command, ...args];
+
+        expect(parseArgs()).toMatchObject({ command, vaultPath: "./actual-vault" });
+    });
+
+    it.each([
+        { command: "journal-rescan", args: [] },
+        { command: "journal-rescan", args: ["both"] },
+        { command: "journal-rescan", args: ["send", "extra"] },
+        { command: "journal-rescan", args: ["send", "--unknown"] },
+        { command: "journal-reset", args: [] },
+        { command: "journal-reset", args: ["all", "--force"] },
+        { command: "journal-reset", args: ["both", "extra", "--force"] },
+    ])("rejects invalid journal command arguments for $command", ({ command, args }) => {
+        process.argv = ["node", "livesync-cli", "./databasePath", command, ...args];
+        mockProcessExit();
+
+        expect(() => parseArgs()).toThrowError("__EXIT__:1");
+        expect(standardIo.writeStderr).toHaveBeenCalledWith(
+            expect.stringContaining(`${command} requires one argument`)
+        );
+    });
+
+    it("rejects --force for journal-rescan", () => {
+        process.argv = ["node", "livesync-cli", "./databasePath", "journal-rescan", "send", "--force"];
+        mockProcessExit();
+
+        expect(() => parseArgs()).toThrowError("__EXIT__:1");
+        expect(standardIo.writeStderr).toHaveBeenCalledWith(expect.stringContaining("--force"));
+    });
+
+    it.each([
+        { command: "journal-reset", args: ["both", "--force", "--write-settings"] },
+        { command: "journal-rescan", args: ["send", "--include-db-like-dirs"] },
+        { command: "journal-reset", args: ["send", "--force", "--compat-remote-admin-exit-zero"] },
+        { command: "journal-rescan", args: ["receive", "--interval", "5"] },
+    ])("rejects unsupported flags for $command", ({ command, args }) => {
+        process.argv = ["node", "livesync-cli", "./databasePath", command, ...args];
+        mockProcessExit();
+
+        expect(() => parseArgs()).toThrowError("__EXIT__:1");
+        expect(standardIo.writeStderr).toHaveBeenCalledWith(expect.stringContaining("not available"));
+    });
+
+    it("requires --force for journal-reset before opening the database", async () => {
+        process.argv = ["node", "livesync-cli", "./missing-database", "journal-reset", "both"];
+        process.exitCode = undefined;
+        const runner = vi.fn(async () => true);
+
+        await expect(runCliMain(standardIo, runner as any)).resolves.toBeUndefined();
+
+        expect(runner).not.toHaveBeenCalled();
+        expect(process.exitCode).toBe(1);
+        expect(standardIo.writeStderr).toHaveBeenCalledWith(expect.stringContaining("requires --force"));
+        expect(standardIo.writeStderr).not.toHaveBeenCalledWith(expect.stringContaining("Database directory"));
     });
 
     it.each(["rebuild", "fetch", "fetch-fast"] as const)("parses %s and its force flag", (command) => {

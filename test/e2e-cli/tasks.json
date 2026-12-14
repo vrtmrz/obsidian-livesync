@@ -141,6 +141,9 @@
     "test:journal-receive-failure": {
         "test": ["test-journal-receive-failure.ts"]
     },
+    "test:journal-rescan-reset": {
+        "test": ["test-journal-rescan-reset.ts"]
+    },
     "test:e2e-matrix": {
         "test": ["test-e2e-two-vaults-matrix.ts"]
     },

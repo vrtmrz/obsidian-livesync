@@ -18,7 +18,12 @@ import {
     LOG_LEVEL_NOTICE,
 } from "octagonal-wheels/common/logger";
 import { runCommand } from "./commands/runCommand";
-import { isCLICommand, isFetchCommand } from "./commands/types";
+import {
+    getJournalMaintenanceArgumentUsage,
+    isCLICommand,
+    isFetchCommand,
+    parseJournalMaintenanceRequest,
+} from "./commands/types";
 import type { CLICommand, CLICommandContext, CLIOptions } from "./commands/types";
 import { getVaultSyncMode } from "./commands/vaultSyncModes";
 import { getForceRequirementError } from "./commands/utils";
@@ -81,6 +86,10 @@ Commands:
     sync                    Run one replication cycle and exit
     journal-skip <journal-key>
                             Retry replication, skip only the matching stopped Journal, and resume
+    journal-rescan <send|receive>
+                            Rescan Object Storage Journal history while preserving transfer history
+    journal-reset <send|receive|both>
+                            Clear local Object Storage Journal history (requires --force)
     p2p-peers <timeout>     Show discovered peers as [peer]\t<peer-id>\t<peer-name>
     p2p-sync <peer> <timeout>
                             Sync with the specified peer-id or peer-name
@@ -120,9 +129,9 @@ Commands:
                             Show remote database status
 
 Options:
-  --vault <path>, -V <path>  (daemon/mirror/rebuild/fetch/fetch-fast/resolve) Path to the vault directory containing .md files
+  --vault <path>, -V <path>  (daemon/mirror/sync/Journal commands/rebuild/fetch/fetch-fast/resolve) Select the Vault path
                               (defaults to database-path; allows separate PouchDB and vault dirs)
-  --force, -f             Required for rebuild, fetch, and fetch-fast because they replace databases
+  --force, -f             Required for rebuild, fetch, fetch-fast, and journal-reset
   --delete-remote-deleted (fetch-fast only) Apply logical deletions to the Vault, even over unsynchronised edits
   --interval <N>, -i <N>  (daemon only) Poll CouchDB every N seconds instead of using the _changes feed
   --write-settings         Write setting changes after a successful command
@@ -163,6 +172,24 @@ Examples:
     livesync-cli ./my-database --verbose
         `
     );
+}
+
+function getJournalArgumentError(options: CLIOptions): string | undefined {
+    const { command, commandArgs } = options;
+    if (command !== "journal-rescan" && command !== "journal-reset") return undefined;
+    if (!parseJournalMaintenanceRequest(command, commandArgs)) {
+        return `${command} requires one argument: ${getJournalMaintenanceArgumentUsage(command)}`;
+    }
+    const unsupported = [
+        ["--interval", options.interval !== undefined],
+        ["--write-settings", options.writeSettings],
+        ["--include-db-like-dirs", options.includeDbLikeDirs],
+        ["--compat-remote-admin-exit-zero", options.compatRemoteAdminExitZero],
+    ] as const;
+    for (const [flag, supplied] of unsupported) {
+        if (supplied) return `${flag} is not available with ${command}`;
+    }
+    return command === "journal-rescan" ? getForceRequirementError(command, options.force) : undefined;
 }
 
 export function parseArgs(standardIo: StandardIo = createNodeStandardIo()): CLIOptions {
@@ -293,7 +320,7 @@ export function parseArgs(standardIo: StandardIo = createNodeStandardIo()): CLIO
         process.exit(1);
     }
 
-    return {
+    const options: CLIOptions = {
         databasePath,
         vaultPath,
         settingsPath,
@@ -308,6 +335,12 @@ export function parseArgs(standardIo: StandardIo = createNodeStandardIo()): CLIO
         commandArgs,
         interval,
     };
+    const journalArgumentError = getJournalArgumentError(options);
+    if (journalArgumentError) {
+        writeStderrLine(standardIo, `Error: ${journalArgumentError}`);
+        process.exit(1);
+    }
+    return options;
 }
 
 async function createDefaultSettingsFile(options: CLIOptions, standardIo: StandardIo) {

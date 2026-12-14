@@ -68,11 +68,11 @@ livesync-cli [database-path] [command] [args...]
 
 - `database-path`: Path to the directory where `.livesync` folder and `settings.json` are (or will be) located.
     - Note: In previous versions, this was referred to as the "vault" path. Now it is clearly distinguished from the actual vault (the directory containing your `.md` files).
-- `--vault <path>` / `-V <path>`: (daemon/mirror/rebuild/fetch/fetch-fast/resolve) Path to the Vault directory containing `.md` files.
+- `--vault <path>` / `-V <path>` selects the Vault path. For Journal commands, use the same path as `sync` so the CLI opens the same local history.
     - Allows the PouchDB database directory and the actual vault directory to be different locations.
     - For `mirror` command, the positional `[vault-path]` argument takes precedence over `--vault`.
 - `--include-db-like-dirs`: Include ordinary directories whose names match the default database-name exclusions. See [database-like directory exclusions](#database-like-directory-exclusions). Hidden entries and user ignore rules remain excluded.
-- `--force` / `-f`: Required by `rebuild`, `fetch`, and `fetch-fast` because they replace a database. It also retains its existing `init-settings` overwrite behaviour.
+- `--force` / `-f` confirms database replacement for `rebuild`, `fetch`, and `fetch-fast`, clearing local history for `journal-reset`, or overwriting an existing file for `init-settings`.
 - `--delete-remote-deleted` (`fetch-fast` only): Remove Vault files with a retained, conflict-free logical deletion in the fetched database. **Please back up local edits first.** This can remove files with newer, unsynchronised changes.
 - `--write-settings`: Write setting migrations and other lasting changes after the command succeeds.
     - `init-settings` writes its target file. `setup`, `remote-add`, `remote-rm`, `remote-set`, and `remote-activate` write their settings changes without this option.
@@ -87,6 +87,8 @@ livesync-cli [database-path] [command] [args...]
 
 - `sync`: Run one replication cycle with the remote CouchDB.
 - `journal-skip <journal-key>`: Retry replication, skip only the exact currently stopped Object Storage Journal, and resume.
+- `journal-rescan <send|receive>` [checks for missed changes](#object-storage-journal-history-commands) while keeping local transfer history.
+- `journal-reset <send|receive|both> --force` [clears local Journal history](#object-storage-journal-history-commands) for the next sync.
 - `mirror [vault-path]`: Bidirectional sync between the local database and a local directory (**the actual vault**).
     - If `vault-path` is provided, the CLI will synchronise the database with files in the vault directory.
     - If `vault-path` is omitted, it defaults to `database-path` (compatibility mode).
@@ -146,6 +148,30 @@ replication. Review the resulting file contents and retained history; a
 completed receive does not guarantee that later file reflection or reads will
 succeed.
 
+### Object Storage Journal history commands
+
+Pass the same database path, `--vault`, and `--settings` as for normal sync.
+The CLI uses the Vault path to select the local history. These commands do
+not scan or write Vault files. Run one CLI process at a time per database.
+
+Use `journal-rescan` to check for missed changes while keeping transfer history.
+Both directions can take time on a large database or bucket.
+
+- `send` receives normally first. If receipt succeeds, it checks local database
+  changes from the beginning and sends revisions absent from both histories.
+- `receive` lists all retained remote Journals and receives only unprocessed
+  ones. It respects explicit skips and sends no local changes.
+
+Use `journal-reset` with `--force` to clear local transfer records for the next
+sync. The reset itself transfers nothing and leaves remote objects untouched.
+It cannot restore Journals that are no longer available.
+
+| Scope | Records cleared | Records retained |
+| --- | --- | --- |
+| `send` | Local send position, sent revisions, and sent Journal names | Receive history |
+| `receive` | Received revisions, received Journal names, and previous listing time | Send history |
+| `both` | Entire local checkpoint, including the Journal epoch | None |
+
 ### Interrupted reconstruction and older runtime state
 
 An interrupted `fetch`, `fetch-fast`, or `rebuild` leaves a record in
@@ -188,6 +214,13 @@ scopes do not make concurrent writers to shared device settings supported.
 # Basic sync with remote
 livesync-cli ./my-db sync
 livesync-cli ./my-db journal-skip 7-docs.jsonl.gz
+
+# Rescan Object Storage Journals while preserving transfer history
+livesync-cli ./my-db --vault /path/to/obsidian-vault journal-rescan send
+livesync-cli ./my-db --vault /path/to/obsidian-vault journal-rescan receive
+
+# Reset local Journal history for a later sync (no transfer occurs here)
+livesync-cli ./my-db --vault /path/to/obsidian-vault journal-reset receive --force
 
 # Mirroring to your actual Obsidian vault
 livesync-cli ./my-db mirror /path/to/obsidian-vault
@@ -510,12 +543,12 @@ Arguments:
 
 Options:
   --settings, -s <path>   Path to settings file (default: .livesync/settings.json in local database directory)
-  --force, -f             Required by rebuild, fetch, and fetch-fast to replace databases
+  --force, -f             Required for rebuild, fetch, fetch-fast, and journal-reset
   --delete-remote-deleted (fetch-fast only) Apply logical deletions even over unsynchronised edits
   --verbose, -v           Enable verbose logging
   --debug, -d             Enable debug logging (includes verbose)
   --interval <N>, -i <N>  (daemon only) Poll CouchDB every N seconds instead of using the _changes feed
-  --vault <path>, -V <path>  (daemon/mirror/rebuild/fetch/fetch-fast/resolve) Path to vault directory, decoupled from database-path
+  --vault <path>, -V <path>  Select the Vault path used to identify the local history
   --write-settings         Write setting changes after a successful command
   --compat-remote-admin-exit-zero
                            Preserve the former zero exit code when remote-administration verification fails
@@ -527,6 +560,10 @@ Commands:
   sync                    Run one replication cycle and exit
   journal-skip <journal-key>
                           Retry replication, skip only the matching stopped Journal, and resume
+  journal-rescan <send|receive>
+                          Rescan Object Storage Journal history while preserving transfer history
+  journal-reset <send|receive|both>
+                          Clear local Object Storage Journal history (requires --force)
   p2p-peers <timeout>     Show discovered peers as [peer]<TAB><peer-id><TAB><peer-name>
   p2p-sync <peer> <timeout>   Synchronise with specified peer-id or peer-name
   p2p-host                Start P2P host mode and wait until interrupted (Ctrl+C)

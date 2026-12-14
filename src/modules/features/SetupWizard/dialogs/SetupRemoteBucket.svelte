@@ -22,10 +22,16 @@
     import { $msg as translateMessage } from "@/common/translation";
     import { withOwnedRemoteResource } from "@/common/core/replication/ownedRemoteResource";
     import { REMOTE_RESOURCE_KINDS } from "@vrtmrz/livesync-commonlib/replication";
+    import {
+        runWithBucketPrefixConfirmation,
+        type BucketPrefixTarget,
+    } from "@/modules/features/SetupWizard/connection/bucketPrefixConfirmation";
 
     const default_setting = pickBucketSyncSettings(DEFAULT_SETTINGS);
 
     let syncSetting = $state<BucketSyncSetting>({ ...default_setting });
+    let initialBucketPrefixTarget: BucketPrefixTarget | undefined;
+    let confirmedBucketPrefixTarget: BucketPrefixTarget | undefined;
 
     type Props = GuestDialogProps<SetupRemoteBucketResultType, BucketSyncSetting>;
 
@@ -36,6 +42,11 @@
             const initialData = getInitialData();
             if (initialData) {
                 copyTo(initialData, syncSetting);
+                initialBucketPrefixTarget = {
+                    endpoint: initialData.endpoint,
+                    bucket: initialData.bucket,
+                    bucketPrefix: initialData.bucketPrefix,
+                };
             }
         }
     });
@@ -107,23 +118,50 @@
         }
     }
 
+    async function runConfirmedAction(action: () => Promise<void> | void): Promise<void> {
+        await runWithBucketPrefixConfirmation(
+            {
+                endpoint: syncSetting.endpoint,
+                bucket: syncSetting.bucket,
+                bucketPrefix: syncSetting.bucketPrefix,
+            },
+            initialBucketPrefixTarget,
+            confirmedBucketPrefixTarget,
+            async (prompt) =>
+                context.services.confirm.askSelectStringDialogue(prompt.message, prompt.actions, {
+                    title: prompt.title,
+                    defaultAction: prompt.actions[2],
+                }),
+            async (decision) => {
+                syncSetting.bucketPrefix = decision.bucketPrefix;
+                confirmedBucketPrefixTarget = decision;
+                await action();
+            }
+        );
+    }
+
     async function checkAndCommit() {
-        error = "";
-        try {
-            error = (await checkConnection()) || "";
-            if (!error) {
-                const setting = generateSetting();
-                setResult(pickBucketSyncSettings(setting));
+        await runConfirmedAction(async () => {
+            error = "";
+            try {
+                error = (await checkConnection()) || "";
+                if (!error) {
+                    const setting = generateSetting();
+                    setResult(pickBucketSyncSettings(setting));
+                    return;
+                }
+            } catch (e) {
+                error = translateMessage("Error during connection test: ${reason}", { reason: `${e}` });
                 return;
             }
-        } catch (e) {
-            error = translateMessage("Error during connection test: ${reason}", { reason: `${e}` });
-            return;
-        }
+        });
     }
-    function commit() {
-        const setting = pickBucketSyncSettings(generateSetting());
-        setResult(setting);
+
+    async function commit() {
+        await runConfirmedAction(() => {
+            const setting = pickBucketSyncSettings(generateSetting());
+            setResult(setting);
+        });
     }
     function cancel() {
         setResult(TYPE_CANCELLED);

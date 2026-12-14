@@ -22,5 +22,6 @@
     "test:fetch-fast",
     "test:fetch-on-demand-chunks",
     "test:journal-chunk-recovery",
-    "test:journal-receive-failure"
+    "test:journal-receive-failure",
+    "test:journal-rescan-reset"
 ]

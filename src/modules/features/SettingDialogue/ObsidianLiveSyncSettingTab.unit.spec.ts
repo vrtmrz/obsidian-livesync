@@ -253,7 +253,7 @@ describe("ObsidianLiveSyncSettingTab Fresh Start Wipe", () => {
 
         await expect(tab.resetRemoteBucket()).resolves.toBe(false);
 
-        expect(resetBucket).toHaveBeenCalledOnce();
+        expect(resetBucket).toHaveBeenCalledExactlyOnceWith({ clearLocalHistoryFirst: true });
         expect(dispose).toHaveBeenCalledOnce();
     });
 });
