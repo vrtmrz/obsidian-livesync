@@ -12,6 +12,10 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+## 1.0.55
+
+14th December, 2026
+
 ### Fixed
 
 - We can type several digits in **Minimum interval for syncing** without losing focus after the first digit. Saving internal values such as encrypted connection details no longer redraws the settings page.
