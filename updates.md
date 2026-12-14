@@ -12,8 +12,31 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Fixed
+
+- Interrupted Object Storage uploads now resume without overlooking changes
+  left in a partially sent batch. Receipt checks all listing pages and looks
+  back one hour for Journals that became visible out of order.
+  [Commonlib #247](https://github.com/vrtmrz/livesync-commonlib/issues/247),
+  [Commonlib #248](https://github.com/vrtmrz/livesync-commonlib/issues/248)
+
+### Improved
+
+- We can [check for missed Object Storage changes](docs/troubleshooting.md#an-object-storage-change-is-missing-after-synchronisation)
+  under **Maintenance → Syncing** without clearing transfer history. Use
+  **Rescan local changes and send** on the original device, or **Rescan remote
+  Journals and receive** on a device missing changes already in the bucket.
+- We can check a new Object Storage folder prefix before testing or saving
+  a connection. If the prefix lacks a trailing slash, we can add it, keep
+  the prefix as typed, or return to the form. Saved connections retain their
+  [existing prefixes](docs/settings.md#file-prefix-on-the-bucket).
+
 ### CLI
 
+- We can use `journal-rescan send` or `journal-rescan receive` to look for
+  missed Object Storage changes without clearing transfer history.
+  For deliberate replay, `journal-reset` with `--force` clears the selected
+  local history without deleting remote data.
 - We can now use `fetch-fast --force` to populate the local database from a CouchDB stream and reflect the files to the Vault. An interrupted command starts from the beginning when we run it again.
 - To remove Vault files marked as deleted on the remote, add `--delete-remote-deleted` to `fetch-fast --force` ([#1408](https://github.com/vrtmrz/obsidian-livesync/issues/1408)). Please back up local edits first. This option can remove unsynchronised changes. The existing `fetch` command is unchanged.
 

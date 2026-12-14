@@ -4,10 +4,8 @@
  * service observed independently through the AWS SDK.
  *
  * The isolated Vault starts with Object Storage settings and the device-local
- * compatibility acknowledgement already in place. Unconfigured start-up is
- * intentionally inert and belongs to the onboarding scenario; compatibility
- * review and visible setup have their own dedicated workflows. Supplying those
- * prerequisites here keeps this scenario focused on the upload boundary.
+ * compatibility acknowledgement. Initialise its empty database before loading
+ * it as a configured Vault so the normal database identity check can run.
  *
  * Note creation, local-database observation, one-shot synchronisation, request
  * accounting, remote-object inspection, and prefix cleanup remain in one
@@ -24,6 +22,7 @@ import { promisify } from "node:util";
 import { DEFAULT_SETTINGS, TweakValuesTemplate } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { deriveIdKey } from "@vrtmrz/livesync-commonlib/settings";
 import { evalObsidianJson } from "../runner/cli.ts";
+import { checkBucketPrefixDecisions } from "../runner/bucketPrefix.ts";
 import { runCliJournalMigration } from "../runner/cliJournalMigration.ts";
 import { discoverObsidianCli, requireObsidianBinary } from "../runner/environment.ts";
 import {
@@ -45,6 +44,7 @@ import {
     readObjectStorageJson,
 } from "../runner/objectStorage.ts";
 import { startObsidianLiveSyncSession, type ObsidianLiveSyncSession } from "../runner/session.ts";
+import { openLiveSyncSettings, withObsidianPage } from "../runner/ui.ts";
 import { createTemporaryVault } from "../runner/vault.ts";
 import { REMOTE_ACTIVITY_EXPECTED_STATE, waitForRemoteActivityState } from "../runner/remoteActivity.ts";
 
@@ -108,6 +108,59 @@ async function waitForObjectStorageObjects(prefix: string): Promise<string[]> {
     throw new Error(`Timed out waiting for Object Storage objects under ${prefix}. Last keys: ${keys.join(", ")}`);
 }
 
+async function initialiseTemporaryDatabase(
+    cliBinary: string,
+    env: NodeJS.ProcessEnv,
+    vaultName: string
+): Promise<void> {
+    await evalObsidianJson<boolean>(
+        cliBinary,
+        [
+            "(async()=>{",
+            "const plugins=app.plugins;",
+            "const core=plugins.plugins['obsidian-livesync'].core;",
+            "const setting=core.services.setting;",
+            `if(app.vault.getName()!==${JSON.stringify(vaultName)}||setting.currentSettings().isConfigured) throw new Error('Expected a new test Vault');`,
+            "await core.rebuilder.resetLocalDatabase();",
+            "if(!setting.currentSettings().localDatabaseIdentity) throw new Error('Missing test database identity');",
+            "await setting.savePartialSettings({isConfigured:true});",
+            "await plugins.disablePlugin('obsidian-livesync');",
+            "await plugins.enablePlugin('obsidian-livesync');",
+            "return JSON.stringify(true);",
+            "})()",
+        ].join(""),
+        env
+    );
+}
+
+async function checkJournalRescans(
+    session: ObsidianLiveSyncSession,
+    prefix: string,
+    uploaded: string[]
+): Promise<void> {
+    await withObsidianPage(session.remoteDebuggingPort, async (page) => {
+        const settings = await openLiveSyncSettings(page);
+        try {
+            const maintenance = await settings.openPage("Maintenance");
+            for (const [button, message] of [
+                ["Rescan and send", "The local Journal rescan and send completed."],
+                ["Receive Journals", "The remote Journal listing and receive completed."],
+            ]) {
+                await maintenance.getByRole("button", { name: button, exact: true }).click({ timeout: 10_000 });
+                await page.locator(".notice").filter({ hasText: message }).first().waitFor({ timeout: 20_000 });
+            }
+        } finally {
+            await settings.close();
+        }
+    });
+    const journalKeys = (keys: string[]) => keys.filter((key) => key.endsWith(".jsonl.gz")).sort();
+    const before = journalKeys(uploaded);
+    if (before.length === 0) throw new Error("The rescan requires a previously uploaded Journal.");
+    const after = journalKeys(await waitForObjectStorageObjects(prefix));
+    assertEqual(JSON.stringify(after), JSON.stringify(before), "Rescanning known changes altered the remote Journals.");
+    console.log(`Both Journal rescans completed. The ${before.length} existing Journal key(s) were unchanged.`);
+}
+
 async function main(): Promise<void> {
     const binary = requireObsidianBinary();
     const cli = discoverObsidianCli();
@@ -138,10 +191,11 @@ async function main(): Promise<void> {
                     ...objectStorage,
                     bucketPrefix,
                 },
-                { pathNormalizationVersion: unicodePaths ? 1 : 0 }
+                { pathNormalizationVersion: unicodePaths ? 1 : 0, isConfigured: false }
             ),
             localStorageEntries: createE2eObsidianDeviceLocalState(vault.name),
         });
+        await initialiseTemporaryDatabase(cli.binary, session.cliEnv, vault.name);
         await waitForLiveSyncCoreReady(cli.binary, session.cliEnv);
 
         const configured = await configureObjectStorage(
@@ -170,6 +224,9 @@ async function main(): Promise<void> {
         assertEqual(configured.bucketPrefix, bucketPrefix, "Configured Object Storage bucket prefix did not match.");
         assertEqual(configured.liveSync, false, "LiveSync should remain disabled during this one-shot workflow.");
 
+        if (process.argv.includes("--check-prefix")) {
+            await checkBucketPrefixDecisions(session.remoteDebuggingPort, bucketPrefix);
+        }
         await prepareRemote(cli.binary, session.cliEnv);
         const activityBeforeUpload = await waitForRemoteActivityState(
             session.remoteDebuggingPort,
@@ -208,6 +265,9 @@ async function main(): Promise<void> {
         );
 
         const keys = await waitForObjectStorageObjects(bucketPrefix);
+        if (process.argv.includes("--check-rescans")) {
+            await checkJournalRescans(session, bucketPrefix, keys);
+        }
         if (useIndependentIds) {
             const milestone = await readObjectStorageJson<{ encrypted_id_derivation_proof?: string }>(
                 objectStorage,

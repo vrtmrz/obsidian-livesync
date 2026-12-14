@@ -29,6 +29,7 @@ import {
 } from "@vrtmrz/livesync-commonlib/replication";
 import { withOwnedRemoteResource } from "@/common/core/replication/ownedRemoteResource";
 import { runJournalSkipCommand } from "./journalSkip";
+import { runJournalMaintenanceCommand } from "./journalMaintenance";
 import { runInfoCommand } from "./info";
 import { runResolveCommand } from "./resolve";
 import {
@@ -210,6 +211,18 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
                 core.services.replication.replicateUserInitiated(replicationOptions),
             currentSettings: () => core.services.setting.currentSettings(),
         });
+    }
+
+    const journalMaintenanceCommand = options.command;
+    if (journalMaintenanceCommand === "journal-rescan" || journalMaintenanceCommand === "journal-reset") {
+        return await runJournalMaintenanceCommand(
+            { command: journalMaintenanceCommand, commandArgs: options.commandArgs },
+            {
+                standardIo,
+                getActiveReplicator: () => core.services.replicator.getActiveReplicator(),
+                currentSettings: () => core.services.setting.currentSettings(),
+            }
+        );
     }
 
     if (options.command === "p2p-peers") {

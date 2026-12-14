@@ -6,7 +6,10 @@ import { FlagFilesHumanReadable, FlagFilesOriginal } from "@vrtmrz/livesync-comm
 import { fireAndForget } from "@vrtmrz/livesync-commonlib/compat/common/utils";
 import { LiveSyncCouchDBReplicator } from "@vrtmrz/livesync-commonlib/compat/replication/couchdb/LiveSyncReplicator";
 import { isLiveSyncJournalReplicator } from "@vrtmrz/livesync-commonlib/compat/replication/journal/LiveSyncJournalReplicator";
-import type { StoppedJournal } from "@vrtmrz/livesync-commonlib/compat/replication/journal/JournalSyncTypes";
+import type {
+    JournalHistoryScope,
+    StoppedJournal,
+} from "@vrtmrz/livesync-commonlib/compat/replication/journal/JournalSyncTypes";
 import { LiveSyncSetting as Setting } from "./LiveSyncSetting.ts";
 import type { ObsidianLiveSyncSettingTab } from "./ObsidianLiveSyncSettingTab";
 import { enableOnly, visibleOnly, type PageFunctions } from "./SettingPane";
@@ -18,6 +21,97 @@ export function paneMaintenance(
 ): void {
     const isRemoteLockedAndDeviceNotAccepted = () => !!this.core?.replicator?.remoteLockedAndDeviceNotAccepted;
     const isRemoteLocked = () => !!this.core?.replicator?.remoteLocked;
+    const isJournalTransferActive = () => {
+        const replicator = this.core?.replicator;
+        return isLiveSyncJournalReplicator(replicator) && replicator.isJournalTransferActive();
+    };
+    const reportJournalOperationBusy = () =>
+        Logger($msg("Another Journal operation is already in progress. Try again when it finishes."), LOG_LEVEL_NOTICE);
+    const reportJournalReplicatorUnavailable = () =>
+        Logger(
+            $msg(
+                "Object Storage Journal replication is not available. Retry this action when the connection is ready."
+            ),
+            LOG_LEVEL_NOTICE
+        );
+    const journalTransferUpdate = enableOnly(() => !isJournalTransferActive());
+    const resetJournalHistory = async (scope: JournalHistoryScope) => {
+        const core = this.core;
+        const replicator = core?.replicator;
+        if (!core || !isLiveSyncJournalReplicator(replicator)) {
+            reportJournalReplicatorUnavailable();
+            return;
+        }
+        const result = await replicator.resetJournalHistory(core.settings, scope);
+        if (result === "busy") {
+            reportJournalOperationBusy();
+            return;
+        }
+        if (result !== "completed") {
+            Logger($msg("Could not clear the local Journal history. Check the log and try again."), LOG_LEVEL_NOTICE);
+            return;
+        }
+        const messages = {
+            send: "Journal sent history has been cleared.",
+            receive: "Journal received history has been cleared.",
+            both: "Journal exchange history has been cleared.",
+        };
+        Logger(messages[scope], LOG_LEVEL_NOTICE);
+    };
+    const wipeRemoteBucket = async () => {
+        const replicator = this.core?.replicator;
+        if (!isLiveSyncJournalReplicator(replicator)) {
+            reportJournalReplicatorUnavailable();
+            return;
+        }
+        const admitted = await replicator.runJournalMaintenance(async () => {
+            const reset = await this.resetRemoteBucket();
+            Logger(
+                reset
+                    ? "Deleted all data on remote server"
+                    : "Fresh Start Wipe did not complete. Keep all synchronising devices stopped and run it again.",
+                LOG_LEVEL_NOTICE
+            );
+        });
+        if (!admitted) reportJournalOperationBusy();
+    };
+    const runJournalRescan = async (direction: "send" | "receive") => {
+        const core = this.core;
+        const replicator = core?.replicator;
+        if (!core || !isLiveSyncJournalReplicator(replicator)) {
+            reportJournalReplicatorUnavailable();
+            return;
+        }
+        if (replicator.isJournalTransferActive()) {
+            reportJournalOperationBusy();
+            return;
+        }
+
+        const result = await replicator.rescanJournal(core.settings, direction, true);
+        if (result === "busy") {
+            reportJournalOperationBusy();
+            return;
+        }
+
+        const messages = {
+            send: {
+                completed: $msg("The local Journal rescan and send completed."),
+                stopped: $msg("The local Journal rescan and send stopped before completion. Run it again when ready."),
+                failed: $msg("The local Journal rescan and send failed. Check the log for details before retrying."),
+            },
+            receive: {
+                completed: $msg("The remote Journal listing and receive completed."),
+                stopped: $msg(
+                    "The remote Journal listing and receive stopped before completion. Run it again when ready."
+                ),
+                failed: $msg(
+                    "The remote Journal listing and receive failed. Check the log for details before retrying."
+                ),
+            },
+        };
+        const message = messages[direction][result];
+        Logger(message, LOG_LEVEL_NOTICE);
+    };
     // if (this.plugin?.replicator?.remoteLockedAndDeviceNotAccepted) {
     this.createEl(
         paneEl,
@@ -136,6 +230,38 @@ export function paneMaintenance(
 
     void addPanel(paneEl, $msg("Syncing"), () => {}, this.onlyOnCouchDBOrMinIO).then((paneEl) => {
         new Setting(paneEl)
+            .setName($msg("Rescan local changes and send"))
+            .setDesc(
+                $msg(
+                    "Object Storage only. Runs a normal receive first. If the receive does not complete, the local scan does not start. It then scans local changes from the beginning and sends only unknown changes. The full local scan may take time; Journal history is retained."
+                )
+            )
+            .addButton((button) =>
+                button
+                    .setButtonText($msg("Rescan and send"))
+                    .setDisabled(false)
+                    .onClick(() => runJournalRescan("send"))
+            )
+            .addOnUpdate(this.onlyOnMinIO)
+            .addOnUpdate(journalTransferUpdate);
+
+        new Setting(paneEl)
+            .setName($msg("Rescan remote Journals and receive"))
+            .setDesc(
+                $msg(
+                    "Object Storage only. Lists Journals from the beginning and receives only those this device has not processed. The full remote listing may take time. This action does not send local changes, and processed history is retained."
+                )
+            )
+            .addButton((button) =>
+                button
+                    .setButtonText($msg("Receive Journals"))
+                    .setDisabled(false)
+                    .onClick(() => runJournalRescan("receive"))
+            )
+            .addOnUpdate(this.onlyOnMinIO)
+            .addOnUpdate(journalTransferUpdate);
+
+        new Setting(paneEl)
             .setName($msg("Resend"))
             .setDesc($msg("Resend all chunks to the remote."))
             .addButton((button) =>
@@ -235,16 +361,10 @@ export function paneMaintenance(
                 setButtonDestructiveState(button)
                     .setButtonText($msg("Reset received"))
                     .setDisabled(false)
-                    .onClick(async () => {
-                        await this.getMinioJournalSyncClient().updateCheckPointInfo((info) => ({
-                            ...info,
-                            receivedFiles: new Set(),
-                            knownIDs: new Set(),
-                        }));
-                        Logger(`Journal received history has been cleared.`, LOG_LEVEL_NOTICE);
-                    })
+                    .onClick(() => resetJournalHistory("receive"))
             )
-            .addOnUpdate(this.onlyOnMinIO);
+            .addOnUpdate(this.onlyOnMinIO)
+            .addOnUpdate(journalTransferUpdate);
 
         new Setting(paneEl)
             .setName($msg("Reset journal sent history"))
@@ -257,17 +377,10 @@ export function paneMaintenance(
                 setButtonDestructiveState(button)
                     .setButtonText($msg("Reset sent history"))
                     .setDisabled(false)
-                    .onClick(async () => {
-                        await this.getMinioJournalSyncClient().updateCheckPointInfo((info) => ({
-                            ...info,
-                            lastLocalSeq: 0,
-                            sentIDs: new Set(),
-                            sentFiles: new Set(),
-                        }));
-                        Logger(`Journal sent history has been cleared.`, LOG_LEVEL_NOTICE);
-                    })
+                    .onClick(() => resetJournalHistory("send"))
             )
-            .addOnUpdate(this.onlyOnMinIO);
+            .addOnUpdate(this.onlyOnMinIO)
+            .addOnUpdate(journalTransferUpdate);
     });
     void addPanel(paneEl, $msg("Garbage Collection V3 (Beta)"), (e) => e, this.onlyOnCouchDB).then((paneEl) => {
         new Setting(paneEl)
@@ -416,12 +529,10 @@ export function paneMaintenance(
                     setButtonDestructiveState(button)
                         .setButtonText($msg("Reset all"))
                         .setDisabled(false)
-                        .onClick(async () => {
-                            await this.getMinioJournalSyncClient().resetCheckpointInfo();
-                            Logger(`Journal exchange history has been cleared.`, LOG_LEVEL_NOTICE);
-                        })
+                        .onClick(() => resetJournalHistory("both"))
                 )
-                .addOnUpdate(this.onlyOnMinIO);
+                .addOnUpdate(this.onlyOnMinIO)
+                .addOnUpdate(journalTransferUpdate);
 
             new Setting(paneEl)
                 .setName($msg("Purge all journal counter"))
@@ -444,25 +555,10 @@ export function paneMaintenance(
                     setButtonDestructiveState(button)
                         .setButtonText($msg("Delete"))
                         .setDisabled(false)
-                        .onClick(async () => {
-                            await this.getMinioJournalSyncClient().updateCheckPointInfo((info) => ({
-                                ...info,
-                                receivedFiles: new Set(),
-                                knownIDs: new Set(),
-                                lastLocalSeq: 0,
-                                sentIDs: new Set(),
-                                sentFiles: new Set(),
-                            }));
-                            const reset = await this.resetRemoteBucket();
-                            Logger(
-                                reset
-                                    ? `Deleted all data on remote server`
-                                    : `Fresh Start Wipe did not complete. Keep all synchronising devices stopped and run it again.`,
-                                LOG_LEVEL_NOTICE
-                            );
-                        })
+                        .onClick(wipeRemoteBucket)
                 )
-                .addOnUpdate(this.onlyOnMinIO);
+                .addOnUpdate(this.onlyOnMinIO)
+                .addOnUpdate(journalTransferUpdate);
         }
     );
 

@@ -49,6 +49,19 @@ Do not switch to P2P or reset the database as the first response. Check:
 
 If the remote is healthy but one device's local database is not, use [Reset Synchronisation on This Device](recovery.md#reset-synchronisation-on-this-device) only after backing up unsynchronised local files.
 
+## An Object Storage change is missing after synchronisation
+
+An interrupted upload in an earlier version could leave changes on the
+sending device. With that device's original local database, open
+**Maintenance → Syncing → [Rescan local changes and send](settings.md#rescan-local-changes-and-send)**.
+The scan can send changes still held there, including new edits.
+
+If the change reached the bucket but another device missed it, use
+**[Rescan remote Journals and receive](settings.md#rescan-remote-journals-and-receive)**
+on that device. This checks older keys outside the usual one-hour overlap.
+Both actions keep transfer history. Check the affected file contents and
+history on the receiving device before replacing any local copy.
+
 ## Object Storage stops at a Journal receive failure
 
 The receiver stops when a Journal cannot be processed or its records cannot be

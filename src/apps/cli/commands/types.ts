@@ -4,6 +4,10 @@ import type { NodeServiceContext } from "@/apps/cli/services/NodeServiceContext"
 import type { UseP2PReplicatorResult } from "@vrtmrz/livesync-commonlib/p2p";
 import type { ReplicationSchedulingControl } from "@/serviceFeatures/replicationScheduling";
 import type { StartupScanPolicy } from "@vrtmrz/livesync-commonlib/compat/services/base/ControlService";
+import type {
+    JournalHistoryScope,
+    JournalRescanDirection,
+} from "@vrtmrz/livesync-commonlib/compat/replication/journal/JournalSyncTypes";
 
 /** Scan and snapshot handling chosen by the CLI command. */
 export type CLIStartupDatabaseOptions = Pick<StartupScanPolicy, "ignoreSuspending" | "continueOnFileFailure"> & {
@@ -19,11 +23,37 @@ export interface CLIVaultSyncMode {
 }
 
 export type FetchCommand = "fetch" | "fetch-fast";
+export type JournalMaintenanceCommand = "journal-rescan" | "journal-reset";
+
+type JournalMaintenanceRequest =
+    | { command: "journal-rescan"; direction: JournalRescanDirection }
+    | { command: "journal-reset"; scope: JournalHistoryScope };
+
+export function getJournalMaintenanceArgumentUsage(command: JournalMaintenanceCommand): string {
+    return command === "journal-rescan" ? "<send|receive>" : "<send|receive|both>";
+}
+
+/** Parse the one required direction or scope shared by CLI argument and handler validation. */
+export function parseJournalMaintenanceRequest(
+    command: JournalMaintenanceCommand,
+    commandArgs: readonly string[]
+): JournalMaintenanceRequest | undefined {
+    if (commandArgs.length !== 1) return undefined;
+    const [value] = commandArgs;
+    if (command === "journal-rescan") {
+        return value === "send" || value === "receive" ? { command, direction: value } : undefined;
+    }
+    if (value === "send" || value === "receive" || value === "both") {
+        return { command, scope: value };
+    }
+    return undefined;
+}
 
 export type CLICommand =
     | "daemon"
     | "sync"
     | "journal-skip"
+    | JournalMaintenanceCommand
     | "p2p-peers"
     | "p2p-sync"
     | "p2p-host"
@@ -113,6 +143,8 @@ export const VALID_COMMANDS = new Set([
     "daemon",
     "sync",
     "journal-skip",
+    "journal-rescan",
+    "journal-reset",
     "p2p-peers",
     "p2p-sync",
     "p2p-host",

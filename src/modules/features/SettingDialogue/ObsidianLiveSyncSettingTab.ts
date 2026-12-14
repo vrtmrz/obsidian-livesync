@@ -1376,7 +1376,7 @@ export class ObsidianLiveSyncSettingTab extends PluginSettingTab {
     async resetRemoteBucket(): Promise<boolean> {
         const minioJournal = this.getMinioJournalSyncClient();
         try {
-            return await minioJournal.resetBucket();
+            return await minioJournal.resetBucket({ clearLocalHistoryFirst: true });
         } finally {
             minioJournal.dispose();
         }

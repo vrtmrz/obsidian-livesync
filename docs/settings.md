@@ -413,7 +413,16 @@ This option is labeled **Use internal API** in the setup dialogue. Enable this i
 
 Setting key: bucketPrefix
 
-This option is labeled **Folder Prefix** in the setup dialogue. Effectively a directory. Should end with `/`. e.g., `vault-name/`. Leave blank to store data at the root of the bucket.
+The setup dialogue calls this **Folder Prefix**. Leave it blank to use the
+bucket root, or use a separate prefix ending in `/` for each Vault, such as
+`notes/`. Object Storage matches the beginning of a key. For example,
+`notes` also matches keys under `notes-old/`.
+
+When a new or changed connection uses a non-empty prefix without a trailing
+slash, you can add the slash, keep the prefix as typed, or cancel to edit it
+before testing or accepting the settings. An unchanged saved connection keeps
+its prefix. Adding a slash to an existing prefix changes which keys the
+plug-in uses. It does not move the objects already stored in the bucket.
 
 #### Enable forcePathStyle
 
@@ -1329,6 +1338,26 @@ Disables all synchronisation and restart.
 #### Resend
 
 Explicitly resend all locally available chunks to the remote. This is a recovery and maintenance operation; ordinary replication does not pre-send every chunk.
+
+#### Rescan local changes and send
+
+Object Storage only. Use this on the device where a change was made if it may
+have been missed during an earlier upload. The plug-in first receives remote
+changes as usual. If receipt succeeds, it checks local changes from the
+beginning and uploads revisions and Chunks that this device has neither sent
+nor received. This can also send new local changes.
+
+#### Rescan remote Journals and receive
+
+Object Storage only. Use this on a device missing changes that have already
+reached the bucket. The plug-in lists all retained Journals and receives
+unprocessed ones. It sends no local changes and leaves explicitly skipped
+Journals alone.
+
+Both scans keep transfer history and can take time on a large database or
+bucket. If interrupted, the next sync can continue the work. A scan cannot
+restore content that is no longer available or detect a missing object that
+was previously recorded as sent.
 
 #### Skip stopped Journal and resume
 
