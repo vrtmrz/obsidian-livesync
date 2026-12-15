@@ -285,6 +285,9 @@ export const liveSyncProvisionalEnglishMessages = {
         "Could not read the remote's synchronisation settings. Retry, or continue the overwrite with this device's settings. A working connection is still required.",
     "Skips checking and applying synchronisation settings from the remote.":
         "Skips checking and applying synchronisation settings from the remote.",
+    "Connect without CouchDB credentials?": "Connect without CouchDB credentials?",
+    "Both fields are blank. Try connecting without a CouchDB username and password? Any custom headers will still be sent.":
+        "Both fields are blank. Try connecting without a CouchDB username and password? Any custom headers will still be sent.",
     "Change CouchDB server setting": "Change CouchDB server setting",
     "Change CouchDB server setting '${SETTING}' to '${VALUE}'?":
         "Change CouchDB server setting '${SETTING}' to '${VALUE}'?",

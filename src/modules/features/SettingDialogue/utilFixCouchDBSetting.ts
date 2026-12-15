@@ -90,12 +90,10 @@ export const checkConfig = async (
         addResult($msg("obsidianLiveSyncSettingTab.serverVersion", { info: serverBanner }));
         const versionMatch = serverBanner.match(/CouchDB(\/([0-9.]+))?/);
         const versionStr = versionMatch ? versionMatch[2] : "0.0.0";
-        // Admin check
-        //  for database creation and deletion
-        if (!(editingSettings.couchDB_USER in responseConfig.admins)) {
-            addResult($msg("obsidianLiveSyncSettingTab.warnNoAdmin"));
-        } else {
-            addResult($msg("obsidianLiveSyncSettingTab.okAdminPrivileges"));
+        // Proxy authentication does not identify the effective user in the local settings.
+        if (credential.type !== "none") {
+            const isAdmin = editingSettings.couchDB_USER in responseConfig.admins;
+            addResult(isAdmin ? $msg("obsidianLiveSyncSettingTab.okAdminPrivileges") : $msg("obsidianLiveSyncSettingTab.warnNoAdmin"));
         }
         if (isCouchDBVersionAtLeast(versionStr, "3.2.0")) {
             // HTTP user-authorization check
