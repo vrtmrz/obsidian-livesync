@@ -1005,3 +1005,542 @@ export const liveSyncProvisionalJapaneseMessages: Partial<Record<LiveSyncProvisi
     "To stop the countdown, tap anywhere on the dialogue":
         "カウントダウンを停止するには、ダイアログの任意の場所をタップしてください",
 };
+
+export const liveSyncProvisionalChineseMessages: Record<LiveSyncProvisionalMessageKey, string> = {
+    "Review files which could not be reflected": "审查未能写入库的文件",
+    "Review files which could not be reflected into the Vault after synchronisation.": "审查同步后未能写入库的文件。",
+    "Review files": "审查文件",
+    Waiting: "等待中",
+    "Needs review": "待审查",
+    "Retry running": "正在重试",
+    "The network was offline when the file content was needed.": "需要读取文件内容时，网络处于离线状态。",
+    "A network error prevented the file content from being retrieved.": "网络错误导致无法获取文件内容。",
+    "Required file content was not found on the server.": "在服务器上找不到所需的文件内容。",
+    "The retrieved file content could not be validated.": "无法验证已获取的文件内容。",
+    "The content request was cancelled.": "已取消内容请求。",
+    "The file content could not be retrieved.": "无法获取文件内容。",
+    "The server did not authorise the content request.": "服务器未授权此次内容请求。",
+    "Connection settings or compatibility checks prevented the content request.":
+        "连接设置或兼容性检查阻止了内容请求。",
+    "The previous retry was interrupted. Review the file before retrying.": "上次重试被中断。请先审查文件，再重试。",
+    "The pending recovery state could not be saved. The automatic retry was not started.":
+        "无法保存待恢复状态，未启动自动重试。",
+    "Reflection could not be confirmed after the retry.": "重试后无法确认文件是否已写入库。",
+    "Reason unavailable": "原因未知",
+    "Some files could not be reflected in the Vault. Review the affected files.":
+        "部分文件未能写入库。请审查受影响的文件。",
+    "There are no files waiting for reflection review.": "没有待审查的文件。",
+    "Back to file list": "返回文件列表",
+    "Retry this file": "重试此文件",
+    "Choose a file to review. Each entry shows its state and reason.": "选择要审查的文件。每项均显示状态和原因。",
+    "Review file": "审查文件",
+    "The retry could not be started. Try again later.": "无法启动重试，请稍后再试。",
+    "A local database operation failed while the file was being reflected.": "将文件写入库时，本地数据库操作失败。",
+    "Required file content could not be retrieved from the remote while the file was being reflected.":
+        "将文件写入库时，无法从远端获取所需的文件内容。",
+    "The local database connection was unavailable when the file was being reflected.":
+        "将文件写入库时，本地数据库连接不可用。",
+    "Diagnostic summary": "诊断摘要",
+    "Open log": "打开日志",
+    "Detailed P2P diagnostics and Log Pane output are enabled": "已启用详细 P2P 诊断和日志面板输出",
+    "Enable detailed P2P diagnostics and Log Pane output": "启用详细 P2P 诊断和日志面板输出",
+    "Enable SyncGuard": "启用 SyncGuard",
+    "Enable device-local SyncGuard protection during synchronisation.": "启用同步期间的本设备 SyncGuard 保护。",
+    "Apply and restart": "应用并重启",
+    "Could not save the Database suffix. Check the log for details, then try again.":
+        "无法保存数据库后缀。请查看日志后重试。",
+    "SyncGuard minimum files": "SyncGuard 最少文件数",
+    "Minimum number of Vault files required for SyncGuard protection to apply.":
+        "启用 SyncGuard 保护所需的最少库文件数。",
+    "Skip stopped Journal and resume": "跳过卡住的日志包并继续",
+    "Object Storage only. Confirm to skip the currently stopped Journal and resume replication. The confirmation names the exact Journal key and failure stage. Skipping may leave content or history missing; the next Journal failure still stops replication.":
+        "仅适用于对象存储。确认后会跳过当前卡住的日志包，继续复制。确认窗口会显示确切的日志包键和失败阶段。跳过后可能缺少内容或历史记录。遇到下一次日志包故障时，复制仍会停止。",
+    "Skip and resume": "跳过并继续",
+    "No stopped Journal is available. Retry replication to identify the stopped Journal.":
+        "没有可跳过的日志包。请重试复制以确定卡住的日志包。",
+    "Skip stopped Journal '${KEY}' at failure stage '${STAGE}' and resume replication? This may leave content or history missing.":
+        "要跳过在「${STAGE}」阶段失败的日志包「${KEY}」并继续复制吗？此操作可能导致内容或历史记录缺失。",
+    "The active replicator changed. Retry replication to identify the stopped Journal.":
+        "当前复制器已更换。请重试复制以确定卡住的日志包。",
+    "Journal receipt did not complete after this action. Check the current failure before retrying.":
+        "执行此操作后，日志包仍未接收完毕。重试前请检查当前的故障。",
+    "File identity": "文件标识",
+    "Version 0 preserves legacy path identity; version 1 uses Unicode NFC. Physical file names stay unchanged. Update every device and stop synchronisation, then Rebuild from a complete authoritative Vault and Fetch on the other devices. With P2P, Rebuild prepares only the source device's local database. Resolve colliding file names first.":
+        "版本 0 保留旧的路径标识规则，版本 1 使用 Unicode NFC。实际文件名保持不变。请更新所有设备并停止同步，从拥有完整且可信文件的库执行重建，再在其他设备上执行拉取。使用 P2P 时，重建只会准备源设备的本地数据库。请先处理重名冲突。",
+    "Synchronisation protection": "同步保护",
+    "Synchronising your Vault": "正在同步你的库",
+    "Receiving changes from the server…": "正在从服务器接收变更…",
+    "Applying received changes to local notes…": "正在将收到的变更写入本地笔记…",
+    "Synchronisation was interrupted. You can continue locally, but some notes may be out of date.":
+        "同步已中断。你可以继续在本地使用，但部分笔记可能不是最新版本。",
+    "At least ${COUNT} changed files received": "已收到至少 ${COUNT} 个文件的变更",
+    "Continue without waiting": "跳过等待并继续",
+    "Hidden File Sync is disabled on this device. Enable it in Sync Settings before using Automatic or initialising hidden files.":
+        "本设备已禁用隐藏文件同步。使用「自动」模式或初始化隐藏文件前，请在同步设置中启用它。",
+    "Hidden File Sync initialisation was not started.": "未启动隐藏文件同步的初始化。",
+    "Some files in this Automatic item are excluded by Hidden File Sync's target or ignore patterns and will not be synchronised automatically.":
+        "此「自动」项目中的部分文件被隐藏文件同步的目标或忽略规则排除，因此不会自动同步。",
+    "(RegExp) Limit normal files to matching paths. Leave empty to allow all normal file paths. Hidden File Sync uses its own target patterns.":
+        "（正则表达式）仅同步路径匹配的普通文件。留空则允许所有普通文件路径。隐藏文件同步使用独立的目标规则。",
+    "(RegExp) Skip changes to matching normal and hidden files, locally and remotely.":
+        "（正则表达式）跳过本地和远端上路径匹配的普通文件与隐藏文件的变更。",
+    "Mute version notices": "静音版本提示",
+    "Unmute version notices": "取消版本提示静音",
+    "Forget device record…": "移除设备记录…",
+    "Forget device record": "移除设备记录",
+    "Version notice choices are saved only for this Vault on this device. Compatibility checks remain enabled.":
+        "版本提示偏好仅保存在本设备的此库中。兼容性检查仍会运行。",
+    "The notification preference could not be saved. Try again.": "无法保存通知偏好，请重试。",
+    "Unknown platform": "未知平台",
+    "This removes only this device's record from the remote.": "此操作只会移除此设备在远端的记录。",
+    "This remote is unlocked. A device that returns can register again.": "此远端已解锁。设备重新连接时可以再次登记。",
+    "This remote is locked. Use the existing recovery process for devices that need to join again.":
+        "此远端已锁定。需要重新加入的设备须走现有的恢复流程。",
+    "This remote is locked. If the device returns, use the existing recovery process to join it again.":
+        "此远端已锁定。如设备重新连接，请按现有恢复流程重新加入。",
+    "This remote does not support conditional updates, so the device record could not be removed.":
+        "此远端不支持条件更新，因此无法移除设备记录。",
+    "This remote does not currently have a record of joined devices.": "此远端目前没有已加入设备的记录。",
+    "This list shows device information recorded by the remote. It does not show whether a device is online now.":
+        "本列表显示远端记录的设备信息。设备当前是否在线无法从此列表判断。",
+    "This device has been locked out. Use the existing recovery process to join again.":
+        "此设备已被锁定，无法访问远端。请按现有恢复流程重新加入。",
+    "This device": "本设备",
+    "This remote has been cleaned. Use the existing recovery process to join devices again as needed.":
+        "此远端已清理。如需重新加入设备，请按现有恢复流程操作。",
+    "The device record was forgotten.": "已移除设备记录。",
+    "The device record was already absent.": "该设备记录已不存在。",
+    "The device list changed while you were trying to forget this device. Refresh the list before trying again.":
+        "尝试移除该设备期间，设备列表发生了变更。请刷新列表后重试。",
+    "The device information could not be loaded. Close this dialogue and open Joined devices again if the remote configuration has changed.":
+        "无法加载设备信息。如果远端配置已变更，请关闭此窗口并重新打开「已加入的设备」。",
+    "Review device records for the active CouchDB or Object Storage connection.":
+        "查看当前 CouchDB 或对象存储连接所记录的设备。",
+    Refresh: "刷新",
+    "Plug-in version": "插件版本",
+    Platform: "平台",
+    "Older Self-hosted LiveSync versions detected: ${versions}.":
+        "检测到较旧的 Self-hosted LiveSync 版本：${versions}。",
+    "Newer Self-hosted LiveSync versions detected: ${versions}.":
+        "检测到较新的 Self-hosted LiveSync 版本：${versions}。",
+    "Reviewing and aligning Self-hosted LiveSync versions across devices is recommended.":
+        "建议检查各设备的 Self-hosted LiveSync 版本并统一。",
+    Open: "打开",
+    "Not recorded": "未记录",
+    "Not accepted": "未接受",
+    "No joined devices are recorded on this remote.": "此远端没有已加入设备的记录。",
+    "Locked out": "已被锁定，无法访问",
+    "Loading joined devices…": "正在加载已加入的设备…",
+    "Last recorded": "最后记录时间",
+    "Joined devices could not be updated. Refresh the list and try again. If the remote configuration has changed, close this dialogue and open Joined devices again.":
+        "无法更新已加入的设备。请刷新列表后重试。如果远端配置已变更，请关闭此窗口并重新打开。",
+    "Joined devices are available after database startup with an active CouchDB or Object Storage connection.":
+        "本地数据库启动后，且有活动的 CouchDB 或对象存储连接时，才能查看已加入的设备。",
+    "Joined devices": "已加入的设备",
+    "Review devices": "审查设备",
+    "Synchronisation between different plug-in versions is generally safe unless the connection is explicitly blocked. However, it may be less efficient or use more storage, and P2P synchronisation may be unavailable.":
+        "只要连接未被明确阻止，不同插件版本通常可以安全同步，但效率可能下降、存储用量可能增加，P2P 同步也可能不可用。",
+    "Forgetting…": "正在移除…",
+    "Forgetting the record does not delete Vault files or revoke credentials.": "移除记录不会删除库文件或撤销凭据。",
+    "Forget this device record?": "要移除此设备的记录吗？",
+    "Forget device": "移除设备",
+    Close: "关闭",
+    Cancel: "取消",
+    "App version": "应用版本",
+    Accepted: "已接受",
+    "Preparing follow-up report…": "正在生成后续报告…",
+    "Cancelling local search. Checked ${COUNT} entries.": "正在取消本地搜索。已检查 ${COUNT} 项。",
+    "Search current Vault paths and current local Metadata only. Older history and remote-only files are not searched.":
+        "仅搜索当前库路径和当前本地元数据。不会搜索较早的历史记录或仅存在于远端的文件。",
+    "The lookup does not read file contents or contact a remote database. Follow-up reports include current conflicts and merge bases.":
+        "查找过程不会读取文件内容，也不会访问远端数据库。后续报告包含当前冲突和合并基准。",
+    "Local file diagnostic report": "本地文件诊断报告",
+    "Checked ${COUNT} local entries.": "已检查 ${COUNT} 个本地条目。",
+    "Enter a valid report path pseudonym.": "请输入有效的报告路径化名。",
+    "Search cancelled. Matches found so far are shown.": "已取消搜索。当前显示已找到的匹配项。",
+    "No matches were found in current Vault paths or current local Metadata. Older history and remote-only files are not searched.":
+        "当前库路径和本地元数据中没有匹配项。未搜索较早的历史记录或仅存在于远端的文件。",
+    "Found ${COUNT} local matches.": "找到 ${COUNT} 个本地匹配项。",
+    "The local search could not finish.": "本地搜索未能完成。",
+    "The file could not be opened.": "无法打开文件。",
+    "The follow-up report could not be prepared.": "无法生成后续报告。",
+    "Report path pseudonym": "报告中的路径化名",
+    Source: "来源",
+    Metadata: "元数据",
+    Vault: "库",
+    "Metadata document ID": "元数据文档 ID",
+    "No current Metadata document": "当前没有元数据文档",
+    "Current Vault file": "当前库文件",
+    Present: "存在",
+    Missing: "缺失",
+    "Open file": "打开文件",
+    "Prepare follow-up report": "生成后续报告",
+    "This report uses pseudonyms. Review its coverage before sharing.": "此报告使用化名。分享前请检查报告覆盖的范围。",
+    "Back to matches": "返回匹配项",
+    "Reading revisions": "正在读取修订版本",
+    "Calculating database usage": "正在计算数据库用量",
+    "Discovering revisions": "正在查找修订版本",
+    "Find a file from a report pseudonym": "按报告中的化名查找文件",
+    "Find matching paths in this Vault and local Metadata, then prepare a follow-up report using the same pseudonyms.":
+        "在此库和本地元数据中查找匹配的路径，然后使用相同的化名生成后续报告。",
+    "Find file": "查找文件",
+    "⚠️ Initialise or overwrite the remote": "⚠️ 初始化或覆盖远端",
+    "🔗 Join this device": "🔗 加入此设备",
+    "⚙️ Apply settings only (advanced)": "⚙️ 仅应用设置（高级）",
+    "Configure TURN when a direct connection cannot be established or when you select TURN relay only.":
+        "无法建立直连或选择了「仅使用 TURN 中继」时，请配置 TURN。",
+    "TURN configuration": "TURN 配置",
+    Manual: "手动",
+    "Managed (Cloudflare)": "托管（Cloudflare）",
+    "TURN Key ID": "TURN 密钥 ID",
+    "TURN Key API Token": "TURN 密钥 API 令牌",
+    "Unsupported TURN configuration": "不支持的 TURN 配置",
+    "The API token is saved with this profile and included in Setup URI and QR code sharing. Temporary TURN credentials are kept in memory only.":
+        "API 令牌会随此配置保存，并随 Setup URI 和二维码分享。临时 TURN 凭据仅保存在内存中。",
+    "TURN relay only requires a TURN server or a configured credential source under Advanced Settings.":
+        "仅使用 TURN 中继需要在「高级设置」中配置 TURN 服务器或凭据来源。",
+    "TURN relay only requires TURN configuration. Connection path has been restored to Automatic.":
+        "仅使用 TURN 中继需要先配置 TURN。连接路径已恢复为「自动」。",
+    "Enter a TURN Key ID.": "请输入 TURN 密钥 ID。",
+    "TURN Key ID contains unsupported characters.": "TURN 密钥 ID 含有不支持的字符。",
+    "Enter a TURN Key API Token.": "请输入 TURN 密钥 API 令牌。",
+    "TURN Key API Token must use Bearer token syntax.": "TURN 密钥 API 令牌必须符合 Bearer 令牌格式。",
+    "The selected TURN configuration is not supported.": "不支持所选的 TURN 配置。",
+    "Setup Complete: Preparing to Fetch from Another Device": "设置完成：准备从其他设备获取数据",
+    "The P2P connection has been configured successfully. The initial synchronisation data must now be fetched from an online source device.":
+        "P2P 连接已配置完成。接下来需要从一台在线的源设备获取初始同步数据。",
+    "After restarting, select an online source device for the initial Fetch. The local LiveSync database on this device will be rebuilt from that source. Unsynchronised files in this Vault may conflict with the fetched data.":
+        "重启后，请选择一台在线设备作为首次获取数据的来源。本设备的 LiveSync 本地数据库将根据源设备的数据重建。库中尚未同步的文件可能与获取的数据冲突。",
+    "Restart this device, then choose the source device when P2P Rebuild opens.":
+        "请重启本设备，待 P2P 重建窗口打开后选择源设备。",
+    "Restart and Select Source Device": "重启并选择源设备",
+    "P2P Status pane": "P2P 状态面板",
+    "No central data-storage server is required, but a signalling relay is required for peer discovery. Both devices must be online at the same time. Vault data travels through the encrypted P2P connection, not through the signalling relay. Some features may be limited.":
+        "无需中央存储服务器。两台设备必须同时在线，并通过信令中继发现彼此。库数据通过加密的 P2P 连接传输，不经过信令中继。部分功能可能受限。",
+    "P2P requires no central data-storage server, but it still uses a signalling relay for peer discovery.":
+        "P2P 无需中央存储服务器，但仍需通过信令中继发现其他设备。",
+    "Signalling relay URLs": "信令中继地址",
+    "Peer discovery uses Nostr-compatible signalling relays.": "设备通过兼容 Nostr 的信令中继发现彼此。",
+    "Use the project's public signalling relay": "使用项目提供的公共信令中继",
+    "The project's public signalling relay is a best-effort convenience operated by the project author. It does not store Vault contents, but signalling metadata may be visible to the relay. Availability and log retention are not guaranteed. You can replace it with your own Nostr-compatible relay.":
+        "项目作者提供公共信令中继，方便设备建立连接。中继不存储库内容，但可能看到信令元数据。服务可用性和日志保留时间均无保证。你也可以改用自己的 Nostr 兼容中继。",
+    "Learn more about P2P connections": "了解 P2P 连接",
+    "Learn more about signalling and TURN": "了解信令和 TURN",
+    "WebRTC encrypts data between your devices, including when it passes through TURN. The TURN provider cannot read the transferred data. It can see network addresses and traffic volume.":
+        "WebRTC 会加密设备之间传输的数据，即使经过 TURN 中继也一样。TURN 服务提供方可以看到网络地址和流量大小，但无法读取传输的内容。",
+    "Connection compatibility": "连接兼容性",
+    "P2P message size": "P2P 消息大小",
+    Standard: "标准",
+    Reduced: "较小",
+    Conservative: "保守",
+    "Maximum compatibility": "最高兼容性",
+    "Smaller messages can improve compatibility on paths which fragment or drop larger WebRTC messages. This setting limits outgoing P2P messages, so use a compatible profile on each sending device when required.":
+        "在较大的 WebRTC 消息会被分片或丢弃的网络路径上，较小的消息可改善兼容性。此设置限制发出的 P2P 消息大小，请按需为每台发送设备选择兼容的配置。",
+    "Connection path": "连接路径",
+    "TURN relay only": "仅使用 TURN 中继",
+    "TURN relay only is available when at least one valid TURN server URL is configured under Advanced Settings.":
+        "在「高级设置」中配置至少一个有效的 TURN 服务器 URL 后，才能仅使用 TURN 中继。",
+    "TURN relay only requires at least one valid TURN server URL. Connection path has been restored to Automatic.":
+        "仅使用 TURN 中继需要至少一个有效的 TURN 服务器 URL。连接路径已恢复为「自动」。",
+    "Announce changes": "通告变更",
+    "Announce changes automatically after connecting": "连接后自动通告变更",
+    "When enabled, this device notifies connected peers after a local change. The notification contains no Vault data; a peer which follows this device then fetches the change through the encrypted P2P connection.":
+        "启用后，本设备会在本地发生变更时通知已连接的对等设备。通知不含库数据。关注本设备的对等设备随后会通过加密的 P2P 连接拉取变更。",
+    "Stop announcing changes": "停止通告变更",
+    "Start announcing changes": "开始通告变更",
+    "Follow changes": "关注变更",
+    "Stop following changes from this device": "取消关注此设备的变更",
+    "Follow changes from this device": "关注此设备的变更",
+    "Synchronise when this device connects": "在此设备连接时同步",
+    "Follow whenever this device connects": "每当此设备连接时关注变更",
+    "Include in the P2P synchronisation command": "纳入 P2P 同步命令",
+    "More actions for ${DEVICE}": "${DEVICE} 的更多操作",
+    "Use this device's settings": "使用本设备的设置",
+    Retry: "重试",
+    "No Synchronisation Settings Found": "未找到同步设置",
+    "The selected remote has no saved synchronisation settings. This is normal for a new remote. Use this device's settings, or cancel if you expected existing settings.":
+        "所选远端尚未保存同步设置。对于新建的远端，这是正常情况。你可以使用本设备的设置。如果你认为远端已有设置，请取消操作。",
+    "Could Not Read Synchronisation Settings": "无法读取同步设置",
+    "Could not read the remote's synchronisation settings. Check the connection and credentials, then retry.":
+        "无法读取远端的同步设置。请检查连接和凭据，然后重试。",
+    "Could not read the remote's synchronisation settings. Retry, or continue the overwrite with this device's settings. A working connection is still required.":
+        "无法读取远端的同步设置。你可以重试，也可以继续使用本设备的设置覆盖远端设置。覆盖操作仍需能正常连接远端。",
+    "Skips checking and applying synchronisation settings from the remote.": "跳过检查和应用远端同步设置的步骤。",
+    "Change CouchDB server setting": "更改 CouchDB 服务器设置",
+    "Change CouchDB server setting '${SETTING}' to '${VALUE}'?":
+        "要将 CouchDB 服务器设置「${SETTING}」改为「${VALUE}」吗？",
+    "This file has unresolved conflicts.": "此文件有尚未解决的冲突。",
+    "This file has ${COUNT} unresolved versions. They will be reviewed one pair at a time.":
+        "此文件有 ${COUNT} 个尚未解决的版本，将逐对审查。",
+    "Sync now": "立即同步",
+    "Apply pending changes now": "立即应用待处理变更",
+    "Copy database information for the active file": "复制当前文件的数据库信息",
+    "Copy database information for a file": "复制指定文件的数据库信息",
+    "Copy revision, conflict, and local chunk availability information, including document and chunk identifiers but not file contents.":
+        "复制修订、冲突和本地数据块可用性信息。包含文档及数据块标识符，省略文件内容。",
+    "Choose file": "选择文件",
+    "Choose a file to inspect": "选择要检查的文件",
+    "Database information for ${FILE}": "${FILE} 的数据库信息",
+    "All revisions and chunk availability below are a snapshot of this device's local database; the remote is not queried. Review the Vault-relative path, document identifier, content-derived chunk identifiers, and metadata before sharing this report. File contents are omitted.":
+        "以下修订和数据块可用性是本设备本地数据库的快照。此操作不会查询远端。分享前请检查库内相对路径、文档标识符、根据内容生成的数据块标识符以及元数据。报告不含文件内容。",
+    "📁 Vault: ${SIZE} B · ${TIME}": "📁 库：${SIZE} B · ${TIME}",
+    "📁 Vault: missing": "📁 库：缺失",
+    "🗄️ Local DB: missing": "🗄️ 本地数据库：缺失",
+    "Vault and database revision": "库文件与数据库修订版本",
+    "Vault file": "库文件",
+    "Database revision": "数据库修订版本",
+    "Vault file is newer": "库文件较新",
+    "Database revision is newer": "数据库修订版本较新",
+    "Within the two-second comparison window": "在两秒的比较窗口内",
+    "Timestamp comparison unavailable": "无法比较时间戳",
+    "${ROLE}: ${REVISION}": "${ROLE}：${REVISION}",
+    "Winner revision": "优胜修订版本",
+    "Conflict revision": "冲突修订版本",
+    "Unknown revision": "未知修订版本",
+    "🗑️ Logical deletion": "🗑️ 逻辑删除",
+    "Readable on this device; recorded size ${RECORDED}, decoded size ${ACTUAL}":
+        "本设备可读取。记录大小 ${RECORDED}，解码大小 ${ACTUAL}",
+    "🧩 Missing chunks: ${COUNT}": "🧩 缺失数据块：${COUNT}",
+    "📦 DB: recorded ${RECORDED} B · decoded ${DECODED} B · Δsize ${DIFFERENCE} B":
+        "📦 数据库：记录 ${RECORDED} B · 解码 ${DECODED} B · 大小差 ${DIFFERENCE} B",
+    "📦 DB: recorded ${RECORDED} B · decoded unavailable": "📦 数据库：记录 ${RECORDED} B · 解码大小未知",
+    "📁 Vault: ${VAULT} B · Δsize vs DB ${DIFFERENCE} B": "📁 库：${VAULT} B · 与数据库的大小差 ${DIFFERENCE} B",
+    "🕒 DB ${DATABASE_TIME} · Vault ${VAULT_TIME} · Δtime ${DIFFERENCE} ms (${RELATION})":
+        "🕒 数据库 ${DATABASE_TIME} · 库 ${VAULT_TIME} · 时间差 ${DIFFERENCE} ms（${RELATION}）",
+    "✅ Matches Vault": "✅ 与库文件一致",
+    "⚠️ Differs from Vault": "⚠️ 与库文件不同",
+    "✅ Vault matches winner": "✅ 库文件与优胜修订版本一致",
+    "⚠️ Conflicts: ${COUNT}": "⚠️ 冲突：${COUNT}",
+    "Compare with Vault": "与库文件比较",
+    "Apply this revision to Vault": "将此修订应用到库",
+    "Apply database revision ${REVISION} to ${FILE}? The current Vault file will be overwritten.":
+        "要将数据库修订 ${REVISION} 应用到 ${FILE} 吗？当前库文件会被覆盖。",
+    "Apply database revision to Vault": "将数据库修订应用到库",
+    "Mark this revision as the Vault version": "将此修订标记为库文件版本",
+    "Store Vault file as a child of this revision": "将库文件保存为此修订的子版本",
+    "Correct recorded file size": "更正记录的文件大小",
+    "Apply logical deletion to Vault": "将逻辑删除应用到库",
+    "Apply logical deletion ${REVISION} to ${FILE}? The current Vault file will be removed.":
+        "要将逻辑删除修订 ${REVISION} 应用到 ${FILE} 吗？当前库文件将被移除。",
+    "Retry reading revision": "重新读取修订版本",
+    "Discard this branch": "丢弃此分支",
+    "Discard branch": "丢弃分支",
+    "Discard database branch ${REVISION} of ${FILE}? This creates a logical deletion for that exact live branch. The current Vault file will not be changed.":
+        "要丢弃 ${FILE} 的数据库分支 ${REVISION} 吗？此操作会为该确切的现存分支创建逻辑删除记录。当前库文件保持不变。",
+    "Discard unreadable revision": "丢弃无法读取的修订",
+    "Discard database revision ${REVISION} of ${FILE}? This creates a logical deletion for that exact live revision. Missing content cannot be recovered by this action.":
+        "要丢弃 ${FILE} 的数据库修订 ${REVISION} 吗？此操作会为该确切的现存修订创建逻辑删除记录，无法由此恢复缺失的内容。",
+    "Revision metadata is unavailable on this device": "本设备上的修订元数据不可用",
+    "Shared ancestor ${REVISION} is not readable on this device. Automatic three-way merging may be unavailable, but the live revisions remain available for explicit review.":
+        "本设备无法读取共同祖先 ${REVISION}。自动三方合并可能不可用，但仍可手动审查现存的修订。",
+    "No shared ancestor is available for this conflict. The live revisions remain available for explicit review.":
+        "此冲突没有可用的共同祖先。仍可手动审查现存的修订。",
+    "More actions for revision ${REVISION}": "修订 ${REVISION} 的更多操作",
+    "More actions for ${FILE}": "${FILE} 的更多操作",
+    "Show revision history": "显示修订历史",
+    "Store Vault file as a new local database document": "将库文件保存为新的本地数据库文档",
+    "Copy database information": "复制数据库信息",
+    "Recreate chunks for current Vault files": "为当前库文件重新创建数据块",
+    "Recreate chunks from the files currently present in this Vault. This cannot reconstruct unavailable historical or conflict content.":
+        "根据当前库中存在的文件重新创建数据块。无法重建已不可用的历史内容或冲突内容。",
+    "Recreate current chunks": "重新创建当前数据块",
+    "Resolve every conflict by modification time? This logically deletes every version except the newest one and cannot recover content which is already unavailable.":
+        "要按修改时间解决所有冲突吗？这会逻辑删除除最新版本以外的所有版本，且无法恢复已不可用的内容。",
+    "Resolve all conflicts by the newest version": "保留最新版本以解决所有冲突",
+    "Inspect conflicts and file/database differences": "检查冲突及文件与数据库的差异",
+    "Scan Vault files and local-database Metadata for conflicts, missing chunks, identity mismatches, and differences. Each result provides actions for one exact entry or revision.":
+        "扫描库文件和本地数据库的元数据，查找冲突、缺失的数据块、标识不匹配及其他差异。每项结果提供仅针对该条目或修订版本的操作。",
+    "Begin inspection": "开始检查",
+    "Metadata entry requires review and was left unchanged": "此元数据条目需要审查，已保留原样",
+    "The stored document ID does not match the ID derived from its recorded path.":
+        "已保存的文档 ID 与根据其记录路径推导的 ID 不匹配。",
+    "The stored document ID and recorded path are handled by different synchronisation features.":
+        "已保存的文档 ID 和记录路径由不同的同步功能处理。",
+    "Stored document ID: ${ID}": "已保存的文档 ID：${ID}",
+    "Expected document ID: ${ID}": "预期的文档 ID：${ID}",
+    "Source revision: ${REVISION}": "源修订版本：${REVISION}",
+    "One-step repair is unavailable because this entry is ambiguous, no longer current, or unsafe to change.":
+        "此条目存在歧义、已过时或无法安全更改，不能一键修复。",
+    "An exact target is already present; repair can remove the obsolete ID.":
+        "完全匹配的目标已存在。修复可以移除旧 ID。",
+    "Repair is available for this entry.": "此条目可以修复。",
+    "Repair this Metadata document ID": "修复此元数据文档 ID",
+    "Repair Metadata ID": "修复元数据 ID",
+    "Keep unchanged": "保持原样",
+    "Repair Metadata document ID": "修复元数据文档 ID",
+    "This moves one local Metadata entry to the ID derived from its recorded path.\n\n**File:** `${FILE}`  \n**Source:** `${SOURCE}@${REVISION}`  \n**Target:** `${TARGET}`\n\nThe target is verified before the source is removed. Its CouchDB revision ancestry cannot be preserved.\n\n> [!warning] Before repairing\n> - Back up this device.\n> - If file-name case or path obfuscation was intentionally changed for the whole database, use Rebuild instead.\n> - If other devices share this database, pause them, allow this device to upload the repair, then resume them one at a time.":
+        "此操作会将一个本地元数据条目移至根据其记录路径推导的 ID。\n\n**文件：** `${FILE}`  \n**源：** `${SOURCE}@${REVISION}`  \n**目标：** `${TARGET}`\n\n验证目标后才会移除源文档。此操作无法保留 CouchDB 修订祖先关系。\n\n> [!warning] 修复前\n> - 请备份此设备。\n> - 若整个数据库有意变更了文件名大小写规则或路径混淆设置，请执行重建。\n> - 若有其他设备共享此数据库，请先暂停这些设备，让本设备上传修复结果，再逐台恢复同步。",
+    "Metadata document ID repair and the ordinary Vault scan completed. Run this inspection again after synchronisation.":
+        "元数据文档 ID 修复和常规库扫描均已完成。请在同步后重新检查。",
+    "Metadata document ID repair completed, but the ordinary Vault scan did not run. Keep synchronisation paused, resolve the scan condition, then run 'Scan storage and database again'.":
+        "已修复元数据文档 ID，但常规库扫描未运行。请保持同步暂停，处理阻止扫描的问题，再运行「重新扫描存储与数据库」。",
+    "The inspected state changed. No repair was performed; run inspection again.":
+        "受检状态已变更，未执行修复。请重新检查。",
+    "Repair stopped after creating the target. The source was retained. Run inspection again before retrying.":
+        "修复在创建目标后停止，已保留源文档。请重新检查后再试。",
+    "Repair failed before the source was removed. Run inspection again before retrying.":
+        "修复在移除源文档前失败。请重新检查后再试。",
+    "Connection settings": "连接设置",
+    "Saved connections": "已保存的连接",
+    "ID generation": "ID 生成方式",
+    "Accept unencrypted content": "接受未加密的内容",
+    "Enabled. Third-party tools can add content without the E2EE passphrase. Anyone with database write access can inject plaintext; content sent by this plug-in remains encrypted.":
+        "已启用。第三方工具无需端到端加密口令即可添加内容。任何拥有数据库写入权限的人都可以写入明文。本插件发送的内容仍会加密。",
+    "With this option enabled, third-party tools can add content without the E2EE passphrase. Anyone with database write access can inject plaintext. This affects received content only; content sent by this plug-in remains encrypted.":
+        "启用后，第三方工具无需端到端加密口令即可添加内容。任何拥有数据库写入权限的人都可以写入明文。此设置仅影响接收的内容，本插件发送的内容仍会加密。",
+    "Accepting unencrypted content will be enabled. Third-party tools can add content without the E2EE passphrase. Anyone with database write access can inject plaintext. This affects received content only; content sent by this plug-in remains encrypted.":
+        "即将启用“接受未加密的内容”。第三方工具无需端到端加密口令即可添加内容。任何拥有数据库写入权限的人都可以写入明文。此设置仅影响接收的内容，本插件发送的内容仍会加密。",
+    "Keep current configuration": "保留当前配置",
+    "Set an ID key": "设置 ID 密钥",
+    "Current configuration: a saved ID key is used.": "当前配置：使用已保存的 ID 密钥。",
+    "Current configuration: the saved ID key is retained while E2EE is off.":
+        "当前配置：端到端加密已关闭，已保存的 ID 密钥仍会保留。",
+    "Current configuration: no ID key is saved. With E2EE enabled, keeping it uses legacy IDs tied to the E2EE passphrase.":
+        "当前配置：尚未保存 ID 密钥。启用端到端加密后，保留此配置将继续使用根据加密口令生成的旧版 ID。",
+    "Changing the E2EE passphrase changes IDs generated by the legacy configuration.":
+        "在旧版配置下，更改端到端加密口令会改变生成的 ID。",
+    "This uses a saved key for new Chunk IDs and obfuscated Metadata document IDs, so changing the E2EE passphrase does not derive a new key automatically.":
+        "新数据块的 ID 和经过混淆的元数据文档 ID 都使用已保存的密钥生成。更改端到端加密口令不会自动派生新密钥。",
+    Configured: "已配置",
+    "The saved ID key is configured. Its source cannot be shown again.":
+        "已配置 ID 密钥。无法再次显示生成此密钥的原始输入。",
+    "Leave this input empty to keep the saved ID key.": "留空可保留已保存的 ID 密钥。",
+    "Generate a random ID key": "生成随机 ID 密钥",
+    "How to set the ID key": "选择 ID 密钥的设置方式",
+    "Derive from current E2EE passphrase": "从当前端到端加密口令派生",
+    "Enter an ID source": "输入 ID 密钥的源文本",
+    "Import an ID recovery code": "导入 ID 恢复码",
+    "ID source": "ID 密钥的源文本",
+    "ID recovery code": "ID 恢复码",
+    "Enter an ID recovery code": "输入 ID 恢复码",
+    "Choose a long, unpredictable source. It is used once and cannot be shown again after saving. A recovery code can be displayed on this device later. This input also accepts a tagged recovery code.":
+        "请输入一段足够长且难以猜测的源文本。它只用于生成密钥，保存后无法再次查看。之后可在此设备上查看恢复码。此处也接受带标记的恢复码。",
+    "Paste a tagged recovery code from an existing device to restore the same ID key.":
+        "粘贴已有设备上带标记的恢复码，即可恢复同一把 ID 密钥。",
+    "For recovery after losing every device, save the recovery code after setup or choose an ID source you can reproduce.":
+        "为防止所有设备丢失后无法恢复密钥，请在设置完成后保存恢复码，或选择你能够准确重现的源文本。",
+    "Show current recovery code": "显示当前恢复码",
+    "Hide current recovery code": "隐藏当前恢复码",
+    "Current ID recovery code": "当前 ID 恢复码",
+    "Copy recovery code": "复制恢复码",
+    "Recovery code copied.": "已复制恢复码。",
+    "The displayed recovery code belongs to the current key. Reopen this dialogue after saving to copy the replacement key.":
+        "当前显示的是原密钥的恢复码。保存后请重新打开此对话框，复制新密钥的恢复码。",
+    "The recovery code could not be copied. Select and copy the visible code instead.":
+        "无法复制恢复码。请选中显示的恢复码并手动复制。",
+    "The ID key is derived from the current E2EE passphrase and saved separately. Changing that passphrase later does not change the saved ID key. To reduce the risk of guessing that passphrase from known IDs, use a separate, unpredictable ID source instead.":
+        "ID 密钥从当前端到端加密口令派生，并单独保存。之后更改口令不会改变已保存的 ID 密钥。为降低他人通过已知 ID 猜出口令的风险，请使用独立且难以猜测的源文本。",
+    "An ID source is required to enable this option.": "请先输入生成 ID 密钥所需的源文本，再启用此选项。",
+    "The ID source or recovery code is invalid. Check it and try again.": "ID 密钥的源文本或恢复码无效。请检查后重试。",
+    "Read normal-file Metadata and current conflicts locally and in CouchDB, then compare content for suspect groups. Choose original names or pseudonyms before starting.":
+        "读取本地和 CouchDB 中的普通文件元数据及当前冲突，随后对照可疑组的内容。开始前请选择使用原名或化名。",
+    Inspect: "检查",
+    "Return to setup on the next start? Your saved connection details and local database will be kept.":
+        "要在下次启动时返回设置向导吗？已保存的连接详情和本地数据库将保留。",
+    "Unsaved changes to settings will be discarded.": "未保存的设置变更将被丢弃。",
+    "Your Vault files and the remote database will be kept. Obsidian will restart after the reset.":
+        "库文件和远端数据库将保留。重置后 Obsidian 会重启。",
+    "The new settings could not be saved. The local database was left intact. Synchronisation is paused.":
+        "无法保存新设置。本地数据库保持原样，同步已暂停。",
+    "Settings have been reset, but the local database may still contain data. Obsidian will restart when you close this message.":
+        "已重置设置，但本地数据库中可能仍有数据。关闭此消息后，Obsidian 将重启。",
+    "Both reset actions require an open local database.": "两项重置操作都需要打开本地数据库。",
+    "This leaves your Vault files and settings in place. If you see a database mismatch warning after restarting Obsidian, synchronisation stays paused.":
+        "此操作会保留库文件和设置。如果重启 Obsidian 后出现数据库不匹配警告，同步会保持暂停。",
+    "The local database reset did not complete.": "本地数据库重置未完成。",
+    "The local database must be open to inspect its integrity or usage. The log and Report are available while it is closed.":
+        "需要打开本地数据库才能检查完整性或用量。关闭数据库期间，日志和报告仍可使用。",
+    "Inspect database integrity": "检查数据库完整性",
+    "Inspection completed. Review the findings and coverage before sharing.":
+        "检查已完成。分享前请核对结果和覆盖范围。",
+    "Inspection partially completed. Some information could not be checked; review the reported reasons.":
+        "部分检查已完成。某些信息无法核对，请查看报告中的原因。",
+    "Inspection failed. The report records the available evidence and reasons.":
+        "检查失败。报告记录了可用的证据和失败原因。",
+    "Inspection cancelled. The report contains only the evidence collected so far.":
+        "已取消检查。报告只包含目前为止收集的证据。",
+    "Report copied.": "已复制报告。",
+    "Copy failed. Select the report text and copy it manually.": "复制失败。请选中报告文本并手动复制。",
+    "Download requested. You can also copy the report if downloads are unavailable on this device.":
+        "已请求下载。如果设备不支持下载，也可复制报告。",
+    "Pseudonyms include a public salt, so guessed paths can be checked. Original names include private filenames. Reports omit file contents and credentials.":
+        "化名包含公开的盐值，因此他人可验证猜测的路径。原名包含私密文件名。报告省略文件内容和凭据。",
+    "Read available local revisions and report their Chunk references. Settings are left unchanged.":
+        "读取可用的本地修订版本并报告它们引用的数据块。设置保持原样。",
+    "Inspect normal-file Metadata, current conflicts, and suspect content against the Vault. Remote inspection supports CouchDB. Older history is excluded; findings do not authorise deletion.":
+        "对照库检查普通文件的元数据、当前冲突和可疑内容。远端检查支持 CouchDB。检查不包括较早的历史记录，检查结果也不构成删除依据。",
+    "Include remote database": "包括远端数据库",
+    "Names in this report": "报告中使用的名称",
+    "Pseudonyms (recommended)": "化名（推荐）",
+    "Original names": "原名",
+    "Cancelling inspection…": "正在取消检查…",
+    "Items inspected": "已检查项目数",
+    "Cancel inspection": "取消检查",
+    "This report uses temporary pseudonyms. Counts and relationships remain visible.":
+        "此报告使用临时化名。数量和相互关系仍然可见。",
+    "This report contains original paths and identifiers. Review them before sharing.":
+        "此报告包含原始路径和标识符。分享前请检查。",
+    "Partial Usage results are available as JSON so their coverage and reasons stay with the rows.":
+        "部分完成的用量检查可导出为 JSON，以便每行保留检查范围及原因。",
+    "Report format": "报告格式",
+    "Diagnostic report": "诊断报告",
+    "Copy report": "复制报告",
+    "Save report": "保存报告",
+    "The inspection could not finish. Close this dialogue and try again after database startup.":
+        "未能完成检查。请关闭此窗口，待数据库启动后重试。",
+    "Resume scheduled fetch?": "要继续已安排的拉取吗？",
+    "Apply these saved choices to the current remote?\n\nCurrent remote: ${REMOTE}\n\n- ${STAGE1}\n- ${STAGE2}\n\nThe fetch flag may remain after an interruption or an incomplete cleanup. Continue only if this fetch is still intended.":
+        "要将这些保存的选项应用于当前远端吗？\n\n当前远端：${REMOTE}\n\n- ${STAGE1}\n- ${STAGE2}\n\n拉取中断或清理未完成时，拉取标记可能会保留。仅在仍打算执行此次拉取时继续。",
+    "Continue with these choices": "按这些选项继续",
+    "Choose again": "重新选择",
+    "Saved fetch choices could not be read": "无法读取已保存的拉取选项",
+    "The fetch flag does not contain one supported selection. Choose new options and continue with the current remote?\n\nCurrent remote: ${REMOTE}\n\nThe flag contents will remain unchanged. The new choices apply only to this attempt; another restart will ask again. Completing or cancelling the fetch removes the flag.":
+        "拉取标记中没有可用的选项。要为当前远端选择新的选项并继续吗？\n\n当前远端：${REMOTE}\n\n标记内容保持不变。新选项仅对此次尝试有效，再次重启时仍会询问。完成或取消拉取会移除此标记。",
+    "Choose new options and continue": "选择新的选项并继续",
+    "Batch database updates in LiveSync mode": "在 LiveSync 模式下批量更新数据库",
+    "Wait for a bounded local quiet period before processing file updates in LiveSync mode, reducing intermediate database updates while delaying their reflection to remote devices.":
+        "在 LiveSync 模式下，先等待本地文件变更暂歇，再处理文件更新，等待时间设有上限。这样可减少中间数据库更新，但会延后这些变更写入远端设备。",
+    Apply: "应用",
+    Add: "添加",
+    Revert: "还原",
+    "Vault history": "库历史",
+    "From:": "从：",
+    "To:": "到：",
+    "Info:": "信息：",
+    "To stop the countdown, tap anywhere on the dialogue": "点击窗口中的任意位置可停止倒计时",
+    "Local database access could not be restored. Please restart Obsidian to check the database again.":
+        "无法恢复对本地数据库的访问。请重启 Obsidian 后再次检查数据库。",
+    "Could not save the suspension settings. Staying paused for this session.":
+        "无法保存暂停设置。本次会话将保持暂停。",
+    "The saved local database identity is malformed. Staying paused.": "已保存的本地数据库标识格式有误。继续保持暂停。",
+    "Could not remove the previous Fast Fetch checkpoint. Staying paused.":
+        "无法移除上次快速拉取的检查点。继续保持暂停。",
+    "Could not save the local database identity. Staying paused.": "无法保存本地数据库标识。继续保持暂停。",
+    "We could not confirm that this is the correct local database for this Vault.":
+        "无法确认这是该库对应的本地数据库。",
+    "Please also refer to the troubleshooting guide in the Self-hosted LiveSync repository.":
+        "另请参阅 Self-hosted LiveSync 仓库中的故障排除指南。",
+    "If the problem persists, stay paused and search for **Generate full report** in the command palette to check the detailed log.":
+        "如果问题仍然存在，请保持暂停，并在命令面板中搜索 **生成完整报告** 以查看详细日志。",
+    "Local database mismatch detected": "检测到本地数据库不匹配",
+    "Could not verify the local database": "无法验证本地数据库",
+    "Could not start the local database": "无法启动本地数据库",
+    "Close and stay paused": "关闭并保持暂停",
+    "Restart Obsidian": "重启 Obsidian",
+    "Use this local database": "使用此本地数据库",
+    "The local database does not match the saved record for this Vault.": "本地数据库与此库的保存记录不匹配。",
+    "We could not find a record of which local database this Vault used before.":
+        "未找到此库先前所用本地数据库的记录。",
+    "Using this database could apply changes to the wrong version of a note.":
+        "使用此数据库可能会把变更应用到错误的笔记版本。",
+    "We recommend restarting Obsidian to check the database again.": "建议重启 Obsidian 后再次检查数据库。",
+    "Self-hosted LiveSync pauses file updates and synchronisation if the local database cannot be verified.":
+        "如果无法验证本地数据库，Self-hosted LiveSync 会暂停文件更新和同步。",
+    "We recommend restarting Obsidian to try again.": "建议重启 Obsidian 后重试。",
+    "To see the detailed log, close this dialogue and search for **Generate full report** in the command palette.":
+        "要查看详细日志，请关闭此窗口并在命令面板中搜索 **生成完整报告**。",
+    "Deliberately copying, editing, or restoring this plug-in's `data.json` can leave a record for a different database. If you know this is the database you intend to keep, back up the Vault, then select **${action}**. This records this database for future checks and restarts Obsidian. After restarting, you may be asked whether to resume file monitoring and apply database changes to your Vault. Resuming these operations requires another restart.":
+        "手动复制、编辑或恢复此插件的 `data.json` 可能会留下其他数据库的记录。若你确认要保留此数据库，请先备份库，再选择 **${action}**。这样会记录此数据库供后续核对，并重启 Obsidian。重启后，系统可能会询问是否恢复文件监视，以及是否将数据库变更应用到库。恢复这些操作需要再重启一次。",
+    "The local database does not match the saved record for this Vault (${comparison}). Staying paused.":
+        "本地数据库与此库的保存记录不匹配（${comparison}）。继续保持暂停。",
+};
