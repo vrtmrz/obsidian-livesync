@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { evalObsidianJson } from "../runner/cli.ts";
 import { discoverObsidianCli, requireObsidianBinary } from "../runner/environment.ts";
-import { createE2eObsidianDeviceLocalState, waitForLiveSyncCoreReady } from "../runner/liveSyncWorkflow.ts";
+import { createE2eObsidianDeviceLocalState, initialiseTemporaryDatabase, waitForLiveSyncCoreReady } from "../runner/liveSyncWorkflow.ts";
 import { startObsidianLiveSyncSession, type ObsidianLiveSyncSession } from "../runner/session.ts";
 import { withObsidianPage } from "../runner/ui.ts";
 import { createTemporaryVault } from "../runner/vault.ts";
@@ -145,7 +145,7 @@ async function main(): Promise<void> {
             startupGraceMs: Number(process.env.E2E_OBSIDIAN_STARTUP_GRACE_MS ?? 1000),
             pluginData: {
                 doctorProcessedVersion: "1.0.0",
-                isConfigured: true,
+                isConfigured: false,
                 liveSync: false,
                 remoteType: "",
                 couchDB_URI: "",
@@ -164,6 +164,7 @@ async function main(): Promise<void> {
             },
             localStorageEntries: createE2eObsidianDeviceLocalState(vault.name),
         });
+        await initialiseTemporaryDatabase(cli.binary, session.cliEnv, vault.name);
         await waitForLiveSyncCoreReady(cli.binary, session.cliEnv);
 
         await dismissWelcomeWizard(session.remoteDebuggingPort);

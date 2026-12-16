@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted for a limited implementation.
+Implemented for ordinary Vault files, including branch selection and restoration of logical deletion.
 
 ## Problem and scope
 
@@ -22,19 +22,15 @@ file had returned to the Vault. A later ordinary Vault save could create a
 non-deleted successor, but restoration needed to succeed without depending on
 an unrelated later file event.
 
-Restoration does not resolve conflicts or provide a branch-aware history view.
-Document History displays the ancestry of the PouchDB winner; it does not
-display the complete revision tree or the ancestry of every conflict leaf.
+Document History opens on the current PouchDB winner. When a document has
+unresolved conflicts, the branch selector also offers each current conflict
+leaf. Selecting a branch or a revision only changes what the dialogue displays.
 
-This design covers restoration of one readable historical revision of a normal
-Vault file. It creates a new non-deleted successor revision, reflects that exact
-revision to the Vault, and leaves every other conflict branch available for the
-existing conflict workflow.
-
-The current **Back to this revision** implementation writes that successor
-revision, reflects the exact created revision to the Vault, and records it as
-device-local provenance. The storage-only behaviour described above is the
-pre-fix history.
+Applying a current leaf reflects that exact revision to the Vault. Restoring a
+past revision creates a child of the winner observed at restoration time.
+The selected revision supplies the content or logical deletion. Other conflict
+leaves remain available. A readable logical deletion also offers recovery of
+its retained content as a new, non-deleted revision.
 
 ## Evidence
 
@@ -43,7 +39,7 @@ a Markdown document, removed it through the Vault API, and waited for LiveSync
 to store a logical-deletion successor. The Metadata retained all referenced
 Chunks, and Document History could reconstruct the deleted content.
 
-Selecting **Back to this revision** restored the file and its exact bytes to the
+Selecting the historical **Back to this revision** action restored the file and its exact bytes to the
 Vault. The local database nevertheless retained the same deleted current
 revision after file processing had settled. An additional ordinary Vault save
 then created a new non-deleted successor. This historical reproduction showed
@@ -79,11 +75,10 @@ leaf remains available for conflict resolution. Restoration does not
 manufacture an additional independent branch merely to retain the previous
 winner as another current conflict.
 
-The existing **Inspect conflicts and file/database differences** workflow owns
-subsequent comparison and resolution of the restored revision and the remaining
-conflict leaves. Document History supplies content which may no longer be a
-current leaf; the Inspector operates on the current revision tree after that
-content has been restored. Neither interface replaces the other.
+Use the Inspector to discard a conflict branch. While History is open, any
+database change to that document adds a notice to the file information. The
+selected revision and its preview stay on screen, including when the last
+conflict disappears. Reopening History shows the updated branches.
 
 ## Persistence and reflection order
 
@@ -130,8 +125,7 @@ properties.
 Existing conflict leaves are never deleted by restoration. When conflicts
 remain after the new revision is written, LiveSync keeps the ordinary conflict
 indicator and conflict-resolution workflow available. The interface explains
-that restoration advances the currently shown branch and does not resolve the
-other versions.
+that historical restoration advances the current winner and preserves the other versions.
 
 Document History does not perform a separate comparison with the winner which
 was current when the dialogue opened. The conditional exact-base write uses an
@@ -154,17 +148,38 @@ failure.
 
 ## History presentation boundary
 
-The current slider continues to represent the available ancestry of the
-PouchDB winner. Building a complete branch-aware history viewer would require
-loading the ancestry of every current leaf, joining shared ancestors,
-representing missing or compacted revisions, and adding an explicit
-branch-selection interface. That work is not required to restore the history
-currently shown.
+The active-file command, file picker, Inspector and Vault history open the same
+dialogue. Vault history also supplies the selected revision. The dialogue
+receives operations bound to that file. Copy uses the Vault writer supplied by
+the plug-in, and reflection reads the same provenance store used by the file handler.
 
-When the document has conflicts, the dialogue may state that restoration will
-create a new revision on the winner branch which is current when the action
-runs, and leave the other versions unresolved. Detailed branch comparison
-remains in the Inspector.
+The branch selector appears only for unresolved conflicts. The slider, search
+and diff navigation use the available ancestry of the selected leaf. Diff
+highlighting compares consecutive available revisions of that branch. A
+compacted revision cannot provide a body. Switching branches invalidates any
+outstanding preview and search results.
+
+| Selected state | Explicit action | Database and local result |
+| --- | --- | --- |
+| Current leaf with content | Apply to Vault | Reflect the exact leaf and verify its device-local provenance. |
+| Current logical deletion | Apply deletion | Confirm removal, reflect the exact leaf, and verify file absence and cleared provenance. |
+| Historical content | Restore content | Create a non-deleted child of the current winner and verify reflection of that new revision. |
+| Historical deletion | Restore deletion | Confirm removal, create a logical deletion below the exact current winner, and verify file absence and cleared provenance. |
+| Readable content retained by a deletion | Restore retained content | Create a non-deleted successor of the winner containing the retained bytes. |
+
+History checks the Vault path before and after asking for confirmation. If a
+folder occupies that path, it shows the folder name and keeps History open.
+The check happens before writing a deletion revision or reflecting a leaf.
+
+The Settings Inspector and the command palette offer conversion of live
+initial-format file revisions. History operates on current-format revisions.
+
+**Copy to clipboard** copies the complete text of the selected revision even
+when only differences are displayed. **Save revision copy** writes the reconstructed
+bytes directly to the same Vault folder. For example, revision `2-abc` of
+`notes/draft.md` is saved as `notes/draft.rev-2-abc.md`. The copy follows
+ordinary Vault synchronisation under its own identity. On narrow screens,
+the **…** button beside the branch selector opens the revision actions.
 
 ## Ownership
 
@@ -194,13 +209,19 @@ This change does not:
 
 - identify the origin of malformed or doubled Metadata paths;
 - turn Document History into a complete revision-tree viewer;
-- select, merge, or discard existing conflict leaves;
+- automatically merge existing conflict leaves;
 - restore unavailable content whose Chunks cannot be reconstructed;
 - mutate an old revision or clear its deletion marker in place;
 - rebuild a local or remote database; or
 - change automatic conflict-resolution policy.
 
 ## Verification
+
+The Obsidian History restoration exercise also uses a winner and two competing
+branches in an isolated Vault. It checks exact-revision application and
+provenance, the revision-based export filename and bytes, external resolution of a conflict
+leaf, and the new winner child, absent file, and cleared provenance after a
+historical deletion.
 
 Focused tests cover:
 
@@ -214,6 +235,6 @@ Focused tests cover:
 - retaining the stored revision when subsequent Vault reflection fails.
 
 The real-Obsidian regression exercise removes the additional normal Vault save
-from the earlier reproduction. **Back to this revision** must itself produce a
+from the earlier reproduction. **Restore retained content as a new revision** must itself produce a
 new non-deleted successor revision, restore the exact content to the Vault, and
 reopen Document History at that successor.

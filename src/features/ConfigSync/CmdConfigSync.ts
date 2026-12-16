@@ -50,6 +50,12 @@ import { stripAllPrefixes } from "@vrtmrz/livesync-commonlib/compat/string_and_b
 import { cancelTask, EVEN, isCustomisationSyncMetadata, isPluginMetadata, scheduleTask } from "@/common/utils.ts";
 import { PeriodicProcessor } from "@/common/PeriodicProcessor.ts";
 import { JsonResolveModal } from "@/features/HiddenFileCommon/JsonResolveModal.ts";
+import {
+    customisationFileFromBase64,
+    readHiddenFileContent,
+    type CustomisationFile,
+    type PluginDataExFile,
+} from "@/features/HiddenFileCommon/hiddenFileContent.ts";
 import { pluginScanningCount } from "@vrtmrz/livesync-commonlib/compat/mock_and_interop/stores";
 import { base64ToArrayBuffer, base64ToString } from "octagonal-wheels/binary/base64";
 import { ConflictResolveModal } from "@/modules/features/InteractiveConflictResolving/ConflictResolveModal.ts";
@@ -263,22 +269,15 @@ export const pluginList = writable([] as PluginDataExDisplay[]);
 export const pluginIsEnumerating = writable(false);
 export const pluginV2Progress = writable(0);
 
-export type PluginDataExFile = {
-    filename: string;
-    data: string[];
-    mtime: number;
-    size: number;
-    version?: string;
-    hash?: string;
-    displayName?: string;
-};
-export interface IPluginDataExDisplay {
+export type { PluginDataExFile } from "@/features/HiddenFileCommon/hiddenFileContent.ts";
+
+export interface IPluginDataExDisplay<TFile extends PluginDataExFile = PluginDataExFile> {
     documentPath: FilePathWithPrefix;
     category: string;
     name: string;
     term: string;
     displayName?: string;
-    files: (LoadedEntryPluginDataExFile | PluginDataExFile)[];
+    files: TFile[];
     version?: string;
     mtime: number;
 }
@@ -292,12 +291,7 @@ export type PluginDataExDisplay = {
     version?: string;
     mtime: number;
 };
-type LoadedEntryPluginDataExFile = LoadedEntry & PluginDataExFile;
 type ComparedFile = { filename: string; content?: string | ArrayBuffer };
-
-function customisationFileContent(file: LoadedEntryPluginDataExFile): string | ArrayBuffer {
-    return file.datatype === "plain" ? getDocData(file.data) : decodeBinary(file.data);
-}
 
 function isCustomisationSet(category: string) {
     return category === "THEME" || category === "PLUGIN_MAIN" || category === "PLUGIN_ETC";
@@ -340,20 +334,20 @@ export class PluginDataExDisplayV2 {
 
     term: string;
 
-    files = [] as LoadedEntryPluginDataExFile[];
+    files: CustomisationFile[];
 
     name: string;
     confKey: string;
-    constructor(data: IPluginDataExDisplay) {
+    constructor(data: IPluginDataExDisplay<CustomisationFile>) {
         this.documentPath = `${data.documentPath}` as FilePathWithPrefix;
         this.category = `${data.category}`;
         this.name = `${data.name}`;
         this.term = `${data.term}`;
-        this.files = [...(data.files as LoadedEntryPluginDataExFile[])];
+        this.files = [...data.files];
         this.confKey = `${categoryToFolder(this.category, this.term)}${this.name}`;
         this.applyLoadedManifest();
     }
-    async setFile(file: LoadedEntryPluginDataExFile) {
+    async setFile(file: CustomisationFile) {
         const old = this.files.find((e) => e.filename == file.filename);
         if (old) {
             if (old.mtime == file.mtime && (await isDocContentSame(old.data, file.data))) return;
@@ -685,7 +679,7 @@ export class ConfigSync extends LiveSyncCommands {
     async createPluginDataExFileV2(
         unifiedPathV2: FilePathWithPrefix,
         loaded?: LoadedEntry
-    ): Promise<false | LoadedEntryPluginDataExFile> {
+    ): Promise<false | CustomisationFile> {
         const { category, key, filename, device } = this.parseUnifiedPath(unifiedPathV2);
         if (!loaded) {
             const d = await this.localDatabase.getDBEntry(unifiedPathV2);
@@ -707,16 +701,14 @@ export class ConfigSync extends LiveSyncCommands {
         const dataSrc = getDocData(loaded.data);
         const dataStart = dataSrc.indexOf(DUMMY_END);
         const memberBase64 = dataSrc.substring(dataStart + DUMMY_END.length);
-        const file: LoadedEntryPluginDataExFile = {
-            ...loaded,
+        const file = customisationFileFromBase64(loaded, {
+            mtime: loaded.mtime,
+            size: loaded.size,
             hash: "",
-            // The V2 document is plain text. After its header, even a CSS or JSON member is stored as base64.
-            // 'newnote' tells the comparison and apply paths to decode the original file bytes.
-            datatype: "newnote",
             data: [memberBase64],
             filename: relativeFilename,
             displayName: filename,
-        };
+        });
         if (filename == "manifest.json") {
             // Same as previously loaded
             if (this.loadedManifest_mTime.get(confKey) != file.mtime && pluginManifests.get(confKey) == undefined) {
@@ -945,9 +937,7 @@ export class ConfigSync extends LiveSyncCommands {
             if (!loadDoc) return false;
             const pluginData = deserialize(getDocDataAsArray(loadDoc.data), {}) as PluginDataEx;
             if (comparableFilename(pluginData) !== filename) return false;
-            const file = pluginData.files[0];
-            const doc = { ...loadDoc, ...file, datatype: "newnote" } as LoadedEntryPluginDataExFile;
-            return doc;
+            return customisationFileFromBase64(loadDoc, pluginData.files[0]);
         };
         const fileA = await loadFile(dataA);
         const fileB = await loadFile(dataB);
@@ -1027,7 +1017,7 @@ export class ConfigSync extends LiveSyncCommands {
                 return false;
             }
             // The diff is rendered as text. Save the selected member's original contents, including an empty file.
-            return await this.applyData(dataA, { filename, content: customisationFileContent(selected) });
+            return await this.applyData(dataA, { filename, content: readHiddenFileContent(selected) });
         }
     }
     private async writeCustomisationFile(
@@ -1040,9 +1030,9 @@ export class ConfigSync extends LiveSyncCommands {
         }
     }
 
-    private async loadSetFiles(data: PluginDataExDisplayV2): Promise<LoadedEntryPluginDataExFile[]> {
+    private async loadSetFiles(data: PluginDataExDisplayV2): Promise<CustomisationFile[]> {
         const prefix = data.documentPath.slice(0, -".md".length) + "%";
-        const files: LoadedEntryPluginDataExFile[] = [];
+        const files: CustomisationFile[] = [];
         // The catalogue can still be loading when the user applies a set. Read all saved members before writing.
         // Member document IDs may be obfuscated. Match the selected device and item by their stored paths.
         const entries = this.localDatabase.findEntries(ICXHeader, `${ICXHeader}\u{10ffff}`, { include_docs: true });
@@ -1088,7 +1078,7 @@ export class ConfigSync extends LiveSyncCommands {
             if (files.length === 0) return false;
             const applyContent = createModificationHandler<
                 ConfigFileApplicationTarget,
-                LoadedEntryPluginDataExFile,
+                CustomisationFile,
                 string | ArrayBuffer | undefined,
                 string | ArrayBuffer
             >({
@@ -1101,7 +1091,7 @@ export class ConfigSync extends LiveSyncCommands {
                     this._log(ex, LOG_LEVEL_VERBOSE);
                     return undefined;
                 },
-                decode: customisationFileContent,
+                decode: readHiddenFileContent,
                 isSame: (oldData, content) => oldData !== undefined && isDocContentSame(oldData, content),
                 write: (target, content) => this.writeCustomisationFile(target.path, content, target.stat),
             });

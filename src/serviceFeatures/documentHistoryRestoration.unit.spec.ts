@@ -103,6 +103,13 @@ function createCore(
 }
 
 describe("restoreDocumentHistoryRevision", () => {
+    it("does not restore an empty file from a converted deletion with no retained body", async () => {
+        const source = { ...createSource(), size: 0, deleted: true, hasRetainedContent: false as const, data: [] };
+        const { calls, core } = createCore({ source });
+        expect(await restoreDocumentHistoryRevision(core, path, source._rev!)).toEqual({ status: "source-unavailable" });
+        expect(calls).toEqual(["read-source"]);
+    });
+
     it("stores historical bytes below the current deleted winner before reflecting the exact new revision", async () => {
         const { calls, core, dbToStorageWithSpecificRev, fetchEntry, fetchEntryMeta, storeWithLiveBaseRevision } =
             createCore();

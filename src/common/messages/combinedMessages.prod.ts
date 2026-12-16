@@ -655,6 +655,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "应用 ID",
         "zh-tw": "應用程式 ID",
     },
+    "Applied revision ${REVISION} to the Vault.": {
+        def: "Applied revision ${REVISION} to the Vault.",
+    },
     "Apply All Selected": {
         def: "Apply All Selected",
         es: "Aplicar todo lo seleccionado",
@@ -1269,6 +1272,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "冲突与删除选项",
         "zh-tw": "衝突與刪除選項",
     },
+    "Conflict version": {
+        def: "Conflict version",
+    },
     Connect: {
         def: "Connect",
         es: "Conectar",
@@ -1429,6 +1435,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     "Could not clear the local Journal history. Check the log and try again.": {
         def: "Could not clear the local Journal history. Check the log and try again.",
     },
+    "Could not confirm the Vault state and provenance for ${REVISION}. Inspect the file before retrying.": {
+        def: "Could not confirm the Vault state and provenance for ${REVISION}. Inspect the file before retrying.",
+    },
     "Create or connect to database and continue": {
         def: "Create or connect to database and continue",
         es: "Crear o conectar a la base de datos y continuar",
@@ -1463,6 +1472,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ru: "Текущий адаптер: {adapter}",
         zh: "当前适配器：{adapter}",
         "zh-tw": "目前的轉接器：{adapter}",
+    },
+    "Current version": {
+        def: "Current version",
     },
     "Custom Headers": {
         def: "Custom Headers",
@@ -3247,6 +3259,15 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "高亮差异",
         "zh-tw": "醒目顯示差異",
     },
+    "History action failed. Reopen History to check the current revisions.": {
+        def: "History action failed. Reopen History to check the current revisions.",
+    },
+    "History branch": {
+        def: "History branch",
+    },
+    "History.TargetIsFolder": {
+        def: "Cannot apply this revision because ${FILE} is a folder.",
+    },
     "How should files that were deleted on other devices be handled?\n\n- **${NEWER_CLEANUP}**: Delete local files if they were deleted on remote.\n  This is useful if you want to keep your vault clean and consistent across devices, but please make sure you have a backup if there is already any important data in your vault.\n- **${NEWER_SYNC_ALL}**: Recreate remote files even if they were deleted on remote.\n  This option will keep all your local files, but it may cause duplicates if there are files that exist on local but not on remote. You can clean up these duplicates manually after the synchronisation.":
         {
             def: "How should files that were deleted on other devices be handled?\n\n- **${NEWER_CLEANUP}**: Delete local files if they were deleted on remote.\n  This is useful if you want to keep your vault clean and consistent across devices, but please make sure you have a backup if there is already any important data in your vault.\n- **${NEWER_SYNC_ALL}**: Recreate remote files even if they were deleted on remote.\n  This option will keep all your local files, but it may cause duplicates if there are files that exist on local but not on remote. You can clean up these duplicates manually after the synchronisation.",
@@ -4202,6 +4223,39 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         def: "Legacy path identity",
         ja: "従来のパス識別",
         "zh-tw": "舊版路徑識別",
+    },
+    "LegacyInline.Convert": {
+        def: "Convert old file format",
+    },
+    "LegacyInline.Converted": {
+        def: "Converted ${FILE} to the current database format.",
+    },
+    "LegacyInline.Failed": {
+        def: "Could not convert ${FILE}. Review the original revision in the Inspector.",
+    },
+    "LegacyInline.InspectAgain": {
+        def: "To check the result, select ‘${ACTION}’ again.",
+    },
+    "LegacyInline.ListFailed": {
+        def: "Could not list old-format files in the local database.",
+    },
+    "LegacyInline.Mismatch": {
+        def: "The stored ID of ${FILE} does not match its current path. Review its identity in the Inspector.",
+    },
+    "LegacyInline.None": {
+        def: "No old-format file revisions were found.",
+    },
+    "LegacyInline.Pick": {
+        def: "Select an old-format file to convert",
+    },
+    "LegacyInline.Requested": {
+        def: "Conversion requested",
+    },
+    "LegacyInline.Skipped": {
+        def: "Synchronisation skipped ${FILE} because it uses the old inline file format.",
+    },
+    "LegacyInline.Stale": {
+        def: "The selected revision of ${FILE} has already changed. Run the old file format search again.",
     },
     "Limit: {datetime} ({timestamp})": {
         def: "Limit: {datetime} ({timestamp})",
@@ -5676,6 +5730,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ru: "НОВОЕ",
         zh: "新增",
         "zh-tw": "新",
+    },
+    "New history data is available. Close and reopen History to view it.": {
+        def: "New history data is available. Close and reopen History to view it.",
     },
     "New Remote": {
         def: "New Remote",
@@ -9630,6 +9687,12 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
             "zh-tw":
                 "強烈建議重新啟動 Obsidian。在重新啟動之前，部分變更可能尚未生效，顯示也可能不一致。你確定要現在重新啟動嗎？",
         },
+    "Restore content on the current winner": {
+        def: "Restore content on the current winner",
+    },
+    "Restore deletion on the current winner": {
+        def: "Restore deletion on the current winner",
+    },
     "Restore or reconstruct local database from remote.": {
         def: "Restore or reconstruct local database from remote.",
         es: "Restaura o reconstruye la base de datos local desde el remoto.",
@@ -9638,6 +9701,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ru: "Восстановить или перестроить локальную базу данных из удалённой.",
         zh: "从远端恢复或重建本地数据库。",
         "zh-tw": "從遠端還原或重建本機資料庫。",
+    },
+    "Restore retained content as a new revision": {
+        def: "Restore retained content as a new revision",
     },
     Rev: {
         def: "Rev",
@@ -9746,6 +9812,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "保存并应用",
         "zh-tw": "儲存並套用",
     },
+    "Save revision copy": {
+        def: "Save revision copy",
+    },
     "Save settings to a markdown file. You will be notified when new settings arrive. You can set different files by the platform.":
         {
             def: "Save settings to a markdown file. You will be notified when new settings arrive. You can set different files by the platform.",
@@ -9765,6 +9834,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ru: "Сохранить без проверки связи",
         zh: "不连接直接保存",
         "zh-tw": "不連線，直接儲存",
+    },
+    "Saved revision to ${FILE}": {
+        def: "Saved revision to ${FILE}",
     },
     "Saving will be performed forcefully after this number of seconds.": {
         def: "Saving will be performed forcefully after this number of seconds.",
@@ -11622,6 +11694,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "令牌的轮换时长（单位：分钟）。每个生成的令牌仅在此时长内有效。",
         "zh-tw": "權杖的輪替間隔，以分鐘為單位。每個新權杖只在這段時間內有效。",
     },
+    "The selected revision cannot be applied. Reopen History.": {
+        def: "The selected revision cannot be applied. Reopen History.",
+    },
     "The Setup-URI does not appear to be valid. Please check that you have copied it correctly.": {
         def: "The Setup-URI does not appear to be valid. Please check that you have copied it correctly.",
         es: "El Setup-URI no parece válido. Comprueba que lo hayas copiado correctamente.",
@@ -11721,6 +11796,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ru: "Так можно разделить подключения между устройствами. Для одних и тех же устройств задайте одинаковый ID комнаты.",
         zh: "这可以隔离设备之间的连接。同一组设备请使用相同的房间 ID。",
         "zh-tw": "這可以將你的裝置連線彼此隔離。同一群裝置請使用相同的房間 ID。",
+    },
+    "This creates a new revision on the current winner.": {
+        def: "This creates a new revision on the current winner.",
     },
     "This device": {
         def: "This device",

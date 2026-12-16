@@ -1,4 +1,4 @@
-import type { FilePath, FilePathWithPrefix, UXFileInfo } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type { FilePath, FilePathWithPrefix, LoadedEntry, UXFileInfo } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { readAsBlob } from "@vrtmrz/livesync-commonlib/compat/common/utils";
 import type { DatabaseFileAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/DatabaseFileAccess";
 import type { IFileHandler } from "@vrtmrz/livesync-commonlib/compat/interfaces/FileHandler";
@@ -31,24 +31,28 @@ export type DocumentHistoryRestorationOptions = {
     isPathValid?: (path: FilePath) => boolean;
 };
 
+export function hasHistoryContent(entry: LoadedEntry | false): entry is LoadedEntry {
+    return !!entry && (!entry.deleted || (entry.hasRetainedContent !== false && Number.isFinite(entry.size)));
+}
+
 /**
  * Restore historical content as a new child of the current database winner, then reflect
  * that exact new revision to the Vault. The historical revision supplies content, not ancestry.
  */
 export async function restoreDocumentHistoryRevision(
-    core: DocumentHistoryRestorationCore,
+    { databaseFileAccess, fileHandler }: DocumentHistoryRestorationCore,
     path: FilePathWithPrefix,
     sourceRevision: string,
     options: DocumentHistoryRestorationOptions = {}
 ): Promise<DocumentHistoryRestorationResult> {
     const now = options.now ?? Date.now;
     const isPathValid = options.isPathValid ?? (() => true);
-    const source = await core.databaseFileAccess.fetchEntry(path, sourceRevision, true, true);
-    if (source === false) {
+    const source = await databaseFileAccess.fetchEntry(path, sourceRevision, true, true);
+    if (!hasHistoryContent(source)) {
         return { status: "source-unavailable" };
     }
 
-    const current = await core.databaseFileAccess.fetchEntryMeta(path, undefined, true);
+    const current = await databaseFileAccess.fetchEntryMeta(path, undefined, true);
     if (current === false || !current._rev) {
         return { status: "current-unavailable" };
     }
@@ -69,13 +73,13 @@ export async function restoreDocumentHistoryRevision(
         },
         body,
     };
-    const revision = await core.databaseFileAccess.storeWithLiveBaseRevision(file, current._rev, true);
+    const revision = await databaseFileAccess.storeWithLiveBaseRevision(file, current._rev, true);
     if (revision === false) {
         return { status: "database-write-refused" };
     }
 
     try {
-        const reflected = await core.fileHandler.dbToStorageWithSpecificRev(storagePath, revision, true);
+        const reflected = await fileHandler.dbToStorageWithSpecificRev(storagePath, revision, true);
         if (!reflected) {
             return { status: "stored-not-reflected", path: storagePath, revision };
         }
@@ -84,7 +88,7 @@ export async function restoreDocumentHistoryRevision(
     }
 
     try {
-        const conflictsRemain = (await core.databaseFileAccess.getConflictedRevs(storagePath)).length > 0;
+        const conflictsRemain = (await databaseFileAccess.getConflictedRevs(storagePath)).length > 0;
         return { status: "restored", path: storagePath, revision, conflictsRemain };
     } catch (conflictCheckError) {
         return {
