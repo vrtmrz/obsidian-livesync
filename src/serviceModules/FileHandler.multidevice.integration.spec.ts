@@ -637,4 +637,69 @@ describe("file provenance across multiple devices and real CouchDB", () => {
         },
         60_000
     );
+
+    it.each(["delete", "rename"] as const)(
+        "retains the unseen edit and records %s against the revision displayed on device A",
+        async (operation) => {
+            const name = `livesync-displayed-deletion-${crypto.randomUUID()}`;
+            const remote = await makeRemote(name);
+            const deviceA = await registerDevice(`${name}-a`);
+            const deviceB = await registerDevice(`${name}-b`, { initialFile: null });
+            const id = await deviceA.services.path.path2id(path);
+            await expect(deviceA.handler.storeFileToDB(path)).resolves.toBe(true);
+            const r1 = (await deviceA.db.get(id))._rev;
+            await deviceA.db.replicate.to(remote);
+            await deviceB.db.replicate.from(remote);
+            await expect(deviceB.handler.dbToStorage(path, null)).resolves.toBe(true);
+            expect(await deviceB.getStorage().body.text()).toBe(old);
+
+            const editedB = "Edited on device B\n";
+            deviceB.setStorage(makeFile(editedB));
+            await expect(deviceB.handler.storeFileToDB(path)).resolves.toBe(true);
+            const r2 = (await deviceB.db.get(id))._rev;
+            expect(r2).not.toBe(r1);
+            await deviceB.db.replicate.to(remote);
+            await deviceA.db.replicate.from(remote);
+            const displayed = deviceA.getStorage();
+            expect(await displayed.body.text()).toBe(old);
+            expect(deviceA.reflection.get(path)?.revision).toBe(r1);
+            expect((await deviceA.db.get(id))._rev).toBe(r2);
+
+            const targetPath = "multi-device-moved.txt" as FilePathWithPrefix;
+            const movedBody = "Moved edited target\n";
+            expect(await deviceA.storageAccess.deleteVaultItem(path)).toBe(true);
+            let targetRev = "";
+            if (operation === "rename") {
+                const moved = makeFile(movedBody, oldTime, targetPath);
+                deviceA.setStorage(moved);
+                await expect(deviceA.handler.renameFileInDB(moved, path)).resolves.toBe(true);
+                targetRev = (await deviceA.db.get(await deviceA.services.path.path2id(targetPath)))._rev;
+                expect(await revisionContent(deviceA, targetRev, targetPath)).toBe(movedBody);
+            } else {
+                await expect(deviceA.handler.deleteFileFromDB(displayed)).resolves.toBe(true);
+            }
+
+            await deviceA.db.replicate.to(remote);
+            await deviceB.db.replicate.from(remote);
+
+            let reference: string[] | undefined;
+            for (const db of [deviceA.db, deviceB.db, remote]) {
+                const docs = await leaves(db, id);
+                expect(docs).toHaveLength(2);
+                expect(docs.map((doc) => doc._rev)).toContain(r2);
+                expect(docs.find((doc) => doc._rev !== r2)).toMatchObject({ deleted: true });
+                for (const doc of docs) {
+                    expect(doc).toHaveProperty("_revisions.ids.1", r1.split("-")[1]);
+                }
+                const sorted = docs.map((doc) => doc._rev).sort();
+                if (reference === undefined) reference = sorted;
+                else expect(sorted).toEqual(reference);
+            }
+            expect(await revisionContent(deviceB, r2)).toBe(editedB);
+            if (operation === "rename") {
+                expect(await revisionContent(deviceB, targetRev, targetPath)).toBe(movedBody);
+            }
+        },
+        60_000
+    );
 });
