@@ -3,10 +3,10 @@
  * exercised. These keys remain application-owned and must not be added to
  * Commonlib merely to make them available to the LiveSync translator.
  *
- * Japanese overrides may live in liveSyncProvisionalJapaneseMessages while a
- * key remains provisional. Move a message to the YAML catalogue when its wording
- * is ready for the full translation workflow, and remove it from both maps in
- * the same change.
+ * Japanese and Simplified Chinese overrides are optional. Missing translations
+ * fall back to English. When the wording is ready for the full translation
+ * workflow, move the message to the YAML catalogue and remove it from all
+ * provisional maps in the same change.
  */
 export const liveSyncProvisionalEnglishMessages = {
     "Review files which could not be reflected": "Review files which could not be reflected",
@@ -1009,7 +1009,7 @@ export const liveSyncProvisionalJapaneseMessages: Partial<Record<LiveSyncProvisi
         "カウントダウンを停止するには、ダイアログの任意の場所をタップしてください",
 };
 
-export const liveSyncProvisionalChineseMessages: Record<LiveSyncProvisionalMessageKey, string> = {
+export const liveSyncProvisionalChineseMessages: Partial<Record<LiveSyncProvisionalMessageKey, string>> = {
     "Review files which could not be reflected": "审查未能写入库的文件",
     "Review files which could not be reflected into the Vault after synchronisation.": "审查同步后未能写入库的文件。",
     "Review files": "审查文件",
