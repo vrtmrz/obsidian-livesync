@@ -51,7 +51,7 @@ export function createDocumentHistoryOperations(host: HistoryHost, file: FilePat
             applyHistoryLeaf(host, file, selection, confirm),
         restoreDeletion: (revision: string, confirm: (target: FilePath) => Promise<boolean>) =>
             restoreHistoryDeletion(host, file, revision, confirm),
-        restoreContent: (rev: string) => restoreDocumentHistoryRevision(host, file, rev, { isPathValid: isValidPath }),
+        restoreContent: (rev: string) => restoreDocumentHistoryRevision(host, file, rev, isValidPath),
     };
 }
 

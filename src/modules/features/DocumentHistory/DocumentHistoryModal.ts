@@ -473,7 +473,7 @@ export class DocumentHistoryModal extends Modal {
         this.applyButton = this.addAction(buttons, $msg("Apply this revision to Vault"), () =>
             this.applySelectedState()
         );
-        this.recoverButton = this.addAction(buttons, "Back to this revision", () => this.restoreContent());
+        this.recoverButton = this.addAction(buttons, $msg("Restore this content"), () => this.restoreContent());
         this.updateActions();
         this.stopWatching = this.history.onFileChanged(() => this.markHistoryChanged());
         fireAndForget(() => this.loadFile(this.initialRev));
@@ -682,11 +682,7 @@ export class DocumentHistoryModal extends Modal {
         );
         this.recoverButton.hidden = !selected || (!!head && !selected.deleted);
         this.recoverButton.disabled = this.acting || !hasBody;
-        this.recoverButton.setText(
-            selected?.deleted
-                ? $msg("Restore retained content as a new revision")
-                : $msg("Restore content on the current winner")
-        );
+        this.recoverButton.setText(selected?.deleted ? $msg("Restore retained content") : $msg("Restore this content"));
     }
 
     private async saveCopy() {
@@ -769,7 +765,7 @@ export class DocumentHistoryModal extends Modal {
             result = await this.history.restoreContent(sourceRevision);
         } catch (ex) {
             Logger(
-                "Restoring the selected revision failed before Vault reflection completed. Review the file with 'Inspect conflicts and file/database differences' before retrying.",
+                "Could not restore the selected content to the Vault. Check the file before retrying.",
                 LOG_LEVEL_NOTICE
             );
             Logger(ex, LOG_LEVEL_VERBOSE);
@@ -791,41 +787,7 @@ export class DocumentHistoryModal extends Modal {
             Logger("Only an ordinary valid Vault path can be restored from Document History.", LOG_LEVEL_NOTICE);
             return;
         }
-        if (result.status === "database-write-refused") {
-            Logger(
-                "The restored revision could not be created. The file may have changed during the operation, and the Vault was not changed.",
-                LOG_LEVEL_NOTICE
-            );
-            return;
-        }
-        if (result.status === "stored-not-reflected") {
-            Logger(
-                "The restored revision was saved in the local database, but it could not be reflected to the Vault. Use 'Inspect conflicts and file/database differences' to review and apply it.",
-                LOG_LEVEL_NOTICE
-            );
-            if (result.cause) {
-                Logger(result.cause, LOG_LEVEL_VERBOSE);
-            }
-            this.close();
-            return;
-        }
-
-        if (result.conflictCheckError) {
-            Logger(result.conflictCheckError, LOG_LEVEL_VERBOSE);
-        }
-        if (result.conflictsRemain === true) {
-            Logger(
-                "The selected content was restored as a new revision. Other versions remain unresolved; use 'Inspect conflicts and file/database differences' to review them.",
-                LOG_LEVEL_NOTICE
-            );
-        } else if (result.conflictsRemain === false) {
-            Logger("The selected content was restored as a new revision.", LOG_LEVEL_NOTICE);
-        } else {
-            Logger(
-                "The selected content was restored as a new revision. LiveSync could not confirm whether other versions remain; use 'Inspect conflicts and file/database differences' to review the file.",
-                LOG_LEVEL_NOTICE
-            );
-        }
+        Logger("The selected content was written to the Vault.", LOG_LEVEL_NOTICE);
         try {
             await focusFile(result.path);
         } catch (ex) {

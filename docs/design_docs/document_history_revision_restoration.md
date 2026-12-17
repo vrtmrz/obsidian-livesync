@@ -26,11 +26,11 @@ Document History opens on the current PouchDB winner. When a document has
 unresolved conflicts, the branch selector also offers each current conflict
 leaf. Selecting a branch or a revision only changes what the dialogue displays.
 
-Applying a current leaf reflects that exact revision to the Vault. Restoring a
-past revision creates a child of the winner observed at restoration time.
-The selected revision supplies the content or logical deletion. Other conflict
-leaves remain available. A readable logical deletion also offers recovery of
-its retained content as a new, non-deleted revision.
+Applying a current leaf reflects that exact revision to the Vault. Restoring
+historical content writes the selected bytes as an ordinary Vault edit. This
+also applies to readable content retained by a logical deletion. Restoring a
+past deletion is a separate action that creates a logical deletion below the
+current winner.
 
 ## Evidence
 
@@ -42,38 +42,36 @@ Chunks, and Document History could reconstruct the deleted content.
 Selecting the historical **Back to this revision** action restored the file and its exact bytes to the
 Vault. The local database nevertheless retained the same deleted current
 revision after file processing had settled. An additional ordinary Vault save
-then created a new non-deleted successor. This historical reproduction showed
-that content reconstruction worked while the database-aware restoration step
-was missing.
+then created a new non-deleted successor. During the adapter write, the
+watcher recognised its own write in progress and ignored the notification.
+Ordinary Obsidian Vault writes let the watcher process the change.
 
 ## Revision-tree decision
 
-The selected historical revision is the content source. It is not necessarily
-a current leaf and is not used as the parent of the new write.
+The selected revision supplies the bytes. The current document supplies the
+Vault path. The file handler uses the same ancestry rules as for any other
+local edit, including when the user browsed another branch in History.
 
-At the time of the restoration operation, LiveSync reads the current PouchDB
-winner. The new revision is written as a child of that exact winner revision
-and contains the selected historical content with no logical-deletion marker.
-
-For an unconflicted logical deletion:
+For a single logical deletion, recreating the file lets the watcher save a
+non-deleted successor.
 
 ```text
-A -- D (logically deleted winner) -- R (non-deleted restored successor)
+A -- D (logical deletion) -- R (restored content)
 ```
 
-For an existing conflict:
+If the Vault contains revision `C` and its provenance is recorded, a change
+to those bytes extends `C`, even when `W` is the database winner.
 
 ```text
-A -- W (winner) -- R (restored successor)
+A -- W
  \
-  C (existing conflict remains current)
+  C -- R
 ```
 
-Advancing the winner branch is the ordinary meaning of reverting its content.
-The previous winner remains in revision history, while every other conflict
-leaf remains available for conflict resolution. Restoration does not
-manufacture an additional independent branch merely to retain the previous
-winner as another current conflict.
+With unresolved conflicts and no recorded provenance, the file handler checks
+whether the restored bytes match a current leaf. If none matches, it saves
+an independent revision and records it for the next edit. Restoring identical
+bytes need not create a revision.
 
 Use the Inspector to discard a conflict branch. While History is open, any
 database change to that document adds a notice to the file information. The
@@ -82,79 +80,38 @@ conflict disappears. Reopening History shows the updated branches.
 
 ## Persistence and reflection order
 
-Restoration performs these steps in order:
+History reads the selected content, validates the destination, and asks
+Obsidian to modify or create the Vault file. The Vault adapter checks path
+aliases as it does for other writes. A successful action confirms the Vault
+write. The watcher processes the change asynchronously under the current
+synchronisation settings. The user does not need to edit the file again.
 
-1. read and reconstruct the exact selected historical revision;
-2. read the current winner and use its exact revision as the write base;
-3. create Chunks and conditionally write a new non-deleted Metadata revision
-   containing the selected content below that exact winner;
-4. obtain the exact created revision from the database write;
-5. reflect that exact revision to the Vault; and
-6. record the reflected revision as the device-local file provenance.
-
-The database write precedes Vault reflection. If the database write fails, the
-Vault remains unchanged. If the new revision is stored but Vault reflection
-fails, the restored revision remains in database history and the operation
-reports that persistence completed without successful reflection. It does not
-remove the new revision in an attempted rollback. Concurrent database activity
-may subsequently change whether that stored revision is a current leaf or the
-winner.
-
-The new Metadata keeps the current document's creation time, records the
-restoration as a new modification, and derives its size and type from the
-reconstructed bytes. Reusing the historical modification time would make an
-explicit present-day restoration appear older than concurrent changes and
-would interact poorly with modification-time policies.
-
-### Restoration state transition
-
-The selected historical revision `H` supplies content, the winner `W` supplies
-the conditional write base, and `R` is the non-deleted restored revision. These
-are operation roles; winner, Vault-matching, and displayed remain independent
-properties.
-
-| Stage                        | Content source | Winner                                       | Vault relationship                                                   |
-| ---------------------------- | -------------- | -------------------------------------------- | -------------------------------------------------------------------- |
-| Before restoration           | `H`            | current winner `W`                           | unchanged                                                            |
-| After the conditional write  | `H`            | `R` immediately after writing                | Vault state and displayed provenance remain unchanged                |
-| After exact Vault reflection | `H`            | normally `R`; concurrent activity may differ | `R` is Vault-matching and displayed                                  |
-| After a reflection failure   | `H`            | depends on subsequent database activity      | `R` is stored. Inspect the file to determine the Vault state.        |
+The previous design wrote a child of the database winner first and reflected
+that revision back to the Vault. That bypassed the ordinary choice of parent
+when this device was editing another branch.
 
 ## Conflicts and concurrent changes
 
-Existing conflict leaves are never deleted by restoration. When conflicts
-remain after the new revision is written, LiveSync keeps the ordinary conflict
-indicator and conflict-resolution workflow available. The interface explains
-that historical restoration advances the current winner and preserves the other versions.
+Normal batching and conflict resolution apply. For example, if the user
+restores the common ancestor of two Markdown branches, automatic merging
+may then apply the changes from the other branch. **Save revision copy**
+keeps a separate copy of the selected bytes.
 
-Document History does not perform a separate comparison with the winner which
-was current when the dialogue opened. The conditional exact-base write uses an
-ordinary PouchDB new edit. If that base is no longer a writable current leaf,
-PouchDB rejects the write and the dialogue reports that the revision tree
-changed and the operation should be retried. If the base remains current while
-another conflict leaf appears, the write may succeed and both leaves remain
-available.
-
-Commonlib's existing `storeWithBaseRevision` operation cannot provide this
-condition. Its force-write behaviour intentionally uses `new_edits: false` so
-that conflict-preservation workflows can create a branch from a supplied
-ancestor. The restoration path therefore uses a separate
-`storeWithLiveBaseRevision` operation. That operation writes below the supplied
-current leaf with ordinary PouchDB revision checking and never falls back to
-the force path.
-
-The action must not silently fall back to an unbased write after an exact-base
-failure.
+Applying an existing leaf and restoring a historical deletion still use
+explicit database revisions. Restoring a deletion retains the selected
+revision's Chunk references and writes a child of the current winner after
+confirmation. If the database rejects the write, the Vault file remains
+in place. If reflection fails after the write, the new revision remains
+in the database for inspection.
 
 ## History presentation boundary
 
 The active-file command, file picker, Inspector and Vault history open the same
 dialogue. Vault history also supplies the selected revision. The dialogue
 receives operations bound to the document ID and file path. Copy uses the Vault
-writer supplied by the plug-in. The file handler owns Vault reflection, its
-storage protections, and device-local provenance updates. History closes when
-the handler has processed the request. A failed reflection after a new revision
-was stored reports that revision so the user can inspect it.
+writer supplied by the plug-in. History closes after a successful content
+write. If the write fails, the dialogue stays open so the user can check the
+file and retry.
 
 The branch selector appears only for unresolved conflicts. The slider, search
 and diff navigation use the available ancestry of the selected leaf. Diff
@@ -164,11 +121,11 @@ outstanding preview and search results.
 
 | Selected state | Explicit action | Database and local result |
 | --- | --- | --- |
-| Current leaf with content | Apply to Vault | Request reflection of the exact leaf. |
-| Current logical deletion | Apply deletion | Confirm the target and request reflection of the selected deletion. |
-| Historical content | Restore content | Create a non-deleted child of the current winner and request reflection of that revision. |
-| Historical deletion | Restore deletion | Confirm the target, create a logical deletion below the current winner, and request reflection of the new revision. |
-| Readable content retained by a deletion | Restore retained content | Create a non-deleted successor of the winner containing the retained bytes. |
+| Current leaf with content | Apply this revision to Vault | Request reflection of the exact leaf. |
+| Current logical deletion | Apply logical deletion to Vault | Confirm the target and request reflection of the selected deletion. |
+| Historical content | Restore this content | Write the selected bytes as an ordinary Vault edit. |
+| Historical deletion | Restore deletion on the current winner | Confirm the target, create a logical deletion below the current winner, and request reflection of the new revision. |
+| Readable content retained by a deletion | Restore retained content | Write the retained bytes as an ordinary Vault edit. |
 
 History checks the Vault path before and after asking for confirmation. If a
 folder occupies that path, it shows the folder name and keeps History open.
@@ -186,58 +143,34 @@ the **…** button beside the branch selector opens the revision actions.
 
 ## Ownership
 
-LiveSync owns:
-
-- selection and reconstruction of the historical revision;
-- the Document History user interaction and result messages;
-- orchestration of the exact-base write and exact-revision reflection; and
-- presentation of any remaining conflict state.
-
-Commonlib owns:
-
-- Chunk creation and Metadata persistence;
-- `storeWithLiveBaseRevision`, which writes content as a normal child of an
-  exact current leaf and returns the created revision;
-- rejecting an unavailable or stale base revision;
-- reflecting an exact current leaf revision to storage; and
-- recording device-local file-reflection provenance.
-
-The implementation retains `storeWithBaseRevision` for the conflict workflows
-which deliberately create branches. The new conditional operation is narrower
-and is not a replacement for that existing behaviour.
+The plug-in owns revision selection, content reconstruction, the Vault edit,
+and the dialogue messages. Commonlib handles ordinary file events, revision
+provenance, Chunk creation, and Metadata persistence. The file handler also
+reflects exact revisions for the explicit leaf and deletion actions.
 
 ## Non-goals
 
-This change does not:
-
-- identify the origin of malformed or doubled Metadata paths;
-- turn Document History into a complete revision-tree viewer;
-- automatically merge existing conflict leaves;
-- restore unavailable content whose Chunks cannot be reconstructed;
-- mutate an old revision or clear its deletion marker in place;
-- rebuild a local or remote database; or
-- change automatic conflict-resolution policy.
+Document History requires readable Chunks to restore content. It leaves past
+revisions and their deletion markers intact. Database rebuilds, diagnosis of
+malformed Metadata paths, a complete revision-tree viewer, and changes to
+automatic conflict resolution are outside the scope of this action.
 
 ## Verification
 
-The Obsidian History restoration exercise also uses a winner and two competing
+The Obsidian History restoration exercise uses a winner and two competing
 branches in an isolated Vault. It checks exact-revision application and
 provenance, the revision-based export filename and bytes, external resolution of a conflict
 leaf, and the new winner child, absent file, and cleared provenance after a
 historical deletion.
 
-Focused tests cover:
+The real-Obsidian exercise also restores retained content without an extra
+save, verifies the non-deleted successor, and reopens History at that
+revision. With two conflicting branches and no provenance, it restores
+different bytes and checks the independent revision. A second restoration
+from another branch must extend that revision. After restarting Obsidian,
+the exercise checks the file, the recorded revision, its parent, and the
+remaining leaves.
 
-- restoring readable content as a non-deleted child of a deleted winner;
-- returning and reflecting the exact created revision;
-- retaining every existing conflict leaf while advancing the winner branch;
-- refusing an exact-base write when the base is no longer a current leaf;
-- retaining the existing force-write behaviour for callers which deliberately
-  create a conflict branch;
-- leaving the Vault unchanged when database persistence fails; and
-- retaining the stored revision when subsequent Vault reflection fails.
-
-The real-Obsidian regression exercise removes the additional normal Vault save
-from the earlier reproduction. **Restore retained content as a new revision** must itself produce a
-new non-deleted successor revision, restore the exact content to the Vault, and
-reopen Document History at that successor.
+Focused tests cover text and binary content, retained empty files, deletions
+without a body, unavailable revisions, invalid destinations, and Vault write
+failures.

@@ -294,7 +294,7 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
         await selector.selectOption(tree.head);
         await modal.getByText("History conflict content", { exact: true }).waitFor();
         assertEqual(
-            await modal.getByRole("button", { name: "Restore content on the current winner" }).count(),
+            await modal.getByRole("button", { name: "Restore this content" }).count(),
             0,
             "Historical restore must be hidden for a live, non-deleted conflict."
         );
@@ -436,7 +436,105 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
         await page.keyboard.press("Escape");
         await modal.waitFor({ state: "hidden" });
     });
-    return { tree, copyName, applied, liveDeletion, final, externalResolutionKeptPreview: true };
+    // Neither new leaf has the retained historical text. Remove only the device-local
+    // record to simulate a Vault with live bytes and no known editing ancestry.
+    const branches = await evaluate<{ local: string; remote: string }>(`
+        const parent=await db.getRaw(id);
+        const store=async text=>{
+            const body=new Blob([text],{type:"text/plain"});
+            return core.databaseFileAccess.storeWithBaseRevision({
+                name:path.split("/").pop(),path,body,stat:{type:"file",size:body.size,ctime:parent.ctime,mtime:Date.now()}
+            },parent._rev,true);
+        };
+        const local=await store("Local branch");
+        const remote=await store("Remote branch");
+        if(!local||!remote||!await core.fileHandler.dbToStorageWithSpecificRev(path,local,true)) throw new Error("Could not prepare untracked storage");
+        await core.services.fileProcessing.commitPendingFileEvents();
+        await core.services.keyValueDB.openSimpleStore("file-reflection-provenance-v1").delete(path);
+        return JSON.stringify({local,remote});
+    `);
+
+    const restoreFromBranch = async (branch: string, retained: boolean) => {
+        await openHistoryPicker(cli, session.cliEnv);
+        await withHistoryPage(async (page) => {
+            const prompt = page.locator(".prompt").last();
+            await prompt.locator(".prompt-input").fill(notePath);
+            await prompt.locator(".suggestion-item").filter({ hasText: notePath }).first().click();
+            const selector = page.getByRole("combobox", { name: "History branch" });
+            const modal = page.locator(".modal").filter({ has: selector });
+            await selector.selectOption(branch);
+            await modal.getByText(retained ? "Local branch" : "Remote branch", { exact: true }).waitFor();
+            if (retained) {
+                await modal.locator('button[title="Older revision"]').click();
+            } else {
+                await modal.locator('input[type="range"]').press("Home");
+            }
+            await modal.getByText(retained ? "History conflict content" : contentMarker, { exact: false }).waitFor();
+            await modal
+                .getByRole("button", { name: retained ? "Restore retained content" : "Restore this content" })
+                .click();
+            await modal.waitFor({ state: "hidden", timeout: 10000 });
+        });
+    };
+    await restoreFromBranch(branches.local, true);
+    const independent = await waitForHistoryEdit(cli, session.cliEnv, "History conflict content");
+    assertTrue(/^1-/u.test(independent.revision), "Unknown content did not establish independent provenance.");
+    assertEqual(
+        independent.leaves.join(","),
+        [branches.local, branches.remote, independent.revision].sort().join(","),
+        "The independent edit changed another branch."
+    );
+
+    // Browsing another branch changes the source of the bytes, not the Vault's editing ancestry.
+    await restoreFromBranch(branches.remote, false);
+    const restoredBranch = await waitForHistoryEdit(cli, session.cliEnv, noteContent);
+    assertEqual(restoredBranch.parent, independent.revision, "The edit did not extend the Vault's recorded revision.");
+    assertEqual(
+        restoredBranch.leaves.join(","),
+        [branches.local, branches.remote, restoredBranch.revision].sort().join(","),
+        "The edit retired an unrelated branch."
+    );
+    return {
+        tree,
+        copyName,
+        applied,
+        liveDeletion,
+        final,
+        independent,
+        restoredBranch,
+        externalResolutionKeptPreview: true,
+    };
+}
+
+/** Wait for the watcher to record the actual Vault bytes and their database revision. */
+async function waitForHistoryEdit(cli: string, env: NodeJS.ProcessEnv, expected: string) {
+    return evalObsidianJson<{ revision: string; parent?: string; leaves: string[] }>(
+        cli,
+        `(async()=>{
+            const core=app.plugins.plugins["obsidian-livesync"].core, db=core.localDatabase;
+            const path=${JSON.stringify(notePath)}, id=await core.services.path.path2id(path);
+            const expected=${JSON.stringify(expected)};
+            const records=core.services.keyValueDB.openSimpleStore("file-reflection-provenance-v1");
+            const deadline=Date.now()+30000;
+            do {
+                await core.services.fileProcessing.commitPendingFileEvents();
+                const record=await records.get(path);
+                if(record && await app.vault.adapter.read(path)===expected){
+                    const rev=record.revision;
+                    const entry=await db.getDBEntry(path,{rev},false,false,true);
+                    if(entry && !entry.deleted && entry.data.join("")===expected){
+                        const doc=await db.getRaw(id,{rev,revs_info:true});
+                        const latest=await db.getRaw(id,{conflicts:true});
+                        const leaves=[latest._rev,...(latest._conflicts||[])].sort();
+                        return JSON.stringify({revision:rev,parent:doc._revs_info[1]?.rev,leaves});
+                    }
+                }
+                await new Promise(resolve=>setTimeout(resolve,100));
+            } while(Date.now()<deadline);
+            throw new Error("The Vault and its recorded revision did not reach the selected content");
+        })()`,
+        env
+    );
 }
 
 async function captureStep(page: Page, screenshotDir: string, step: string): Promise<string> {
@@ -542,7 +640,7 @@ async function main(): Promise<void> {
             });
             await modal.getByText(contentMarker, { exact: false }).waitFor({ state: "visible", timeout: 10000 });
             const restoreButton = modal.getByRole("button", {
-                name: "Restore retained content as a new revision",
+                name: "Restore retained content",
                 exact: true,
             });
             await restoreButton.waitFor({ state: "visible", timeout: 10000 });
@@ -618,11 +716,21 @@ async function main(): Promise<void> {
         });
 
         const branchHistory = await exerciseConflictHistory(cli.binary, session, screenshotDir);
+        await session.app.stop();
+        session = undefined;
+        session = await startObsidianLiveSyncSession({ binary, cliBinary: cli.binary, vault });
+        await waitForLiveSyncCoreReady(cli.binary, session.cliEnv);
+        const afterRestart = await waitForHistoryEdit(cli.binary, session.cliEnv, noteContent);
+        assertEqual(
+            JSON.stringify(afterRestart),
+            JSON.stringify(branchHistory.restoredBranch),
+            "Restart changed the restored file, ancestry or leaves."
+        );
 
         await mkdir(screenshotDir, { recursive: true });
         await writeFile(
             reportPath,
-            `${JSON.stringify({ notePath, deletion, restored, branchHistory, screenshots }, null, 2)}\n`,
+            `${JSON.stringify({ notePath, deletion, restored, branchHistory, afterRestart, screenshots }, null, 2)}\n`,
             "utf-8"
         );
         console.log("Document History soft-deletion restoration E2E passed.");

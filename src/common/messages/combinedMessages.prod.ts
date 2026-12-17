@@ -9684,9 +9684,6 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
             "zh-tw":
                 "強烈建議重新啟動 Obsidian。在重新啟動之前，部分變更可能尚未生效，顯示也可能不一致。你確定要現在重新啟動嗎？",
         },
-    "Restore content on the current winner": {
-        def: "Restore content on the current winner",
-    },
     "Restore deletion on the current winner": {
         def: "Restore deletion on the current winner",
     },
@@ -9699,8 +9696,11 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "从远端恢复或重建本地数据库。",
         "zh-tw": "從遠端還原或重建本機資料庫。",
     },
-    "Restore retained content as a new revision": {
-        def: "Restore retained content as a new revision",
+    "Restore retained content": {
+        def: "Restore retained content",
+    },
+    "Restore this content": {
+        def: "Restore this content",
     },
     Rev: {
         def: "Rev",
