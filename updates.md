@@ -16,6 +16,7 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 - **Restoring content from Document History now works like editing the file in the Vault.**
     - When we restore a deleted note, we no longer need to save it again for Self-hosted LiveSync to pick up the change. The usual conflict resolution settings apply, including automatic merging.
+- **Hidden File Sync now refreshes an open JSON conflict comparison when it picks up a local edit to the same file.**
 - **Notes moved with another tool are less likely to reappear in their old location after a restart.** [#1424](https://github.com/vrtmrz/obsidian-livesync/issues/1424)
     - Self-hosted LiveSync now processes deletions and renames that Obsidian reports while the plug-in is reading the note. Copies that have already reappeared remain in the Vault.
 - **Moving or deleting a note preserves concurrent edits from other devices.**

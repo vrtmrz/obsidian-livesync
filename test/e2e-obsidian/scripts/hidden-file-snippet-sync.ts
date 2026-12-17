@@ -27,6 +27,7 @@ import {
     configureCouchDb,
     createE2eCouchDbPluginData,
     createE2eObsidianDeviceLocalState,
+    initialiseTemporaryDatabase,
     prepareRemote,
     pushLocalChanges,
     waitForLiveSyncCoreReady,
@@ -592,18 +593,26 @@ async function startConfiguredSession(
         syncInternalFilesTargetPatterns: "",
         ...overrides,
     };
+    const dataPath = ".obsidian/plugins/obsidian-livesync/data.json";
+    const fresh = !(await pathExists(vault.path, dataPath));
+    const pluginData = createE2eCouchDbPluginData(couchDbSettings, hiddenFileSettings);
+    if (fresh) {
+        pluginData.isConfigured = false;
+    } else {
+        const previous = JSON.parse(await readVaultFile(vault.path, dataPath));
+        pluginData.localDatabaseIdentity = previous.localDatabaseIdentity;
+        pluginData.additionalSuffixOfDatabaseName = previous.additionalSuffixOfDatabaseName;
+    }
     const session = await startObsidianLiveSyncSession({
         binary: context.binary,
         cliBinary: context.cliBinary,
         vault,
         startupGraceMs: Number(process.env.E2E_OBSIDIAN_STARTUP_GRACE_MS ?? 1000),
-        // A fresh Vault waits for onboarding before opening its local database.
-        // Seed the same isolated settings used by configureCouchDb so that the
-        // application lifecycle can become ready without a user interaction.
-        pluginData: createE2eCouchDbPluginData(couchDbSettings, hiddenFileSettings),
+        pluginData,
         localStorageEntries: createE2eObsidianDeviceLocalState(vault.name),
     });
     context.activeSessions.add(session);
+    if (fresh) await initialiseTemporaryDatabase(context.cliBinary, session.cliEnv, vault.name);
     await waitForLiveSyncCoreReady(context.cliBinary, session.cliEnv);
     await assertE2eCompatibilityMarker(context.cliBinary, session.cliEnv);
     await configureCouchDb(context.cliBinary, session.cliEnv, couchDbSettings, hiddenFileSettings);
@@ -980,7 +989,24 @@ async function runJsonManualConflictReplacement(context: RunnerContext, vault: T
         "The competing hidden content became unreadable after cancelling the first dialogue."
     );
 
+    // Let the watcher alone replace the second comparison after a local edit.
+    await evalObsidianJson(
+        context.cliBinary,
+        "JSON.stringify(app.plugins.plugins['obsidian-livesync'].core.services.setting.currentSettings().watchInternalFileChanges=true)",
+        session.cliEnv
+    );
+    const watchedMarker = `watched-${context.dbName}`;
+    const edited = JSON.stringify({ shared: "edited", fromA: true, fromB: true, latestMarker, watchedMarker }, null, 4);
+    await writeVaultFile(vault.path, replacementMergeJsonPath, edited);
     await withObsidianPage(obsidianRemoteDebuggingPort(), async (page) => {
+        await page.waitForFunction(
+            (key) => {
+                const state = (globalThis as unknown as Record<string, HiddenJsonComparisonObservation>)[key];
+                return state.calls.length >= 3 && state.calls[1].done;
+            },
+            hiddenConflictComparisonStateKey,
+            { timeout: 10000 }
+        );
         const optionAB = page.locator('label:has(input[name="disp"][value="AB"])').last();
         await optionAB.waitFor({ state: "visible", timeout: 10000 });
         await optionAB.click();
@@ -1001,7 +1027,7 @@ async function runJsonManualConflictReplacement(context: RunnerContext, vault: T
                 ).map((element) => element.value);
                 return `${modal.innerText}\n${values.join("\n")}`.includes(marker);
             },
-            latestMarker,
+            watchedMarker,
             { timeout: 10000 }
         );
         await page.getByRole("button", { name: "Apply" }).last().click();
@@ -1009,7 +1035,7 @@ async function runJsonManualConflictReplacement(context: RunnerContext, vault: T
     await waitForHiddenConflictResolution(context.cliBinary, session.cliEnv);
 
     const resolved = await waitForPathContent(vault.path, replacementMergeJsonPath, (content) =>
-        hasJsonValues(content, { shared: "latest", fromA: true, fromB: true, latestMarker })
+        hasJsonValues(content, { shared: "edited", fromA: true, fromB: true, latestMarker, watchedMarker })
     );
     await assertResolvedHiddenContent(context.cliBinary, session.cliEnv, replacementMergeJsonPath, resolved);
     const parsed = JSON.parse(resolved) as Record<string, unknown>;
@@ -1022,7 +1048,9 @@ async function runJsonManualConflictReplacement(context: RunnerContext, vault: T
         false,
         "The replaced hidden JSON comparison did not remain cancelled."
     );
-    assertEqual(finalDialogueState.calls[1].done, true, "The replacement hidden JSON comparison did not complete.");
+    assertEqual(finalDialogueState.calls.length, 3, "The local edit must replace the comparison exactly once.");
+    assertEqual(finalDialogueState.calls[1].result, false, "The local edit did not cancel the previous comparison.");
+    assertEqual(finalDialogueState.calls[2].result, true, "The comparison with the local edit was not applied.");
     await withObsidianPage(obsidianRemoteDebuggingPort(), async (page) => {
         const finalState = await page.evaluate((key) => {
             const state = (globalThis as unknown as Record<string, { firstModal: HTMLElement } | undefined>)[key];

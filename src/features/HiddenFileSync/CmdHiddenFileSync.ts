@@ -1819,6 +1819,9 @@ Offline Changed files: ${files.length}`;
                 if (ret && ret.ok) {
                     saveData._rev = ret.rev;
                     this.updateLastProcessed(storeFilePath, saveData, fileInfo.stat);
+                    if (!conflictBaseRevision && !recovery) {
+                        this.queueConflictCheck(prefixedFileName);
+                    }
                 }
                 const success = ret && ret.ok;
                 if (!success && strict) {
