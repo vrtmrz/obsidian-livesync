@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { join } from "node:path";
+import type { Page } from "playwright";
 import { DEVICE_ID_PREFERRED, MILESTONE_DOCID } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { deriveIdKey, formatIdRecoveryCode } from "@vrtmrz/livesync-commonlib/settings";
 import { evalObsidianJson } from "../runner/cli.ts";
@@ -111,6 +114,59 @@ async function captureFailure(session: ObsidianLiveSyncSession, label: string): 
     ).catch(() => undefined);
     if (screenshot) {
         console.error(`Manual CouchDB failure screenshot: ${screenshot}`);
+    }
+}
+
+/** Use a rejecting endpoint so the same form remains available for the authenticated setup. */
+async function checkBlankCredentials(page: Page, couchDb: CouchDbConfig): Promise<void> {
+    const sentAuthorization: boolean[] = [];
+    const server = createServer((request, response) => {
+        sentAuthorization.push(request.headers.authorization !== undefined);
+        response.writeHead(403, { "Content-Type": "application/json" });
+        response.end(JSON.stringify({ error: "forbidden", reason: "Test endpoint" }));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Missing test endpoint address.");
+        const form = modalByTitle(page, "CouchDB Configuration");
+        const internal = form.locator('input[name="couchdb-use-internal-api"]');
+        const wasChecked = await internal.isChecked();
+        const username = form.locator('input[name="couchdb-username"]');
+        const password = form.locator('input[name="couchdb-password"]');
+        const url = form.locator('input[name="couchdb-url"]');
+        await username.fill("");
+        await password.fill("");
+        await internal.check();
+        await url.fill(`http://127.0.0.1:${address.port}`);
+        const connect = form.getByRole("button", { name: "Create or connect to database and continue", exact: true });
+        const confirmation = modalByTitle(page, "Connect without CouchDB credentials?");
+        await connect.click({ timeout: uiTimeoutMs });
+        await confirmation.getByRole("button", { name: "No", exact: true }).click({ timeout: uiTimeoutMs });
+        await confirmation.waitFor({ state: "hidden", timeout: uiTimeoutMs });
+        await connect.waitFor({ state: "visible", timeout: uiTimeoutMs });
+        assertEqual(sentAuthorization.length, 0, "Declining the connection contacted the server.");
+
+        await connect.click({ timeout: uiTimeoutMs });
+        await confirmation.getByRole("button", { name: "Yes", exact: true }).click({ timeout: uiTimeoutMs });
+        await form
+            .getByText(/Failed to connect to the server/)
+            .first()
+            .waitFor({ timeout: uiTimeoutMs });
+        assertEqual(sentAuthorization.length > 0, true, "Accepting the connection did not contact the server.");
+        assertEqual(
+            sentAuthorization.some(Boolean),
+            false,
+            "Blank credentials sent an automatic Authorization header."
+        );
+        await url.fill(couchDb.uri);
+        await username.fill(couchDb.username);
+        await password.fill(couchDb.password);
+        await internal.setChecked(wasChecked);
+    } finally {
+        server.close();
+        server.closeAllConnections();
     }
 }
 
@@ -350,6 +406,7 @@ async function enterManualCouchDBSettings(
 
     await withObsidianPage(port, async (page) => {
         const couchDB = modalByTitle(page, "CouchDB Configuration");
+        await checkBlankCredentials(page, couchDb);
         await couchDB
             .getByRole("button", { name: "Create or connect to database and continue", exact: true })
             .click({ timeout: uiTimeoutMs });

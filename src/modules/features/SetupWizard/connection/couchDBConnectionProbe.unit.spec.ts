@@ -82,6 +82,12 @@ describe("CouchDB setup credentials", () => {
         expect(canProceedWithCouchDB({ ...settings, couchDB_USER: "user", couchDB_PASSWORD: "pass" })).toBe(true);
     });
 
+    it("requires a non-blank JWT key even when both credential fields are filled", () => {
+        const jwt = { ...settings, couchDB_USER: "user", couchDB_PASSWORD: "pass", useJWT: true };
+        expect(canProceedWithCouchDB({ ...jwt, jwtKey: " " })).toBe(false);
+        expect(canProceedWithCouchDB({ ...jwt, jwtKey: "test-key" })).toBe(true);
+    });
+
     it.each([
         { couchDB_USER: "user" },
         { couchDB_PASSWORD: "pass" },
