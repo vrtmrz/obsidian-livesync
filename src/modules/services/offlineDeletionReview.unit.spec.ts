@@ -74,6 +74,33 @@ describe("the dialogue about a stopped start-up scan", () => {
         expect(lines[first + 27].startsWith(expected.after)).toBe(true);
     });
 
+    it("shows all 1000 paths when the folded list is exactly full", async () => {
+        const paths = notes(1000);
+        const { message } = await ask(paths);
+
+        expect(message.split("\n").filter((line) => line.startsWith(">"))).toEqual([
+            "> [!DETAILS]- All 1000 paths",
+            ...paths.map((path) => `> - \`${path}\``),
+        ]);
+        expect(message).not.toContain("including those not shown");
+    });
+
+    it.each([1001, 1003])("explains outside the folded list that confirmation covers all %i files", async (count) => {
+        const paths = notes(count);
+        const { message } = await ask(paths);
+
+        expect(message).toContain(`> [!DETAILS]- First 1000 of ${count} paths\n`);
+        expect(message.split("\n").filter((line) => line.startsWith("> - "))).toEqual(
+            paths.slice(0, 1000).map((path) => `> - \`${path}\``)
+        );
+        for (const path of paths.slice(1000)) {
+            expect(message).not.toContain(path);
+        }
+        expect(message).toContain(
+            `\n\nYour confirmation applies to all ${count} missing files, including those not shown.\n\n`
+        );
+    });
+
     it("offers to keep Self-hosted LiveSync stopped first and by default", async () => {
         const { buttons, options } = await ask(twelve);
 
@@ -146,17 +173,18 @@ describe("the list of paths in that dialogue", () => {
         expect(listOfflineDeletionPaths(few, more, all)).toBe(few.map((path) => `- \`${path}\``).join("\n"));
     });
 
-    it("folds the list of all paths, and leaves out those beyond a thousand", () => {
+    it("folds the first thousand paths and counts the remaining paths", () => {
         const many = notes(1003);
+        const title = (count: number) => `First 1000 of ${count} paths`;
 
-        const lines = listOfflineDeletionPaths(many, more, all).split("\n");
+        const lines = listOfflineDeletionPaths(many, more, title).split("\n");
 
         expect(lines.slice(0, 14)).toEqual([
             ...many.slice(0, 10).map((path) => `- \`${path}\``),
             "",
             "and 993 more",
             "",
-            "> [!DETAILS]- All 1003 paths",
+            "> [!DETAILS]- First 1000 of 1003 paths",
         ]);
         expect(lines.slice(14, 1014)).toEqual(many.slice(0, 1000).map((path) => `> - \`${path}\``));
         expect(lines.slice(1014)).toEqual([">", "> and 3 more"]);

@@ -17,9 +17,9 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 - **Start-up now stops and asks before recording many missing files as deleted.**
     - Starting while the Vault folder is incomplete
         - If a backup restore, or a network or cloud folder, has not finished when Obsidian starts, the missing files look as though we deleted them while Obsidian was closed. Recording them as deleted would delete them on every device.
-        - When more than ten files are missing, or more than a tenth of a larger Vault, the plug-in now stops before synchronising. The **Many files are missing from this Vault** dialogue lists their paths.
-        - **Keep Self-hosted LiveSync stopped** is the default and records nothing. Once the files are back, restart Obsidian.
-        - If we deleted, moved, or renamed the files on purpose, **Record the deletions this once** lets that start-up record them. The plug-in then checks the Vault again. If more files than the limit are missing and any of them was not in the dialogue, it asks again and records nothing.
+        - When more than ten files are missing, or more than a tenth of a larger Vault, the plug-in now stops before synchronising. The **Many files are missing from this Vault** dialogue lists up to 1,000 paths. Our choice applies to all the missing files, including those not shown.
+        - **Keep Self-hosted LiveSync stopped** is the default and leaves these deletions unrecorded. Once the files are back, restart Obsidian.
+        - If we deleted, moved, or renamed the files on purpose, **Record the deletions this once** lets that start-up record them. The plug-in then checks the Vault again. If the number of missing files still exceeds the limit and the check finds a newly missing file, it asks again before recording any of these deletions.
         - Fewer missing files are recorded as deleted without a question, as before. A Vault of ten files or fewer is therefore not protected.
     - See [Many files are missing from this Vault](https://github.com/vrtmrz/obsidian-livesync/blob/main/docs/troubleshooting.md#many-files-are-missing-from-this-vault) for what to check before answering.
 

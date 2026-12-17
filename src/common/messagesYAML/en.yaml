@@ -1179,6 +1179,7 @@ obsidianLiveSyncSettingTab:
 Of course, we can back up the data before proceeding.: Of course, we can back up the data before proceeding.
 Off: Off
 offlineDeletionReview:
+    msgConfirmationScope: "Your confirmation applies to all ${count} missing files, including those not shown."
     msgMore: "…and ${count} more"
     msgStopped: |-
         ${count} files are in the local database but missing from this Vault. That is more than the ${limit} deletions which Self-hosted LiveSync records without confirmation, so it has stopped before starting synchronisation. Recording them as deleted would delete them on every device.
@@ -1191,6 +1192,7 @@ offlineDeletionReview:
     optionKeepStopped: Keep Self-hosted LiveSync stopped
     optionRecordOnce: Record the deletions this once
     titleAllPaths: "All ${count} paths"
+    titleFirstPaths: "First ${shown} of ${count} paths"
     titleStopped: Many files are missing from this Vault
 offlineScanner:
     msgMoreOfflineDeletions: "…and ${count} more"

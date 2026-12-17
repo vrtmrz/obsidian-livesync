@@ -23,13 +23,13 @@ export function asInlineCode(path: string): string {
  * List the paths of a stopped start-up scan for its dialogue.
  * @param paths - Every path which the scan would have recorded as deleted.
  * @param more - Text for the paths which a list leaves out, given their number.
- * @param allTitle - Title of the folded list, given the number of paths.
+ * @param foldedTitle - Title of the folded list, given the total number of paths.
  * @returns The first paths, and, when there are more, how many, followed by a folded list of up to a thousand of them.
  */
 export function listOfflineDeletionPaths(
     paths: readonly string[],
     more: (count: number) => string,
-    allTitle: (count: number) => string
+    foldedTitle: (count: number) => string
 ): string {
     const shown = paths.slice(0, PREVIEW_COUNT).map((path) => `- ${asInlineCode(path)}`);
     if (paths.length <= shown.length) {
@@ -45,7 +45,7 @@ export function listOfflineDeletionPaths(
         "",
         more(paths.length - shown.length),
         "",
-        `> [!DETAILS]- ${allTitle(paths.length)}`,
+        `> [!DETAILS]- ${foldedTitle(paths.length)}`,
         ...folded,
     ].join("\n");
 }
@@ -64,11 +64,18 @@ export async function askToRecordOfflineDeletionsOnce(
 ): Promise<boolean> {
     const KEEP_STOPPED = $msg("offlineDeletionReview.optionKeepStopped");
     const RECORD_ONCE = $msg("offlineDeletionReview.optionRecordOnce");
-    const listed = listOfflineDeletionPaths(
+    const hasHiddenPaths = paths.length > FOLDED_COUNT;
+    let listed = listOfflineDeletionPaths(
         paths,
         (count) => $msg("offlineDeletionReview.msgMore", { count: `${count}` }),
-        (count) => $msg("offlineDeletionReview.titleAllPaths", { count: `${count}` })
+        (count) =>
+            hasHiddenPaths
+                ? $msg("offlineDeletionReview.titleFirstPaths", { shown: `${FOLDED_COUNT}`, count: `${count}` })
+                : $msg("offlineDeletionReview.titleAllPaths", { count: `${count}` })
     );
+    if (hasHiddenPaths) {
+        listed += "\n\n" + $msg("offlineDeletionReview.msgConfirmationScope", { count: `${paths.length}` });
+    }
     // The paths are inserted afterwards, so that a `$` in a file name is not read as a replacement pattern.
     const message = $msg("offlineDeletionReview.msgStopped", {
         count: `${paths.length}`,

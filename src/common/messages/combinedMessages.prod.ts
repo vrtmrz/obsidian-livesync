@@ -7859,6 +7859,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "关闭",
         "zh-tw": "關閉",
     },
+    "offlineDeletionReview.msgConfirmationScope": {
+        def: "Your confirmation applies to all ${count} missing files, including those not shown.",
+    },
     "offlineDeletionReview.msgMore": {
         def: "…and ${count} more",
         ko: "…외 ${count}개",
@@ -7878,6 +7881,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     "offlineDeletionReview.titleAllPaths": {
         def: "All ${count} paths",
         ko: "전체 경로 ${count}개",
+    },
+    "offlineDeletionReview.titleFirstPaths": {
+        def: "First ${shown} of ${count} paths",
     },
     "offlineDeletionReview.titleStopped": {
         def: "Many files are missing from this Vault",
