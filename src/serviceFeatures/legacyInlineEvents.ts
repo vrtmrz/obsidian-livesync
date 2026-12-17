@@ -3,7 +3,7 @@ import {
     expandDocumentIDPrefix,
     id2path_base,
     isFilePath,
-    isSpecificSchemePath,
+    isDisallowedVaultPathScheme,
 } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
 import { parseFilePath } from "@vrtmrz/livesync-commonlib/storage";
 import type { DocumentID, FilePathWithPrefix } from "@vrtmrz/livesync-commonlib/compat/common/types";
@@ -15,7 +15,7 @@ export function legacyInlineTarget(doc: LegacyInlineNote): LegacyInlineTarget | 
     if (doc._deleted) return;
     if (!doc.path && expandDocumentIDPrefix(doc._id)[0]) return;
     const path = doc.path ?? id2path_base(doc._id);
-    if (!path || !isFilePath(path) || isSpecificSchemePath(path, "file")) return;
+    if (!path || !isFilePath(path) || isDisallowedVaultPathScheme(path)) return;
     try {
         parseFilePath(path);
     } catch {

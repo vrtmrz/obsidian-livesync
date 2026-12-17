@@ -1,5 +1,6 @@
 import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
-import { Logger, LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "@vrtmrz/livesync-commonlib/compat/common/logger";
+import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "@vrtmrz/livesync-commonlib/compat/common/logger";
+import { createInstanceLogFunction, type LogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
 import { $msg } from "@/common/translation";
 import type { ObsidianNoticeGroups } from "@/modules/services/ObsidianNoticeGroups";
 import { convertLegacyInlineFile, listLegacyInlineFiles } from "./legacyInlineConversion";
@@ -19,11 +20,11 @@ const resultMessages = {
 } as const;
 
 /** Offer each live legacy leaf separately, including conflicts with the same path. */
-async function pickLegacyInlineFile(host: NecessaryServices<"database" | "UI", never>) {
+async function pickLegacyInlineFile(host: NecessaryServices<"database" | "UI", never>, log: LogFunction) {
     try {
         const targets = await listLegacyInlineFiles(host);
         if (targets.length === 0) {
-            Logger($msg("LegacyInline.None"), LOG_LEVEL_NOTICE);
+            log($msg("LegacyInline.None"), LOG_LEVEL_NOTICE);
             return;
         }
         const choices = new Map(targets.map((target) => [target.path + " (" + target.revision + ")", target]));
@@ -33,14 +34,15 @@ async function pickLegacyInlineFile(host: NecessaryServices<"database" | "UI", n
         );
         return choices.get(selection);
     } catch (error) {
-        Logger($msg("LegacyInline.ListFailed"), LOG_LEVEL_NOTICE);
-        Logger(error, LOG_LEVEL_VERBOSE);
+        log($msg("LegacyInline.ListFailed"), LOG_LEVEL_NOTICE);
+        log(error, LOG_LEVEL_VERBOSE);
     }
 }
 
 /** Connect manual conversion requests from the Inspector, Notice actions and command palette. */
 export function useLegacyInlineConversion(host: LegacyInlineConversionHost, notices: ObsidianNoticeGroups): void {
     const { services } = host;
+    const log = createInstanceLogFunction("SF:LegacyInlineConversion", services.API);
     const events = services.context.events;
     const group = "legacy-inline-files";
     const request = (target: LegacyInlineTarget) => events.emitEvent(EVENT_CONVERT_LEGACY_INLINE, target);
@@ -55,12 +57,12 @@ export function useLegacyInlineConversion(host: LegacyInlineConversionHost, noti
         const file = { FILE: target.path };
         try {
             const result = await convertLegacyInlineFile(host, target);
-            Logger($msg(resultMessages[result], file), LOG_LEVEL_NOTICE);
+            log($msg(resultMessages[result], file), LOG_LEVEL_NOTICE);
             if (result === "converted" || result === "stale")
                 notices.removeItem(group, target.id + "@" + target.revision);
         } catch (error) {
-            Logger($msg("LegacyInline.Failed", file), LOG_LEVEL_NOTICE);
-            Logger(error, LOG_LEVEL_VERBOSE);
+            log($msg("LegacyInline.Failed", file), LOG_LEVEL_NOTICE);
+            log(error, LOG_LEVEL_VERBOSE);
         }
     });
     services.appLifecycle.onInitialise.addHandler(() => {
@@ -68,7 +70,7 @@ export function useLegacyInlineConversion(host: LegacyInlineConversionHost, noti
             id: "convert-legacy-inline-file",
             name: $msg("LegacyInline.Pick"),
             callback: async () => {
-                const target = await pickLegacyInlineFile(host);
+                const target = await pickLegacyInlineFile(host, log);
                 if (target) request(target);
             },
         });

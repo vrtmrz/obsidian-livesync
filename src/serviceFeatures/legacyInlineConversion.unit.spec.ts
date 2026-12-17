@@ -1,6 +1,6 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createLiveSyncEventHub } from "@vrtmrz/livesync-commonlib/context";
-import { Logger } from "@vrtmrz/livesync-commonlib/compat/common/logger";
+import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "@vrtmrz/livesync-commonlib/compat/common/logger";
 import type { LegacyInlineTarget } from "./legacyInlineEvents";
 import { EVENT_CONVERT_LEGACY_INLINE, EVENT_LEGACY_INLINE_SKIPPED, legacyInlineTarget } from "./legacyInlineEvents";
 import { convertLegacyInlineFile, listLegacyInlineFiles } from "./legacyInlineConversion";
@@ -8,19 +8,10 @@ import { useLegacyInlineConversion } from "./useLegacyInlineConversion";
 import type { DocumentID, FilePathWithPrefix, SavingEntry } from "@vrtmrz/livesync-commonlib/compat/common/types";
 
 vi.mock("@/common/utils", () => ({ isValidPath: () => true }));
-vi.mock("@vrtmrz/livesync-commonlib/compat/common/logger", () => ({
-    Logger: vi.fn(),
-    LOG_LEVEL_NOTICE: "notice",
-    LOG_LEVEL_VERBOSE: "verbose",
-}));
 vi.mock("@/common/translation", () => ({
     $msg: (key: string, params?: Record<string, string>) =>
         params?.FILE !== undefined ? `${key}:${params.FILE}` : key,
 }));
-
-beforeEach(() => {
-    vi.clearAllMocks();
-});
 
 const id = "letter.md" as DocumentID;
 const target = { id, path: "letter.md", revision: "2-old" } as LegacyInlineTarget;
@@ -124,7 +115,10 @@ function setupConversionEvent(extra: Record<string, unknown> = {}) {
     const services = {
         database: { localDatabase: { ...f.db, findAllDocNames, allDocsRaw } },
         path: { path2id: async () => id },
-        API: { addCommand: vi.fn<(_command: { id: string; callback: () => Promise<void> }) => void>() },
+        API: {
+            addCommand: vi.fn<(_command: { id: string; callback: () => Promise<void> }) => void>(),
+            addLog: vi.fn(),
+        },
         appLifecycle: {
             onInitialise: { addHandler: vi.fn<(_handler: () => Promise<boolean>) => void>() },
             onUnload: { addHandler: vi.fn<(_handler: () => Promise<boolean>) => void>() },
@@ -143,10 +137,7 @@ it("converts through the conversion event with the exact base revision and clear
     const f = setupConversionEvent({ data: "SGVsbG8=" });
     f.events.emitEvent(EVENT_CONVERT_LEGACY_INLINE, target);
     await vi.waitFor(() =>
-        expect(vi.mocked(Logger)).toHaveBeenCalledWith(
-            expect.stringContaining("LegacyInline.Converted"),
-            expect.anything()
-        )
+        expect(f.services.API.addLog).toHaveBeenCalledWith("LegacyInline.Converted:" + target.path, LOG_LEVEL_NOTICE, "")
     );
     expect(f.putDBEntryWithLiveBaseRevision).toHaveBeenCalledWith(
         expect.objectContaining({ _id: id }),
@@ -159,10 +150,7 @@ it("writes nothing and keeps the notice when the event target holds malformed co
     const f = setupConversionEvent({ data: "not!base64" });
     f.events.emitEvent(EVENT_CONVERT_LEGACY_INLINE, target);
     await vi.waitFor(() =>
-        expect(vi.mocked(Logger)).toHaveBeenCalledWith(
-            expect.stringContaining("LegacyInline.Failed"),
-            expect.anything()
-        )
+        expect(f.services.API.addLog).toHaveBeenCalledWith("LegacyInline.Failed:" + target.path, LOG_LEVEL_NOTICE, "")
     );
     expect(f.putDBEntryWithLiveBaseRevision).not.toHaveBeenCalled();
     expect(f.notices.removeItem).not.toHaveBeenCalled();
@@ -199,10 +187,12 @@ it("lists live revisions for the command and converts only after a selection", a
     await command.callback();
     await vi.waitFor(() => expect(f.notices.removeItem).toHaveBeenCalledOnce());
     await command.callback();
-    expect(Logger).toHaveBeenCalledWith("LegacyInline.None", expect.anything());
-    f.allDocsRaw.mockRejectedValueOnce(new Error("database closed"));
+    expect(f.services.API.addLog).toHaveBeenCalledWith("LegacyInline.None", LOG_LEVEL_NOTICE, "");
+    const error = new Error("database closed");
+    f.allDocsRaw.mockRejectedValueOnce(error);
     await command.callback();
-    expect(Logger).toHaveBeenCalledWith("LegacyInline.ListFailed", expect.anything());
+    expect(f.services.API.addLog).toHaveBeenCalledWith("LegacyInline.ListFailed", LOG_LEVEL_NOTICE, "");
+    expect(f.services.API.addLog).toHaveBeenCalledWith(error, LOG_LEVEL_VERBOSE, "");
     expect(f.putDBEntryWithLiveBaseRevision).toHaveBeenCalledTimes(1);
 });
 
@@ -211,7 +201,7 @@ it("clears a stale conversion request and keeps the Notice when the database ref
     f.putDBEntryWithLiveBaseRevision.mockResolvedValueOnce({ ok: false, id, rev: "" });
     f.events.emitEvent(EVENT_CONVERT_LEGACY_INLINE, target);
     await vi.waitFor(() =>
-        expect(Logger).toHaveBeenCalledWith("LegacyInline.Failed:" + target.path, expect.anything())
+        expect(f.services.API.addLog).toHaveBeenCalledWith("LegacyInline.Failed:" + target.path, LOG_LEVEL_NOTICE, "")
     );
     expect(f.notices.removeItem).not.toHaveBeenCalled();
     f.winner._conflicts.length = 0;

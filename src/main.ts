@@ -136,9 +136,10 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             storageAccess: storageAccess,
             fileReflectionProvenance: provenance,
         });
+        const { context, API, appLifecycle, vault, database, path, UI } = services;
         useDocumentHistory({
             app: this.app,
-            services,
+            services: { context, API, appLifecycle, vault, database, path, UI },
             serviceModules: { databaseFileAccess, fileHandler, storageAccess, vaultAccess },
         });
         const rebuilder = new ObsidianRebuilder({
@@ -232,7 +233,11 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
                 useSyncGuardFeature(core, (onBypass) => new SyncGuardOverlay(this.app.workspace.containerEl, onBypass));
                 useDatabaseDiagnosticsFeature(core);
                 useJoinedDevicesFeature(core, serviceHub.context.noticeGroups);
-                useLegacyInlineConversion(core, serviceHub.context.noticeGroups);
+                const { context, API, appLifecycle, database, path, UI } = serviceHub;
+                useLegacyInlineConversion(
+                    { services: { context, API, appLifecycle, database, path, UI }, serviceModules: {} },
+                    context.noticeGroups
+                );
                 useRemoteConfiguration(core);
 
                 useSetupProtocolFeature(core, setupManager);
