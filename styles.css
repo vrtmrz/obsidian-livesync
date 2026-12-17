@@ -920,6 +920,13 @@ body.is-mobile .livesync-compatibility-review-notice {
     text-overflow: ellipsis;
 }
 
+.livesync-document-history .history-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--size-4-2);
+    margin-top: var(--size-4-2);
+}
+
 .livesync-document-history .history-more-actions {
     display: none;
 }
