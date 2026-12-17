@@ -6,7 +6,7 @@ import type {
     MetaEntry,
     UXFileInfo,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { restoreDocumentHistoryRevision, type DocumentHistoryRestorationCore } from "./documentHistoryRestoration";
+import { restoreDocumentHistoryRevision } from "./documentHistoryRestoration";
 
 const path = "history.md" as FilePathWithPrefix;
 const currentPath = "History.md" as FilePathWithPrefix;
@@ -80,7 +80,7 @@ function createCore(
         }
         return overrides.reflected ?? true;
     });
-    const core: DocumentHistoryRestorationCore = {
+    const serviceModules = {
         databaseFileAccess: {
             fetchEntry,
             fetchEntryMeta,
@@ -93,7 +93,7 @@ function createCore(
     };
     return {
         calls,
-        core,
+        core: { serviceModules } as unknown as Parameters<typeof restoreDocumentHistoryRevision>[0],
         dbToStorageWithSpecificRev,
         fetchEntry,
         fetchEntryMeta,
@@ -106,7 +106,9 @@ describe("restoreDocumentHistoryRevision", () => {
     it("does not restore an empty file from a converted deletion with no retained body", async () => {
         const source = { ...createSource(), size: 0, deleted: true, hasRetainedContent: false as const, data: [] };
         const { calls, core } = createCore({ source });
-        expect(await restoreDocumentHistoryRevision(core, path, source._rev!)).toEqual({ status: "source-unavailable" });
+        expect(await restoreDocumentHistoryRevision(core, path, source._rev!)).toEqual({
+            status: "source-unavailable",
+        });
         expect(calls).toEqual(["read-source"]);
     });
 

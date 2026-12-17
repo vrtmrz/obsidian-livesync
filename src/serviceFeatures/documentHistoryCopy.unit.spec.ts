@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { LoadedEntry } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type { FileAccessObsidian } from "@/serviceModules/FileAccessObsidian";
 import { revisionCopyPath, saveHistoryCopy } from "./documentHistoryCopy";
 
 vi.mock("@/common/utils", () => ({ isValidPath: () => true }));
@@ -25,20 +26,22 @@ const image = {
 
 it("exports the original bytes of a binary revision beside its source", async () => {
     const vaultCreate = vi.fn();
-    const result = await saveHistoryCopy(image, { vaultCreate });
+    const result = await saveHistoryCopy(image, { vaultCreate } as unknown as FileAccessObsidian);
     expect(result).toBe("notes/image.rev-2-abc.png");
     expect(vaultCreate).toHaveBeenCalledWith(result, new Uint8Array([0, 255, 129]).buffer);
 });
 
 it("rejects a revision identifier containing a path separator", async () => {
     const vaultCreate = vi.fn();
-    await expect(saveHistoryCopy({ ...image, _rev: "2-../other" }, { vaultCreate })).rejects.toThrow(
-        "Invalid Vault path or revision"
-    );
+    await expect(
+        saveHistoryCopy({ ...image, _rev: "2-../other" }, { vaultCreate } as unknown as FileAccessObsidian)
+    ).rejects.toThrow("Invalid Vault path or revision");
     expect(vaultCreate).not.toHaveBeenCalled();
 });
 
 it("propagates a refusal by the composed Vault writer", async () => {
     const vaultCreate = vi.fn().mockRejectedValue(new Error("Refusing a path"));
-    await expect(saveHistoryCopy(image, { vaultCreate })).rejects.toThrow("Refusing a path");
+    await expect(saveHistoryCopy(image, { vaultCreate } as unknown as FileAccessObsidian)).rejects.toThrow(
+        "Refusing a path"
+    );
 });

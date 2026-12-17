@@ -1,7 +1,7 @@
 import type { FileAccessObsidian } from "@/serviceModules/FileAccessObsidian";
 import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
-import type { FileReflectionProvenance } from "@vrtmrz/livesync-commonlib/compat/interfaces/FileReflectionProvenance";
+import { isValidPath } from "@/common/utils";
 import type {
     DocumentID,
     FilePath,
@@ -9,16 +9,11 @@ import type {
     LoadedEntry,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { readHistoryBranches } from "@/modules/features/DocumentHistory/documentHistoryBranches";
-import { hasHistoryContent } from "./documentHistoryRestoration";
-import {
-    applyHistoryLeaf,
-    restoreHistoryContent,
-    restoreHistoryDeletion,
-    type HistorySelection,
-} from "./documentHistoryState";
+import { hasHistoryContent, restoreDocumentHistoryRevision } from "./documentHistoryRestoration";
+import { applyHistoryLeaf, restoreHistoryDeletion, type HistorySelection } from "./documentHistoryState";
 import { saveHistoryCopy } from "./documentHistoryCopy";
 
-type HistoryChanges = Pick<LiveSyncLocalDB["managers"]["changeManager"], "addCallback" | "removeCallback">;
+type HistoryChanges = LiveSyncLocalDB["managers"]["changeManager"];
 
 /** Subscribe to database changes for this open file. The caller releases the subscription on close. */
 function subscribeToDocumentChanges(changes: HistoryChanges, id: DocumentID, onChange: () => void) {
@@ -31,11 +26,10 @@ function subscribeToDocumentChanges(changes: HistoryChanges, id: DocumentID, onC
 }
 
 export type HistoryHost = NecessaryServices<
-    "database" | "path" | "setting" | "UI",
+    "database" | "path" | "UI",
     "databaseFileAccess" | "fileHandler" | "storageAccess"
 > & {
-    serviceModules: { vaultAccess: Pick<FileAccessObsidian, "vaultCreate"> };
-    provenance: Pick<FileReflectionProvenance, "get">;
+    serviceModules: { vaultAccess: FileAccessObsidian };
 };
 
 /** Bind the dialogue actions to the original file identity and its local database services. */
@@ -56,8 +50,8 @@ export function createDocumentHistoryOperations(host: HistoryHost, file: FilePat
         applyLeaf: (selection: HistorySelection, confirm: (target: FilePath) => Promise<boolean>) =>
             applyHistoryLeaf(host, file, selection, confirm),
         restoreDeletion: (revision: string, confirm: (target: FilePath) => Promise<boolean>) =>
-            restoreHistoryDeletion(host, services.database.localDatabase, file, revision, confirm),
-        restoreContent: (rev: string) => restoreHistoryContent(host, file, rev),
+            restoreHistoryDeletion(host, file, revision, confirm),
+        restoreContent: (rev: string) => restoreDocumentHistoryRevision(host, file, rev, { isPathValid: isValidPath }),
     };
 }
 

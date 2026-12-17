@@ -9,7 +9,7 @@ export type HistoryBranch = {
     revisions: PouchDB.Core.RevisionInfo[];
 };
 
-async function readHistoryWinner(db: Pick<LiveSyncLocalDB, "getRaw" | "allDocsRaw">, id: DocumentID) {
+async function readHistoryWinner(db: LiveSyncLocalDB, id: DocumentID) {
     const options = { conflicts: true, revs_info: true };
     return db.getRaw<LoadedEntry>(id, options).catch(async (error: unknown) => {
         if (!isErrorOfMissingDoc(error)) throw error;
@@ -21,10 +21,7 @@ async function readHistoryWinner(db: Pick<LiveSyncLocalDB, "getRaw" | "allDocsRa
 }
 
 /** Return the winner first, followed by readable conflict heads and the available ancestors of each. */
-export async function readHistoryBranches(
-    db: Pick<LiveSyncLocalDB, "getRaw" | "allDocsRaw">,
-    id: DocumentID
-): Promise<HistoryBranch[]> {
+export async function readHistoryBranches(db: LiveSyncLocalDB, id: DocumentID): Promise<HistoryBranch[]> {
     const winner = await readHistoryWinner(db, id);
     function branch(doc: typeof winner): HistoryBranch {
         return {

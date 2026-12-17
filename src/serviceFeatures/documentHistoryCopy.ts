@@ -12,10 +12,7 @@ export function revisionCopyPath(path: string, rev: string): string {
 }
 
 /** Write a new file beside the source, including when the source is absent from the Vault. */
-export async function saveHistoryCopy(
-    doc: LoadedEntry,
-    vaultAccess: Pick<FileAccessObsidian, "vaultCreate">
-): Promise<string> {
+export async function saveHistoryCopy(doc: LoadedEntry, vaultAccess: FileAccessObsidian): Promise<string> {
     const { prefix, path } = splitDocumentPath(parseDocumentPath(doc.path));
     if (prefix || !doc._rev || /[/\\:]/.test(doc._rev) || !isValidPath(path)) {
         throw new Error("Invalid Vault path or revision for History export");

@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { DocumentID, FilePathWithPrefix } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { EVENT_REQUEST_SHOW_HISTORY } from "@/modules/features/DocumentHistory/events";
 import { DocumentHistoryModal } from "@/modules/features/DocumentHistory/DocumentHistoryModal";
-import { useDocumentHistory } from "./useDocumentHistory";
+import { registerDocumentHistoryCommands, useDocumentHistory } from "./useDocumentHistory";
 
 vi.mock("@/modules/features/DocumentHistory/DocumentHistoryModal", () => ({
     DocumentHistoryModal: vi.fn(
@@ -34,6 +34,7 @@ function fixture() {
     const id2path = vi.fn(() => "From ID.md");
     const path2id = vi.fn(async () => "file-id");
     const getDBEntry = vi.fn(async () => false);
+    const getRaw = vi.fn(async () => ({ _rev: "2-current" }));
     const app = {};
     const host = {
         app,
@@ -43,13 +44,16 @@ function fixture() {
             UI: { confirm: { askSelectString } },
             vault: { getActiveFilePath },
             context: { events: { onEvent } },
-            database: { localDatabase: { getDBEntry, findAllDocs } },
+            database: { localDatabase: { getDBEntry, getRaw, findAllDocs } },
             path: { path2id, id2path, getPath: (doc: (typeof docs)[number]) => doc.path },
         },
         serviceModules: {},
     };
-    useDocumentHistory(host as unknown as Parameters<typeof useDocumentHistory>[0]);
+    const historyHost = host as unknown as Parameters<typeof useDocumentHistory>[0];
+    useDocumentHistory(historyHost);
     return {
+        host: historyHost,
+        getRaw,
         onEvent,
         app,
         onInitialise,
@@ -111,6 +115,19 @@ it("opens the supplied database identity from a Vault file or a missing path", a
     show({ file: "" as FilePathWithPrefix, fileOnDB });
     await vi.waitFor(() => expect(DocumentHistoryModal).toHaveBeenCalledTimes(2));
     expect(vi.mocked(DocumentHistoryModal).mock.calls.map((call) => call[2])).toEqual(["Vault.md", "From ID.md"]);
+    await vi.mocked(DocumentHistoryModal).mock.calls[0][1].branches();
+    expect(f.getRaw).toHaveBeenCalledWith(fileOnDB._id, { conflicts: true, revs_info: true });
     expect(f.id2path).toHaveBeenCalledWith(fileOnDB._id);
     expect(f.path2id).not.toHaveBeenCalled();
+});
+
+it("passes the picked document ID and Vault spelling to the command opener", async () => {
+    const f = fixture();
+    const open = vi.fn(async () => {});
+    registerDocumentHistoryCommands(f.host, open);
+    f.askSelectString.mockResolvedValue("New.md");
+    const picker = f.addCommand.mock.calls.find(([command]) => command.id === "livesync-filehistory")!;
+    picker[0].callback();
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith("New.md", "new"));
+    expect(DocumentHistoryModal).not.toHaveBeenCalled();
 });

@@ -19,15 +19,15 @@ const resultMessages = {
 } as const;
 
 /** Offer each live legacy leaf separately, including conflicts with the same path. */
-async function pickLegacyInlineFile(services: Pick<LegacyInlineConversionHost["services"], "database" | "UI">) {
+async function pickLegacyInlineFile(host: NecessaryServices<"database" | "UI", never>) {
     try {
-        const targets = await listLegacyInlineFiles(services.database.localDatabase);
+        const targets = await listLegacyInlineFiles(host);
         if (targets.length === 0) {
             Logger($msg("LegacyInline.None"), LOG_LEVEL_NOTICE);
             return;
         }
         const choices = new Map(targets.map((target) => [target.path + " (" + target.revision + ")", target]));
-        const selection = await services.UI.confirm.askSelectString(
+        const selection = await host.services.UI.confirm.askSelectString(
             $msg("LegacyInline.Pick"),
             [...choices.keys()].sort()
         );
@@ -39,10 +39,8 @@ async function pickLegacyInlineFile(services: Pick<LegacyInlineConversionHost["s
 }
 
 /** Connect manual conversion requests from the Inspector, Notice actions and command palette. */
-export function useLegacyInlineConversion(
-    { services }: LegacyInlineConversionHost,
-    notices: Pick<ObsidianNoticeGroups, "setItem" | "finish" | "removeItem" | "hide">
-): void {
+export function useLegacyInlineConversion(host: LegacyInlineConversionHost, notices: ObsidianNoticeGroups): void {
+    const { services } = host;
     const events = services.context.events;
     const group = "legacy-inline-files";
     const request = (target: LegacyInlineTarget) => events.emitEvent(EVENT_CONVERT_LEGACY_INLINE, target);
@@ -56,7 +54,7 @@ export function useLegacyInlineConversion(
     const stopConvert = events.onEvent(EVENT_CONVERT_LEGACY_INLINE, async (target) => {
         const file = { FILE: target.path };
         try {
-            const result = await convertLegacyInlineFile(services.database.localDatabase, services.path, target);
+            const result = await convertLegacyInlineFile(host, target);
             Logger($msg(resultMessages[result], file), LOG_LEVEL_NOTICE);
             if (result === "converted" || result === "stale")
                 notices.removeItem(group, target.id + "@" + target.revision);
@@ -70,7 +68,7 @@ export function useLegacyInlineConversion(
             id: "convert-legacy-inline-file",
             name: $msg("LegacyInline.Pick"),
             callback: async () => {
-                const target = await pickLegacyInlineFile(services);
+                const target = await pickLegacyInlineFile(host);
                 if (target) request(target);
             },
         });

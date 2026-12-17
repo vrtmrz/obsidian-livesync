@@ -723,17 +723,15 @@ export class DocumentHistoryModal extends Modal {
             Logger($msg("History.TargetIsFolder", { FILE: result.path }), LOG_LEVEL_NOTICE);
             return;
         }
-        if (result.status === "applied") {
-            Logger($msg("Applied revision ${REVISION} to the Vault.", { REVISION: result.revision }), LOG_LEVEL_NOTICE);
+        if (result.status === "handled") {
             this.close();
-        } else if (result.status === "unconfirmed") {
-            Logger(
-                $msg(
-                    "Could not confirm the Vault state and provenance for ${REVISION}. Inspect the file before retrying.",
-                    { REVISION: result.revision }
-                ),
-                LOG_LEVEL_NOTICE
-            );
+        } else if (result.status === "reflection-failed" || result.status === "stored-not-reflected") {
+            const variables = { REVISION: result.revision };
+            const message =
+                result.status === "stored-not-reflected"
+                    ? $msg("Deletion revision ${REVISION} was saved, but Vault reflection did not complete.", variables)
+                    : $msg("Vault reflection did not complete for revision ${REVISION}.", variables);
+            Logger(message, LOG_LEVEL_NOTICE);
             if ("cause" in result) Logger(result.cause, LOG_LEVEL_VERBOSE);
             this.close();
         } else {
@@ -812,18 +810,6 @@ export class DocumentHistoryModal extends Modal {
             return;
         }
 
-        if (result.status === "unconfirmed") {
-            if ("cause" in result) Logger(result.cause, LOG_LEVEL_VERBOSE);
-            Logger(
-                $msg(
-                    "Could not confirm the Vault state and provenance for ${REVISION}. Inspect the file before retrying.",
-                    { REVISION: result.revision }
-                ),
-                LOG_LEVEL_NOTICE
-            );
-            this.close();
-            return;
-        }
         if (result.conflictCheckError) {
             Logger(result.conflictCheckError, LOG_LEVEL_VERBOSE);
         }

@@ -3,14 +3,15 @@ import {
     readLegacyInlineContent,
     type InlineNoteCandidate,
 } from "@vrtmrz/livesync-commonlib/diagnostics";
-import type { DocumentID, EntryDoc, FilePathWithPrefix } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type { EntryDoc } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { resolveWithIgnoreKnownError } from "@vrtmrz/livesync-commonlib/compat/common/utils";
-import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
+import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import { isValidPath } from "@/common/utils";
 import { legacyInlineTarget, type LegacyInlineTarget } from "./legacyInlineEvents";
 
 /** The normal file listing deliberately excludes inline documents. Include unresolved leaves as well as winners. */
-export async function listLegacyInlineFiles(db: Pick<LiveSyncLocalDB, "getRaw" | "findAllDocNames" | "allDocsRaw">) {
+export async function listLegacyInlineFiles({ services }: NecessaryServices<"database", never>) {
+    const db = services.database.localDatabase;
     const targets: LegacyInlineTarget[] = [];
     function collect(doc: InlineNoteCandidate | undefined) {
         if (!doc || !isLegacyInlineNote(doc)) return;
@@ -44,14 +45,14 @@ export async function listLegacyInlineFiles(db: Pick<LiveSyncLocalDB, "getRaw" |
  * retains its missing-content marker. A concurrent edit refuses the exact-base write.
  */
 export async function convertLegacyInlineFile(
-    db: Pick<LiveSyncLocalDB, "getRaw" | "putDBEntryWithLiveBaseRevision">,
-    paths: { path2id(path: FilePathWithPrefix): Promise<DocumentID> },
+    { services }: NecessaryServices<"database" | "path", never>,
     target: LegacyInlineTarget
 ): Promise<"converted" | "stale" | "identity-mismatch" | "failed"> {
+    const db = services.database.localDatabase;
     const { id, revision, path } = target;
     const source = await resolveWithIgnoreKnownError(db.getRaw(id, { rev: revision }), undefined);
     if (!source || !isLegacyInlineNote(source) || legacyInlineTarget(source)?.path !== path) return "stale";
-    if (!isValidPath(path) || (await paths.path2id(path)) !== id) return "identity-mismatch";
+    if (!isValidPath(path) || (await services.path.path2id(path)) !== id) return "identity-mismatch";
     const winner = await resolveWithIgnoreKnownError(db.getRaw(id, { conflicts: true }), undefined);
     if (!winner || (winner._rev !== revision && !winner._conflicts?.includes(revision))) return "stale";
     const content = readLegacyInlineContent(source);

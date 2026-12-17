@@ -118,7 +118,7 @@ properties.
 | Before restoration           | `H`            | current winner `W`                           | unchanged                                                            |
 | After the conditional write  | `H`            | `R` immediately after writing                | Vault state and displayed provenance remain unchanged                |
 | After exact Vault reflection | `H`            | normally `R`; concurrent activity may differ | `R` is Vault-matching and displayed                                  |
-| After a reflection failure   | `H`            | depends on subsequent database activity      | Vault state and displayed provenance remain unchanged; `R` is stored |
+| After a reflection failure   | `H`            | depends on subsequent database activity      | `R` is stored. Inspect the file to determine the Vault state.        |
 
 ## Conflicts and concurrent changes
 
@@ -150,8 +150,11 @@ failure.
 
 The active-file command, file picker, Inspector and Vault history open the same
 dialogue. Vault history also supplies the selected revision. The dialogue
-receives operations bound to that file. Copy uses the Vault writer supplied by
-the plug-in, and reflection reads the same provenance store used by the file handler.
+receives operations bound to the document ID and file path. Copy uses the Vault
+writer supplied by the plug-in. The file handler owns Vault reflection, its
+storage protections, and device-local provenance updates. History closes when
+the handler has processed the request. A failed reflection after a new revision
+was stored reports that revision so the user can inspect it.
 
 The branch selector appears only for unresolved conflicts. The slider, search
 and diff navigation use the available ancestry of the selected leaf. Diff
@@ -161,10 +164,10 @@ outstanding preview and search results.
 
 | Selected state | Explicit action | Database and local result |
 | --- | --- | --- |
-| Current leaf with content | Apply to Vault | Reflect the exact leaf and verify its device-local provenance. |
-| Current logical deletion | Apply deletion | Confirm removal, reflect the exact leaf, and verify file absence and cleared provenance. |
-| Historical content | Restore content | Create a non-deleted child of the current winner and verify reflection of that new revision. |
-| Historical deletion | Restore deletion | Confirm removal, create a logical deletion below the exact current winner, and verify file absence and cleared provenance. |
+| Current leaf with content | Apply to Vault | Request reflection of the exact leaf. |
+| Current logical deletion | Apply deletion | Confirm the target and request reflection of the selected deletion. |
+| Historical content | Restore content | Create a non-deleted child of the current winner and request reflection of that revision. |
+| Historical deletion | Restore deletion | Confirm the target, create a logical deletion below the current winner, and request reflection of the new revision. |
 | Readable content retained by a deletion | Restore retained content | Create a non-deleted successor of the winner containing the retained bytes. |
 
 History checks the Vault path before and after asking for confirmation. If a

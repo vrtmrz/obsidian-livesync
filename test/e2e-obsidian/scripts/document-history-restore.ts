@@ -267,11 +267,6 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
                 `History overflowed at ${width}px.`
             );
         }
-        // Dismiss startup notices as a user can before reading the preview.
-        await page.locator(".notice").evaluateAll((notices) => {
-            for (const notice of notices) (notice as HTMLElement).click();
-        });
-        await page.locator(".notice:visible").first().waitFor({ state: "hidden" });
         await captureStep(page, screenshotDir, "05-selected-conflict-branch");
         const more = modal.getByRole("button", { name: "More actions for " + notePath });
         assertEqual(await more.innerText(), "…", "Mobile History did not show the text menu button.");
@@ -447,7 +442,13 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
 async function captureStep(page: Page, screenshotDir: string, step: string): Promise<string> {
     await mkdir(screenshotDir, { recursive: true });
     const path = join(screenshotDir, `${step}.png`);
-    await page.screenshot({ path, fullPage: true, animations: "disabled" });
+    await page.screenshot({
+        path,
+        fullPage: true,
+        animations: "disabled",
+        // Keep startup notices out of the capture without dismissing them in the running Vault.
+        style: ".notice-container { visibility: hidden !important; }",
+    });
     console.log(`Screenshot: ${path}`);
     return path;
 }

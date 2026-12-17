@@ -431,8 +431,8 @@ However, This should not be enabled if you want to increase your secrecy more.:
 "Save revision copy": "Save revision copy"
 "Saved revision to ${FILE}": "Saved revision to ${FILE}"
 "Restore retained content as a new revision": "Restore retained content as a new revision"
-"Applied revision ${REVISION} to the Vault.": "Applied revision ${REVISION} to the Vault."
-"Could not confirm the Vault state and provenance for ${REVISION}. Inspect the file before retrying.": "Could not confirm the Vault state and provenance for ${REVISION}. Inspect the file before retrying."
+"Deletion revision ${REVISION} was saved, but Vault reflection did not complete.": "Deletion revision ${REVISION} was saved, but Vault reflection did not complete."
+"Vault reflection did not complete for revision ${REVISION}.": "Vault reflection did not complete for revision ${REVISION}."
 "The selected revision cannot be applied. Reopen History.": "The selected revision cannot be applied. Reopen History."
 "History action failed. Reopen History to check the current revisions.": "History action failed. Reopen History to check the current revisions."
 History.TargetIsFolder: Cannot apply this revision because ${FILE} is a folder.

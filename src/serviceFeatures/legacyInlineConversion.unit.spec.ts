@@ -24,7 +24,11 @@ beforeEach(() => {
 
 const id = "letter.md" as DocumentID;
 const target = { id, path: "letter.md", revision: "2-old" } as LegacyInlineTarget;
-const paths = { path2id: async () => id };
+function conversionHost(db: object, path = { path2id: async () => id }) {
+    return { services: { database: { localDatabase: db }, path }, serviceModules: {} } as unknown as Parameters<
+        typeof convertLegacyInlineFile
+    >[0];
+}
 function fixture(extra: Record<string, unknown> = {}) {
     const inline = { _id: id, _rev: target.revision, ctime: 1, mtime: 2, ...extra };
     const winner = { _id: id, _rev: "3-main", type: "plain", _conflicts: [inline._rev] };
@@ -35,27 +39,27 @@ function fixture(extra: Record<string, unknown> = {}) {
         winner._conflicts.length = 0;
         return { ok: true, id, rev: "3-converted" };
     });
-    const db = { getRaw, putDBEntryWithLiveBaseRevision } as unknown as Parameters<typeof convertLegacyInlineFile>[0];
+    const db = { getRaw, putDBEntryWithLiveBaseRevision };
     return { db, getRaw, putDBEntryWithLiveBaseRevision, winner };
 }
 
 it("converts one live conflict leaf once, retaining its bytes, timestamps and logical deletion", async () => {
     const f = fixture({ data: "U0dWc2JHOD0=", deleted: true });
-    expect(await convertLegacyInlineFile(f.db, paths, target)).toBe("converted");
+    expect(await convertLegacyInlineFile(conversionHost(f.db), target)).toBe("converted");
     const [entry] = f.putDBEntryWithLiveBaseRevision.mock.calls[0];
     expect(entry).toMatchObject({ ctime: 1, mtime: 2, deleted: true, size: 8 });
     expect(await entry.data.text()).toBe("SGVsbG8=");
-    expect(await convertLegacyInlineFile(f.db, paths, target)).toBe("stale");
+    expect(await convertLegacyInlineFile(conversionHost(f.db), target)).toBe("stale");
     expect(f.putDBEntryWithLiveBaseRevision).toHaveBeenCalledTimes(1);
 });
 
 it("preserves the distinction between a bodyless deletion and an empty file", async () => {
     const f = fixture({ deleted: true });
-    expect(await convertLegacyInlineFile(f.db, paths, target)).toBe("converted");
+    expect(await convertLegacyInlineFile(conversionHost(f.db), target)).toBe("converted");
     const [saved] = f.putDBEntryWithLiveBaseRevision.mock.calls[0];
     expect(saved).toMatchObject({ type: "newnote", size: 0, deleted: true, hasRetainedContent: false });
     const empty = fixture({ data: "" });
-    expect(await convertLegacyInlineFile(empty.db, paths, target)).toBe("converted");
+    expect(await convertLegacyInlineFile(conversionHost(empty.db), target)).toBe("converted");
     const [emptyFile] = empty.putDBEntryWithLiveBaseRevision.mock.calls[0];
     expect(emptyFile.data.size).toBe(0);
     expect(emptyFile.hasRetainedContent).toBeUndefined();
@@ -63,10 +67,10 @@ it("preserves the distinction between a bodyless deletion and an empty file", as
 
 it("keeps malformed content and mismatching identities untouched", async () => {
     const f = fixture({ data: "not!base64" });
-    await expect(convertLegacyInlineFile(f.db, paths, target)).rejects.toThrow();
-    expect(await convertLegacyInlineFile(f.db, { path2id: async () => "other" as DocumentID }, target)).toBe(
-        "identity-mismatch"
-    );
+    await expect(convertLegacyInlineFile(conversionHost(f.db), target)).rejects.toThrow();
+    expect(
+        await convertLegacyInlineFile(conversionHost(f.db, { path2id: async () => "other" as DocumentID }), target)
+    ).toBe("identity-mismatch");
     expect(f.putDBEntryWithLiveBaseRevision).not.toHaveBeenCalled();
 });
 
@@ -96,8 +100,8 @@ it("discovers inline winners and losing leaves without listing current-format fi
             yield another._id;
         },
         allDocsRaw: async () => ({ rows: [{ doc: f.winner }, { doc: another }] }),
-    } as unknown as Parameters<typeof listLegacyInlineFiles>[0];
-    expect(await listLegacyInlineFiles(db)).toEqual([
+    };
+    expect(await listLegacyInlineFiles(conversionHost(db))).toEqual([
         target,
         { id: another._id, path: another._id, revision: another._rev },
     ]);
@@ -119,7 +123,7 @@ function setupConversionEvent(extra: Record<string, unknown> = {}) {
     const allDocsRaw = vi.fn(async () => ({ rows: [{ doc: f.winner }] }));
     const services = {
         database: { localDatabase: { ...f.db, findAllDocNames, allDocsRaw } },
-        path: paths,
+        path: { path2id: async () => id },
         API: { addCommand: vi.fn<(_command: { id: string; callback: () => Promise<void> }) => void>() },
         appLifecycle: {
             onInitialise: { addHandler: vi.fn<(_handler: () => Promise<boolean>) => void>() },

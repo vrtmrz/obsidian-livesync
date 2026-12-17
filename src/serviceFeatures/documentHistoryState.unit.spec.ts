@@ -1,16 +1,14 @@
 import {
-    DEFAULT_SETTINGS,
     type DocumentID,
     type FilePath,
     type UXFileInfoStub,
     type UXFolderInfo,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import type { FileReflectionProvenanceRecord } from "@vrtmrz/livesync-commonlib/compat/interfaces/FileReflectionProvenance";
-import { computeFileContentHash } from "@vrtmrz/livesync-commonlib/hashing";
-import { expect, it, vi } from "vitest";
-import { applyHistoryLeaf, restoreHistoryContent, restoreHistoryDeletion } from "./documentHistoryState";
 
-import type { DeletionDatabase } from "./documentHistoryDeletion";
+import { expect, it, vi } from "vitest";
+import { applyHistoryLeaf, restoreHistoryDeletion } from "./documentHistoryState";
+
+import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 
 vi.mock("@/common/utils", () => ({ isValidPath: () => true }));
 const path = "note.md" as FilePath;
@@ -31,53 +29,50 @@ function fixture() {
         eden: {},
     };
     const winner = { ...source, _rev: "5-winner", deleted: false };
-    const bytes = new Uint8Array([65]).buffer;
+
     const storage = {
-        isExistsIncludeHidden: vi.fn(async () => false),
-        readHiddenFileBinary: vi.fn(async () => bytes),
         getStub: vi.fn<() => Promise<UXFileInfoStub | UXFolderInfo | null>>(async () => null),
     };
-    const get = vi.fn<(path: FilePath) => Promise<FileReflectionProvenanceRecord | undefined>>(async () => undefined);
     const databaseFileAccess = {
         fetchEntryMeta: vi.fn(async (_path: unknown, revision?: string) => (revision ? source : winner)),
         readRevisionPath: vi.fn<() => Promise<string | undefined>>(async () => undefined),
     };
     const reflect = vi.fn(async () => true);
+    const putRaw = vi.fn<LiveSyncLocalDB["putRaw"]>().mockResolvedValue({ ok: true, id, rev: "6-restored" });
+    const db = {
+        getRaw: vi.fn(async () => source),
+        putRaw,
+    };
     const host = {
-        services: { path: { path2id: async () => id }, setting: { currentSettings: () => DEFAULT_SETTINGS } },
+        services: {
+            database: { localDatabase: db },
+            path: { path2id: async () => id },
+        },
         serviceModules: {
             databaseFileAccess,
             storageAccess: storage,
             fileHandler: { dbToStorageWithSpecificRev: reflect },
         },
-        provenance: { get },
-    };
-    const putRaw = vi.fn<DeletionDatabase["putRaw"]>().mockResolvedValue({ ok: true, id, rev: "6-restored" });
-    const db: DeletionDatabase = {
-        getRaw: vi.fn(async () => source),
-        putRaw,
-    };
-    return { source, winner, host, db, putRaw, databaseFileAccess, reflect, bytes, storage, get };
+    } as unknown as Parameters<typeof restoreHistoryDeletion>[0];
+    return { source, winner, host, db, putRaw, databaseFileAccess, reflect, storage };
 }
 
-it("applies an exact live deletion and verifies file absence and cleared provenance", async () => {
+it("delegates an exact leaf to FileHandler and reports a refused or failed reflection", async () => {
     const f = fixture();
-    expect(await applyHistoryLeaf(f.host, path, deleted, consent)).toMatchObject({
-        status: "applied",
-        revision: deleted.revision,
-    });
+    const apply = () => applyHistoryLeaf(f.host, path, deleted, consent);
+    expect(await apply()).toEqual({ status: "handled", revision: deleted.revision });
     expect(f.reflect).toHaveBeenCalledWith(path, deleted.revision, true);
-    expect(f.get).toHaveBeenCalledWith(path);
-    f.storage.isExistsIncludeHidden.mockResolvedValueOnce(true);
-    expect(await applyHistoryLeaf(f.host, path, deleted, consent)).toMatchObject({ status: "unconfirmed" });
-    f.get.mockResolvedValueOnce({ revision: "1-old" });
-    expect(await applyHistoryLeaf(f.host, path, deleted, consent)).toMatchObject({ status: "unconfirmed" });
+    f.reflect.mockResolvedValueOnce(false);
+    expect(await apply()).toEqual({ status: "reflection-failed", revision: deleted.revision });
+    const cause = new Error("Vault unavailable");
+    f.reflect.mockRejectedValueOnce(cause);
+    expect(await apply()).toEqual({ status: "reflection-failed", revision: deleted.revision, cause });
 });
 
 it("restores a historical deletion under the current winner and reflects the new revision", async () => {
     const f = fixture();
-    expect(await restoreHistoryDeletion(f.host, f.db, path, deleted.revision, consent)).toMatchObject({
-        status: "applied",
+    expect(await restoreHistoryDeletion(f.host, path, deleted.revision, consent)).toMatchObject({
+        status: "handled",
         revision: "6-restored",
     });
     expect(f.db.getRaw).toHaveBeenCalledWith(id, { rev: deleted.revision });
@@ -90,7 +85,7 @@ it("restores a historical deletion under the current winner and reflects the new
 it("keeps the Vault untouched when the parent write conflicts", async () => {
     const f = fixture();
     f.putRaw.mockRejectedValue({ status: 409 });
-    expect(await restoreHistoryDeletion(f.host, f.db, path, deleted.revision, consent)).toEqual({ status: "stale" });
+    expect(await restoreHistoryDeletion(f.host, path, deleted.revision, consent)).toEqual({ status: "stale" });
     expect(f.reflect).not.toHaveBeenCalled();
 });
 
@@ -100,14 +95,13 @@ it.each(["before", "during"] as const)("refuses a folder present %s deletion con
     f.storage.getStub.mockResolvedValue(folder);
     if (when === "during") f.storage.getStub.mockResolvedValueOnce(null);
     const confirm = vi.fn(consent);
-    expect(await restoreHistoryDeletion(f.host, f.db, path, deleted.revision, confirm)).toEqual({
+    expect(await restoreHistoryDeletion(f.host, path, deleted.revision, confirm)).toEqual({
         status: "folder",
         path,
     });
     expect(confirm).toHaveBeenCalledTimes(when === "before" ? 0 : 1);
     expect(f.putRaw).not.toHaveBeenCalled();
     expect(f.reflect).not.toHaveBeenCalled();
-    expect(f.get).not.toHaveBeenCalled();
 });
 
 it("confirms the exact recorded target and rechecks the Vault spelling after confirmation", async () => {
@@ -115,8 +109,9 @@ it("confirms the exact recorded target and rechecks the Vault spelling after con
     const stored = "Note.md" as FilePath;
     f.databaseFileAccess.readRevisionPath.mockResolvedValue(stored);
     const confirm = vi.fn(consent);
-    expect(await applyHistoryLeaf(f.host, path, deleted, confirm)).toMatchObject({ status: "applied", path: stored });
+    expect(await applyHistoryLeaf(f.host, path, deleted, confirm)).toMatchObject({ status: "handled" });
     expect(confirm).toHaveBeenCalledWith(stored);
+    expect(f.reflect).toHaveBeenCalledWith(stored, deleted.revision, true);
     f.reflect.mockClear();
     const result = await applyHistoryLeaf(f.host, path, deleted, async () => {
         f.storage.getStub.mockResolvedValue({ path, name: path, stat: { type: "file", size: 0, ctime: 1, mtime: 1 } });
@@ -129,7 +124,7 @@ it("confirms the exact recorded target and rechecks the Vault spelling after con
 it("requires the same confirmed path while permitting the winner to advance at that path", async () => {
     const f = fixture();
     const restore = (newPath: FilePath) =>
-        restoreHistoryDeletion(f.host, f.db, path, deleted.revision, async () => {
+        restoreHistoryDeletion(f.host, path, deleted.revision, async () => {
             f.databaseFileAccess.fetchEntryMeta.mockResolvedValueOnce({
                 ...f.winner,
                 path: newPath,
@@ -139,47 +134,18 @@ it("requires the same confirmed path while permitting the winner to advance at t
         });
     expect(await restore("Note.md" as FilePath)).toEqual({ status: "stale" });
     expect(f.putRaw).not.toHaveBeenCalled();
-    expect(await restore(path)).toMatchObject({ status: "applied" });
+    expect(await restore(path)).toMatchObject({ status: "handled" });
     expect(f.putRaw).toHaveBeenCalledWith(
         expect.objectContaining({ _id: id, _rev: "6-same-path", path, ctime: f.winner.ctime })
     );
 });
 
-it("checks the applied content against the recorded revision, hash and byte length", async () => {
+it("identifies the saved successor if FileHandler cannot complete the deletion", async () => {
     const f = fixture();
-    f.source.deleted = false;
-    const hash = await computeFileContentHash(new Blob([f.bytes]));
-    const record = { revision: deleted.revision, contentHash: hash, contentSize: 1 };
-    f.storage.isExistsIncludeHidden.mockResolvedValue(true);
-    const apply = () => applyHistoryLeaf(f.host, path, { ...deleted, deleted: false }, consent);
-    f.get.mockResolvedValue(record);
-    expect(await apply()).toMatchObject({ status: "applied" });
-    for (const mismatch of [{ revision: "5-winner" }, { contentHash: "sha256:wrong" }, { contentSize: 0 }]) {
-        f.get.mockResolvedValue({ ...record, ...mismatch });
-        expect(await apply()).toMatchObject({ status: "unconfirmed" });
-    }
-});
-
-it("distinguishes verified content restoration from a saved revision with unconfirmed provenance", async () => {
-    const f = fixture();
-    const revision = "6-restored";
-    const access = {
-        ...f.databaseFileAccess,
-        fetchEntry: vi.fn(async () => ({ ...f.winner, datatype: "plain" as const, data: ["A"] })),
-        storeWithLiveBaseRevision: vi.fn(async () => revision),
-        getConflictedRevs: vi.fn(async () => []),
-    };
-    const host = { ...f.host, serviceModules: { ...f.host.serviceModules, databaseFileAccess: access } };
-    f.storage.isExistsIncludeHidden.mockResolvedValue(true);
-    const restore = () => restoreHistoryContent(host, path, deleted.revision);
-    expect(await restore()).toEqual({ status: "unconfirmed", revision });
-    const cause = new Error("storage read failed");
-    f.storage.readHiddenFileBinary.mockRejectedValueOnce(cause);
-    expect(await restore()).toEqual({ status: "unconfirmed", revision, cause });
-    f.get.mockResolvedValue({
-        revision,
-        contentHash: await computeFileContentHash(new Blob([f.bytes])),
-        contentSize: 1,
+    f.reflect.mockResolvedValueOnce(false);
+    expect(await restoreHistoryDeletion(f.host, path, deleted.revision, consent)).toEqual({
+        status: "stored-not-reflected",
+        revision: "6-restored",
     });
-    expect(await restore()).toMatchObject({ status: "restored", revision, path });
+    expect(f.putRaw).toHaveBeenCalledOnce();
 });

@@ -136,12 +136,10 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             storageAccess: storageAccess,
             fileReflectionProvenance: provenance,
         });
-        const { context, API, appLifecycle, vault, UI, path, setting, database } = services;
         useDocumentHistory({
             app: this.app,
-            services: { context, API, appLifecycle, vault, UI, path, setting, database },
+            services,
             serviceModules: { databaseFileAccess, fileHandler, storageAccess, vaultAccess },
-            provenance,
         });
         const rebuilder = new ObsidianRebuilder({
             path: services.path,

@@ -1,16 +1,12 @@
-import type { FilePath, FilePathWithPrefix, LoadedEntry, UXFileInfo } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type {
+    FilePath,
+    FilePathWithPrefix,
+    LoadedEntry,
+    UXFileInfo,
+} from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { readAsBlob } from "@vrtmrz/livesync-commonlib/compat/common/utils";
-import type { DatabaseFileAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/DatabaseFileAccess";
-import type { IFileHandler } from "@vrtmrz/livesync-commonlib/compat/interfaces/FileHandler";
+import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import { parseDocumentPath, splitDocumentPath } from "@vrtmrz/livesync-commonlib/storage";
-
-export type DocumentHistoryRestorationCore = {
-    databaseFileAccess: Pick<
-        DatabaseFileAccess,
-        "fetchEntry" | "fetchEntryMeta" | "getConflictedRevs" | "storeWithLiveBaseRevision"
-    >;
-    fileHandler: Pick<IFileHandler, "dbToStorageWithSpecificRev">;
-};
 
 export type DocumentHistoryRestorationResult =
     | {
@@ -41,7 +37,9 @@ export function hasHistoryContent(entry: LoadedEntry | false): entry is LoadedEn
  * that exact new revision to the Vault. The historical revision supplies content, not ancestry.
  */
 export async function restoreDocumentHistoryRevision(
-    { databaseFileAccess, fileHandler }: DocumentHistoryRestorationCore,
+    {
+        serviceModules: { databaseFileAccess, fileHandler },
+    }: NecessaryServices<never, "databaseFileAccess" | "fileHandler">,
     path: FilePathWithPrefix,
     sourceRevision: string,
     options: DocumentHistoryRestorationOptions = {}

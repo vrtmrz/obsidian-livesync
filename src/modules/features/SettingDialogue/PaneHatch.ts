@@ -1074,7 +1074,7 @@ export function paneHatch(this: ObsidianLiveSyncSettingTab, paneEl: HTMLElement,
                         resultArea.replaceChildren();
                         Logger("Start inspecting file/database state", LOG_LEVEL_NOTICE, "verify");
                         this.core.localDatabase.clearCaches();
-                        const legacy = await listLegacyInlineFiles(this.core.localDatabase).catch((error: unknown) => {
+                        const legacy = await listLegacyInlineFiles(this.core).catch((error: unknown) => {
                             Logger($msg("LegacyInline.ListFailed"), LOG_LEVEL_NOTICE);
                             Logger(error, LOG_LEVEL_VERBOSE);
                             return [] as const;

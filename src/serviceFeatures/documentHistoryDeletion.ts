@@ -1,11 +1,7 @@
-import type { AnyEntry, DocumentID, FilePath } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import type { DocumentID, FilePath } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
 import { createDeletedEntry, isDeletedEntry } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
 import type PouchDB from "pouchdb-core";
-
-export type DeletionDatabase = Pick<LiveSyncLocalDB, "putRaw"> & {
-    getRaw(id: DocumentID, options: { rev: string }): Promise<AnyEntry>;
-};
 
 /**
  * Write a logical deletion under the confirmed winner. The selected revision supplies
@@ -13,7 +9,7 @@ export type DeletionDatabase = Pick<LiveSyncLocalDB, "putRaw"> & {
  * creation time. A normal PouchDB write refuses a parent that has since advanced.
  */
 export async function storeHistoricalDeletion(
-    db: DeletionDatabase,
+    db: LiveSyncLocalDB,
     id: DocumentID,
     revision: string,
     parent: string,

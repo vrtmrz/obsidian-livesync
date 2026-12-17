@@ -655,9 +655,6 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "应用 ID",
         "zh-tw": "應用程式 ID",
     },
-    "Applied revision ${REVISION} to the Vault.": {
-        def: "Applied revision ${REVISION} to the Vault.",
-    },
     "Apply All Selected": {
         def: "Apply All Selected",
         es: "Aplicar todo lo seleccionado",
@@ -1435,9 +1432,6 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     "Could not clear the local Journal history. Check the log and try again.": {
         def: "Could not clear the local Journal history. Check the log and try again.",
     },
-    "Could not confirm the Vault state and provenance for ${REVISION}. Inspect the file before retrying.": {
-        def: "Could not confirm the Vault state and provenance for ${REVISION}. Inspect the file before retrying.",
-    },
     "Create or connect to database and continue": {
         def: "Create or connect to database and continue",
         es: "Crear o conectar a la base de datos y continuar",
@@ -1718,6 +1712,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ru: "Удалить настройку удалённой базы «${name}»?",
         zh: "删除远端配置「${name}」？",
         "zh-tw": "要刪除遠端設定「${name}」嗎？",
+    },
+    "Deletion revision ${REVISION} was saved, but Vault reflection did not complete.": {
+        def: "Deletion revision ${REVISION} was saved, but Vault reflection did not complete.",
     },
     DENIED: {
         def: "DENIED",
@@ -15090,6 +15087,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ru: "Имя пользователя",
         zh: "用户名",
         "zh-tw": "使用者名稱",
+    },
+    "Vault reflection did not complete for revision ${REVISION}.": {
+        def: "Vault reflection did not complete for revision ${REVISION}.",
     },
     "Verbose Log": {
         def: "Verbose Log",
