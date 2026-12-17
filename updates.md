@@ -12,6 +12,11 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Fixed
+
+- **A completed or cancelled rebuild no longer prompts us to repeat it when Obsidian's trash setting is `null`.** ([#1434](https://github.com/vrtmrz/obsidian-livesync/issues/1434))
+    - Scheduled rebuilds and fetches now remove their flag files directly and check that they are gone. If removal fails, the plug-in reports the problem before announcing completion or restarting.
+
 ## 1.0.56
 
 14th December, 2026

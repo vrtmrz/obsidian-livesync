@@ -258,7 +258,7 @@ export async function askAndPerformFastSetupOnScheduledFetchAll(
     const result = await askSimpleFetchMode(host);
     if (result === "cancelled") {
         log("Fetch cancelled by user.", LOG_LEVEL_NOTICE);
-        return await cancelScheduledInitialisation(host, cleanupFlag);
+        return await cancelScheduledInitialisation(host, log, cleanupFlag);
     }
     if (result === "aborted") {
         log("Fetch exited by user.", LOG_LEVEL_NOTICE);
@@ -272,7 +272,7 @@ export async function askAndPerformFastSetupOnScheduledFetchAll(
     const settings = host.services.setting.currentSettings();
     if (!(await adjustSettingToRemoteIfNeeded(host, log, { preventFetchingConfig: false }, settings))) {
         log("Fetch initialisation cancelled by user.", LOG_LEVEL_NOTICE);
-        return await cancelScheduledInitialisation(host, cleanupFlag);
+        return await cancelScheduledInitialisation(host, log, cleanupFlag);
     }
 
     const performFastSetup = async () => {

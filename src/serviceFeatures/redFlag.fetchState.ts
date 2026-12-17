@@ -97,13 +97,3 @@ export async function clearFetchSelection(host: FetchStateHost): Promise<void> {
     const cleared = writeFetchFlagState(markdown, undefined);
     if (cleared !== markdown) await writeVerified(host, path, cleared);
 }
-
-/** Remove both aliases, retaining the authoritative flag until the other alias is gone. */
-export async function deleteFetchFlags(host: NecessaryServices<never, "storageAccess">): Promise<void> {
-    const storage = host.serviceModules.storageAccess;
-    for (const name of [FlagFilesOriginal.FETCH_ALL, FlagFilesHumanReadable.FETCH_ALL]) {
-        const path = storage.normalisePath(name);
-        if (await storage.isExists(path)) await storage.delete(path, true);
-        if (await storage.isExists(path)) throw new Error(`Could not remove ${name}.`);
-    }
-}
