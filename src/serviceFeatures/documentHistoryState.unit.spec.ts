@@ -8,7 +8,7 @@ import {
 import type { FileReflectionProvenanceRecord } from "@vrtmrz/livesync-commonlib/compat/interfaces/FileReflectionProvenance";
 import { computeFileContentHash } from "@vrtmrz/livesync-commonlib/hashing";
 import { expect, it, vi } from "vitest";
-import { applyHistoryLeaf, restoreHistoryDeletion } from "./documentHistoryState";
+import { applyHistoryLeaf, restoreHistoryContent, restoreHistoryDeletion } from "./documentHistoryState";
 
 import type { DeletionDatabase } from "./documentHistoryDeletion";
 
@@ -158,4 +158,28 @@ it("checks the applied content against the recorded revision, hash and byte leng
         f.get.mockResolvedValue({ ...record, ...mismatch });
         expect(await apply()).toMatchObject({ status: "unconfirmed" });
     }
+});
+
+it("distinguishes verified content restoration from a saved revision with unconfirmed provenance", async () => {
+    const f = fixture();
+    const revision = "6-restored";
+    const access = {
+        ...f.databaseFileAccess,
+        fetchEntry: vi.fn(async () => ({ ...f.winner, datatype: "plain" as const, data: ["A"] })),
+        storeWithLiveBaseRevision: vi.fn(async () => revision),
+        getConflictedRevs: vi.fn(async () => []),
+    };
+    const host = { ...f.host, serviceModules: { ...f.host.serviceModules, databaseFileAccess: access } };
+    f.storage.isExistsIncludeHidden.mockResolvedValue(true);
+    const restore = () => restoreHistoryContent(host, path, deleted.revision);
+    expect(await restore()).toEqual({ status: "unconfirmed", revision });
+    const cause = new Error("storage read failed");
+    f.storage.readHiddenFileBinary.mockRejectedValueOnce(cause);
+    expect(await restore()).toEqual({ status: "unconfirmed", revision, cause });
+    f.get.mockResolvedValue({
+        revision,
+        contentHash: await computeFileContentHash(new Blob([f.bytes])),
+        contentSize: 1,
+    });
+    expect(await restore()).toMatchObject({ status: "restored", revision, path });
 });

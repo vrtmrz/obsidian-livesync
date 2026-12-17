@@ -79,7 +79,7 @@ import {
     type FilePathWithPrefix,
     type LoadedEntry,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { readHiddenFileContent } from "../HiddenFileCommon/hiddenFileContent";
+import { readHiddenFileContent, readHiddenFileContentAsString } from "@/features/HiddenFileCommon/hiddenFileContent";
 import { ConfigSync, type PluginDataExDisplayV2 } from "./CmdConfigSync";
 
 const BASE_DIR = ".obsidian";
@@ -252,6 +252,8 @@ describe("ConfigSync V2 content application", () => {
         expectTypeOf(member).not.toMatchTypeOf<LoadedEntry>();
         expect(member).toMatchObject({ _id: path, _rev: "2-binder", datatype: "newnote" });
         expect(member).not.toHaveProperty("type");
+        expect(readHiddenFileContentAsString(member)).toBe("SGVsbG8=");
+        expect(readHiddenFileContentAsString({ datatype: "plain", data: ["文字", "列"] })).toBe("文字列");
         expect(readHiddenFileContent(member)).toEqual(new TextEncoder().encode("SGVsbG8=").buffer);
     });
 

@@ -1,14 +1,21 @@
-import { isLegacyInlineNote } from "@vrtmrz/livesync-commonlib/diagnostics";
-import { expandDocumentIDPrefix, id2path_base, isFilePath } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
+import type { LegacyInlineNote } from "@vrtmrz/livesync-commonlib/diagnostics";
+import {
+    expandDocumentIDPrefix,
+    id2path_base,
+    isFilePath,
+    isFileURI,
+} from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
 import { parseFilePath } from "@vrtmrz/livesync-commonlib/storage";
 import type { DocumentID, FilePathWithPrefix } from "@vrtmrz/livesync-commonlib/compat/common/types";
 
+/** Original file identity and the exact leaf requested by a conversion action. */
 export type LegacyInlineTarget = { id: DocumentID; path: FilePathWithPrefix; revision: string };
-export function legacyInlineTarget(doc: unknown): LegacyInlineTarget | undefined {
-    if (!isLegacyInlineNote(doc) || doc._deleted) return;
+/** Resolve an inline document to an actionable Vault file, including older records with only an ID. */
+export function legacyInlineTarget(doc: LegacyInlineNote): LegacyInlineTarget | undefined {
+    if (doc._deleted) return;
     if (!doc.path && expandDocumentIDPrefix(doc._id)[0]) return;
     const path = doc.path ?? id2path_base(doc._id);
-    if (!path || !isFilePath(path) || /^file:/i.test(path)) return;
+    if (!path || !isFilePath(path) || isFileURI(path)) return;
     try {
         parseFilePath(path);
     } catch {

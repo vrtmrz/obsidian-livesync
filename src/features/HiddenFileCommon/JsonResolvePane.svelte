@@ -1,11 +1,10 @@
 <script lang="ts">
     import { type Diff, DIFF_DELETE, DIFF_INSERT, diff_match_patch } from "@/deps.ts";
     import type { FilePath } from "@vrtmrz/livesync-commonlib/compat/common/types";
-    import { readString } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/convert";
     import { isObjectDifferent, mergeObject } from "@vrtmrz/livesync-commonlib/compat/common/utils";
     import { $msg as translateMessage } from "@/common/translation";
 
-    import { readHiddenFileContent, type HiddenFileRevision } from "./hiddenFileContent";
+    import { readHiddenFileContentAsString, type HiddenFileRevision } from "./hiddenFileContent";
 
     interface Props {
         docs?: HiddenFileRevision[];
@@ -45,8 +44,8 @@
     });
     const docA = $derived(docsArray.a);
     const docB = $derived(docsArray.b);
-    const docAContent = $derived(docA && docToString(docA));
-    const docBContent = $derived(docB && docToString(docB));
+    const docAContent = $derived(docA && readHiddenFileContentAsString(docA));
+    const docBContent = $derived(docB && readHiddenFileContentAsString(docB));
 
     function parseJson(json: string | false) {
         if (json === false) return false;
@@ -65,10 +64,6 @@
     type SelectModes = "" | "A" | "B" | "AB" | "BA";
     let mode: SelectModes = $state(defaultSelect as SelectModes);
 
-    function docToString(doc: HiddenFileRevision) {
-        const content = readHiddenFileContent(doc);
-        return typeof content === "string" ? content : readString(new Uint8Array(content));
-    }
     function revStringToRevNumber(rev?: string) {
         if (!rev) return "";
         return rev.split("-")[0];
@@ -90,8 +85,8 @@
             if (mode == "A") return callback(docA._rev!, undefined);
             if (mode == "B") return callback(docB._rev!, undefined);
         } else {
-            if (mode == "A") return callback(undefined, docToString(docA));
-            if (mode == "B") return callback(undefined, docToString(docB));
+            if (mode == "A") return callback(undefined, readHiddenFileContentAsString(docA));
+            if (mode == "B") return callback(undefined, readHiddenFileContentAsString(docB));
         }
         if (mode == "BA") return callback(undefined, JSON.stringify(objBA, null, 2));
         if (mode == "AB") return callback(undefined, JSON.stringify(objAB, null, 2));

@@ -10,6 +10,7 @@ export function isImage(path: string) {
     return ["png", "jpg", "jpeg", "gif", "bmp", "webp"].includes(ext);
 }
 
+/** Read the loaded representation once. Preserve image bytes and decode other binary-backed previews as UTF-8. */
 export function readDocument(entry: LoadedEntry) {
     const content = readContent(entry);
     if (typeof content === "string") return content;
@@ -60,6 +61,7 @@ function imageURL(urls: Map<string, string>, key: string, data: Uint8Array<Array
 }
 
 /** Render one loaded revision and return the text available to the clipboard action. */
+/** Render the selected revision, optionally comparing it with the next available ancestor on this branch. */
 export function renderHistoryPreview(
     view: HTMLElement,
     current: LoadedEntry,

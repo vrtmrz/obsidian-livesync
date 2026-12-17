@@ -31,6 +31,7 @@ export type DocumentHistoryRestorationOptions = {
     isPathValid?: (path: FilePath) => boolean;
 };
 
+/** A bodyless deletion cannot be restored as content. A retained empty file can. */
 export function hasHistoryContent(entry: LoadedEntry | false): entry is LoadedEntry {
     return !!entry && (!entry.deleted || (entry.hasRetainedContent !== false && Number.isFinite(entry.size)));
 }

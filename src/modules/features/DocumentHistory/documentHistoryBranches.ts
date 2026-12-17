@@ -20,6 +20,7 @@ async function readHistoryWinner(db: Pick<LiveSyncLocalDB, "getRaw" | "allDocsRa
     });
 }
 
+/** Return the winner first, followed by readable conflict heads and the available ancestors of each. */
 export async function readHistoryBranches(
     db: Pick<LiveSyncLocalDB, "getRaw" | "allDocsRaw">,
     id: DocumentID

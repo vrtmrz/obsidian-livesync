@@ -10,6 +10,7 @@ import {
     LOG_LEVEL_VERBOSE,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { Logger } from "@vrtmrz/livesync-commonlib/compat/common/logger";
+import { isDeletedEntry } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
 import { isErrorOfMissingDoc } from "@vrtmrz/livesync-commonlib/compat/pouchdb/utils_couchdb";
 import { fireAndForget } from "@vrtmrz/livesync-commonlib/compat/common/utils";
 import { stripPrefix } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
@@ -27,7 +28,7 @@ import type { HistoryBranch } from "./documentHistoryBranches";
 import { $msg } from "@/common/translation";
 import { parseDocumentPath, splitDocumentPath } from "@vrtmrz/livesync-commonlib/storage";
 import type { HistorySelection } from "@/serviceFeatures/documentHistoryState";
-import type { DocumentHistoryOperations } from "@/serviceFeatures/useDocumentHistory";
+import type { DocumentHistoryOperations } from "@/serviceFeatures/documentHistoryOperations";
 
 export class DocumentHistoryModal extends Modal {
     range!: HTMLInputElement;
@@ -94,6 +95,7 @@ export class DocumentHistoryModal extends Modal {
         }
     }
 
+    /** Capture the available branches once. Later DB changes flag the snapshot until the user reopens it. */
     async loadFile(initialRev?: string) {
         const request = ++this.treeRequest;
         try {
@@ -107,6 +109,8 @@ export class DocumentHistoryModal extends Modal {
                 this.branchSelect.createEl("option", { value: branch.head, text: name + " · " + branch.head + date });
             }
             this.branchSelect.hidden = branches.length <= 1;
+            // An exact head identifies its branch. A shared ancestor belongs to several branches,
+            // so use their existing order (winner first) when opening a historical revision.
             const initial =
                 branches.find((branch) => branch.head === initialRev) ??
                 branches.find((branch) => branch.revisions.some((r) => r.rev === initialRev)) ??
@@ -215,6 +219,7 @@ export class DocumentHistoryModal extends Modal {
 
     async showExactRev(rev: string) {
         this.invalidateSelection();
+        // The user can switch revision or close the dialogue while a Chunk read is pending.
         const request = this.viewRequest;
         try {
             await this.renderRevision(rev, request);
@@ -235,7 +240,7 @@ export class DocumentHistoryModal extends Modal {
         const meta = w || (await this.history.readMeta(rev));
         if (request !== this.viewRequest) return;
         this.selected =
-            meta && meta._rev === rev ? { revision: rev, deleted: !!(meta.deleted || meta._deleted) } : undefined;
+            meta && meta._rev === rev ? { revision: rev, deleted: isDeletedEntry(meta) } : undefined;
         this.currentText = "";
         const deleted = this.selected?.deleted ?? false;
         if (!w) {
@@ -470,7 +475,7 @@ export class DocumentHistoryModal extends Modal {
         );
         this.recoverButton = this.addAction(buttons, "Back to this revision", () => this.restoreContent());
         this.updateActions();
-        this.stopWatching = this.history.watch(() => this.markHistoryChanged());
+        this.stopWatching = this.history.onFileChanged(() => this.markHistoryChanged());
         fireAndForget(() => this.loadFile(this.initialRev));
     }
 
