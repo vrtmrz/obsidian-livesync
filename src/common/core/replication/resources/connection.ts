@@ -3,6 +3,7 @@ import type {
     ConnectionProbeFactory,
     RemoteConnectionProbe,
     RemoteConnectionProbeOptions,
+    RemoteConnectionProbeResult,
 } from "@vrtmrz/livesync-commonlib/replication";
 import {
     LiveSyncCouchDBReplicator,
@@ -24,30 +25,42 @@ function createCouchDBConnectionProbe(
     const dispose = createReplicatorDisposer(replicator);
     return {
         check: async (options: RemoteConnectionProbeOptions = {}) => {
-            const connection = await replicator.connectRemoteCouchDBWithSetting(
-                snapshot,
-                replicator.isMobile(),
-                options.createIfMissing ?? true,
-                false
-            );
-            if (typeof connection === "string") {
+            const failed = (reason: string): RemoteConnectionProbeResult => {
                 if (options.showResult) {
                     Logger(
                         host.services.context.translate("liveSyncReplicator.couldNotConnectTo", {
                             uri: snapshot.couchDB_URI,
                             name: snapshot.couchDB_DBNAME,
-                            db: connection,
+                            db: reason,
                         }),
                         LOG_LEVEL_NOTICE
                     );
                 }
-                return { ok: false, reason: connection };
-            }
+                return { ok: false, reason };
+            };
+            const connection = await replicator.connectRemoteCouchDBWithSetting(
+                snapshot,
+                replicator.isMobile(),
+                options.createIfMissing ?? true,
+                true
+            );
+            if (typeof connection === "string") return failed(connection);
             try {
+                // PouchDB 9's info() accepts JSON error responses. The HTTP adapter's fetch("")
+                // runs the same setup and requests the database root, preserving the HTTP status.
+                const db = connection.db as typeof connection.db & { fetch(path: string): Promise<Response> };
+                const response = await db.fetch("");
+                if (!response.ok) return failed(`HTTP ${response.status}`);
+                const { db_name: dbName } = (await response.json()) as { db_name?: unknown };
                 if (options.showResult) {
-                    Logger(`Connected to ${connection.info.db_name} successfully`, LOG_LEVEL_NOTICE);
+                    const name = typeof dbName === "string" ? dbName : snapshot.couchDB_DBNAME;
+                    Logger(`Connected to ${name} successfully`, LOG_LEVEL_NOTICE);
                 }
                 return { ok: true };
+            } catch (error) {
+                // Automatic setup can reject before fetch returns a response.
+                const status = (error as PouchDB.Core.Error | null)?.status;
+                return failed(typeof status === "number" && status >= 400 ? `HTTP ${status}` : String(error));
             } finally {
                 await connection.close();
             }
