@@ -21,6 +21,17 @@ describe("LiveSync-owned translation catalogue", () => {
         expect($msg("moduleCheckRemoteSize.optionIncreaseLimit", { newMax: "800" }, "def")).toBe("Increase to 800 MB");
     });
 
+    it("uses the Simplified Chinese provisional map after switching from English", () => {
+        expect($msg("File identity", {}, "def")).toBe("File identity");
+        setLang("zh");
+        expect($msg("File identity")).toBe("文件标识");
+        expect($msg("Batch database updates in LiveSync mode")).toBe("在 LiveSync 模式下批量更新数据库");
+        expect($msg("More actions for ${DEVICE}", { DEVICE: "phone $&" })).toBe("phone $& 的更多操作");
+        expect($msg("More actions for ${DEVICE}", { DEVICE: "phone" }, "ja")).toBe("phone のその他の操作");
+        setLang("def");
+        expect($msg("File identity")).toBe("File identity");
+    });
+
     it("selects Traditional Chinese and preserves the English fallback for provisional messages", () => {
         setLang("zh-tw");
 
