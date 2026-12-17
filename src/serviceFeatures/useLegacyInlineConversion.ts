@@ -44,27 +44,36 @@ export function useLegacyInlineConversion(host: LegacyInlineConversionHost, noti
     const { services } = host;
     const log = createInstanceLogFunction("SF:LegacyInlineConversion", services.API);
     const events = services.context.events;
+    const lifetime = new AbortController();
     const group = "legacy-inline-files";
     const request = (target: LegacyInlineTarget) => events.emitEvent(EVENT_CONVERT_LEGACY_INLINE, target);
-    const stopSkipped = events.onEvent(EVENT_LEGACY_INLINE_SKIPPED, (target) => {
-        notices.setItem(group, target.id + "@" + target.revision, {
-            message: $msg("LegacyInline.Skipped", { FILE: target.path }),
-            action: { label: $msg("LegacyInline.Convert"), onSelect: () => request(target) },
-        });
-        notices.finish(group, { durationMs: 15000 });
-    });
-    const stopConvert = events.onEvent(EVENT_CONVERT_LEGACY_INLINE, async (target) => {
-        const file = { FILE: target.path };
-        try {
-            const result = await convertLegacyInlineFile(host, target);
-            log($msg(resultMessages[result], file), LOG_LEVEL_NOTICE);
-            if (result === "converted" || result === "stale")
-                notices.removeItem(group, target.id + "@" + target.revision);
-        } catch (error) {
-            log($msg("LegacyInline.Failed", file), LOG_LEVEL_NOTICE);
-            log(error, LOG_LEVEL_VERBOSE);
-        }
-    });
+    events.onEvent(
+        EVENT_LEGACY_INLINE_SKIPPED,
+        (target) => {
+            notices.setItem(group, target.id + "@" + target.revision, {
+                message: $msg("LegacyInline.Skipped", { FILE: target.path }),
+                action: { label: $msg("LegacyInline.Convert"), onSelect: () => request(target) },
+            });
+            notices.finish(group, { durationMs: 15000 });
+        },
+        { signal: lifetime.signal }
+    );
+    events.onEvent(
+        EVENT_CONVERT_LEGACY_INLINE,
+        async (target) => {
+            const file = { FILE: target.path };
+            try {
+                const result = await convertLegacyInlineFile(host, target);
+                log($msg(resultMessages[result], file), LOG_LEVEL_NOTICE);
+                if (result === "converted" || result === "stale")
+                    notices.removeItem(group, target.id + "@" + target.revision);
+            } catch (error) {
+                log($msg("LegacyInline.Failed", file), LOG_LEVEL_NOTICE);
+                log(error, LOG_LEVEL_VERBOSE);
+            }
+        },
+        { signal: lifetime.signal }
+    );
     services.appLifecycle.onInitialise.addHandler(() => {
         services.API.addCommand({
             id: "convert-legacy-inline-file",
@@ -77,8 +86,7 @@ export function useLegacyInlineConversion(host: LegacyInlineConversionHost, noti
         return Promise.resolve(true);
     });
     services.appLifecycle.onUnload.addHandler(() => {
-        stopSkipped();
-        stopConvert();
+        lifetime.abort();
         notices.hide(group);
         return Promise.resolve(true);
     });
