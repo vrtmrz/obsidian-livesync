@@ -1,9 +1,11 @@
+import { DoctorRegulation } from "@vrtmrz/livesync-commonlib/compat/common/configForDoc";
 import { matchesPlainDatabaseText } from "../runner/localFileRetryAssertions.ts";
 import { evalObsidianJson } from "../runner/cli.ts";
 import { discoverObsidianCli, requireObsidianBinary } from "../runner/environment.ts";
 import {
     assertEqual,
     createE2eObsidianDeviceLocalState,
+    initialiseTemporaryDatabase,
     waitForLiveSyncCoreReady,
 } from "../runner/liveSyncWorkflow.ts";
 import { startObsidianLiveSyncSession, type ObsidianLiveSyncSession } from "../runner/session.ts";
@@ -164,8 +166,8 @@ async function main(): Promise<void> {
             pluginStartup: initial ? undefined : "natural",
             pluginData: initial
                 ? {
-                      doctorProcessedVersion: "1.0.0",
-                      isConfigured: true,
+                      doctorProcessedVersion: DoctorRegulation.version,
+                      isConfigured: false,
                       liveSync: false,
                       remoteType: "",
                       couchDB_URI: "http://127.0.0.1:5984",
@@ -185,6 +187,7 @@ async function main(): Promise<void> {
                 : undefined,
             localStorageEntries: initial ? createE2eObsidianDeviceLocalState(vault.name) : undefined,
         });
+        if (initial) await initialiseTemporaryDatabase(cliBinary, session.cliEnv, vault.name);
         const readiness = await waitForLiveSyncCoreReady(cliBinary, session.cliEnv);
         assertEqual(readiness.configured, true, "Self-hosted LiveSync did not start configured.");
     };

@@ -1,9 +1,11 @@
+import { DoctorRegulation } from "@vrtmrz/livesync-commonlib/compat/common/configForDoc";
 import { createHash } from "node:crypto";
 import { evalObsidianJson } from "../runner/cli.ts";
 import { discoverObsidianCli, requireObsidianBinary } from "../runner/environment.ts";
 import {
     assertEqual,
     createE2eObsidianDeviceLocalState,
+    initialiseTemporaryDatabase,
     waitForLiveSyncCoreReady,
     waitForLocalDatabaseEntry,
 } from "../runner/liveSyncWorkflow.ts";
@@ -13,6 +15,9 @@ import { createTemporaryVault } from "../runner/vault.ts";
 const paths = ["stale-known.md", "stale-unknown.md"];
 const recoveredPath = "stale-recovered.md";
 const legacyPath = "stale-legacy.md";
+const movedFrom = "external-before.md";
+const movedTo = "external-after.md";
+const editedContent = "Edited after moving the note.\n";
 const oldContent = "# Note\nKeep\n\nTail\n\nFooter\n";
 const newContent = oldContent.replace(
     "Footer\n",
@@ -57,6 +62,75 @@ async function readState(cliBinary: string, env: NodeJS.ProcessEnv): Promise<Fil
     );
 }
 
+/** Move through the filesystem while the original note is in the real read lock. */
+async function moveDuringRead(cli: string, env: NodeJS.ProcessEnv, root: string): Promise<void> {
+    const observed = await evalObsidianJson<string>(
+        cli,
+        `(async()=>{
+            const core=app.plugins.plugins['obsidian-livesync'].core;
+            const manager=core.serviceModules.storageAccess.vaultManager;
+            const source=${JSON.stringify(movedFrom)}, target=${JSON.stringify(movedTo)};
+            const fullPath=path=>require('path').join(${JSON.stringify(root)},path);
+            const fs=require('fs').promises;
+            const current=core.services.setting.currentSettings();
+            const previous={batchSave:current.batchSave,batchSaveMinimumDelay:current.batchSaveMinimumDelay,
+                batchSaveMaximumDelay:current.batchSaveMaximumDelay};
+            await core.services.fileProcessing.commitPendingFileEvents();
+            const displayed=await core.localDatabase.getDBEntryMeta(source,{},true);
+            const store=core.services.keyValueDB.openSimpleStore('file-reflection-provenance-v1');
+            if(!displayed || (await store.get(source))?.revision!==displayed._rev)
+                throw new Error('The original file has no confirmed revision.');
+            let notification='';
+            const refs=[
+                app.vault.on('delete',file=>{ if(file.path===source) notification='delete'; }),
+                app.vault.on('rename',(_file,oldPath)=>{ if(oldPath===source) notification='rename'; })
+            ];
+            try {
+                Object.assign(current,{batchSave:true,batchSaveMinimumDelay:5,batchSaveMaximumDelay:60});
+                if(!manager.shouldBatchSave) throw new Error('Batch Save is disabled.');
+                await manager.storageAccess.processReadFile(source,async()=>{
+                    await fs.readFile(fullPath(source));
+                    await fs.rename(fullPath(source),fullPath(target));
+                    await fs.writeFile(fullPath(target),${JSON.stringify(editedContent)});
+                    const deadline=Date.now()+10000;
+                    while(!notification||app.vault.getAbstractFileByPath(source)||!app.vault.getAbstractFileByPath(target)){
+                        if(Date.now()>deadline) throw new Error('Obsidian did not observe the external move.');
+                        await new Promise(resolve=>setTimeout(resolve,25));
+                    }
+                });
+                await manager.waitForIdle();
+            } finally {
+                for(const ref of refs) app.vault.offref(ref);
+                Object.assign(current,previous);
+            }
+            return JSON.stringify(notification);
+        })()`,
+        env
+    );
+    console.log(`Obsidian reported ${observed} during the read of the externally moved note.`);
+}
+
+/** Check both the visible Vault and its database before and after the same profile restarts. */
+async function verifyExternalMove(cli: string, env: NodeJS.ProcessEnv): Promise<void> {
+    const state = await evalObsidianJson<{ absent: boolean; deleted: boolean; file: string; database: string }>(
+        cli,
+        `(async()=>{
+            const core=app.plugins.plugins['obsidian-livesync'].core;
+            const source=${JSON.stringify(movedFrom)}, target=${JSON.stringify(movedTo)};
+            const old=await core.localDatabase.getDBEntryMeta(source,{},true);
+            const moved=await core.localDatabase.getDBEntry(target,{},false,true,true);
+            return JSON.stringify({absent:!await app.vault.adapter.exists(source),
+                deleted:!!(old?.deleted||old?._deleted),file:await app.vault.adapter.read(target),
+                database:Array.isArray(moved.data)?moved.data.join(''):moved.data});
+        })()`,
+        env
+    );
+    assertEqual(state.absent, true, "The original note reappeared in the Vault.");
+    assertEqual(state.deleted, true, "The original note has no database deletion.");
+    assertEqual(state.file, editedContent, "The moved note lost its edit.");
+    assertEqual(state.database, editedContent, "The database did not retain the moved note's edit.");
+}
+
 async function main(): Promise<void> {
     const binary = requireObsidianBinary();
     const cli = discoverObsidianCli();
@@ -70,8 +144,8 @@ async function main(): Promise<void> {
             cliBinary,
             vault,
             pluginData: {
-                doctorProcessedVersion: "1.0.0",
-                isConfigured: true,
+                doctorProcessedVersion: DoctorRegulation.version,
+                isConfigured: false,
                 liveSync: false,
                 remoteType: "",
                 couchDB_URI: "http://127.0.0.1:5984",
@@ -90,17 +164,20 @@ async function main(): Promise<void> {
             },
             localStorageEntries: createE2eObsidianDeviceLocalState(vault.name),
         });
+        await initialiseTemporaryDatabase(cliBinary, session.cliEnv, vault.name);
         await waitForLiveSyncCoreReady(cliBinary, session.cliEnv);
         await evalObsidianJson(
             cliBinary,
             `(async()=>{
-            for(const path of ${JSON.stringify([...paths, recoveredPath, legacyPath])}) await app.vault.create(path,${JSON.stringify(oldContent)});
+            for(const path of ${JSON.stringify([...paths, recoveredPath, legacyPath, movedFrom])}) await app.vault.create(path,${JSON.stringify(oldContent)});
             return JSON.stringify(true);
         })()`,
             session.cliEnv
         );
-        for (const path of [...paths, recoveredPath, legacyPath])
+        for (const path of [...paths, recoveredPath, legacyPath, movedFrom])
             await waitForLocalDatabaseEntry(cliBinary, session.cliEnv, path);
+        await moveDuringRead(cliBinary, session.cliEnv, vault.path);
+        await verifyExternalMove(cliBinary, session.cliEnv);
 
         // Drain real Vault events before creating a persisted pending-event fixture.
         // The DB advances without reflecting it in the Vault, as on an offline device.
@@ -157,6 +234,7 @@ async function main(): Promise<void> {
 
         session = await startObsidianLiveSyncSession({ binary, cliBinary, vault });
         await waitForLiveSyncCoreReady(cliBinary, session.cliEnv);
+        await verifyExternalMove(cliBinary, session.cliEnv);
         const [known, unknown, recovered, legacy] = await readState(cliBinary, session.cliEnv);
         assertEqual(known.rev, fixture.current[0], "An unchanged stale file created a revision during restart.");
         assertEqual(known.branches.length, 1, "An unchanged stale file created a conflict.");
