@@ -16,13 +16,13 @@ import {
     createRebuildFlagHandler,
     createSuspendFlagHandler,
     isFlagFileExist,
-    deleteFlagFile,
     adjustSettingToRemote,
     adjustSettingToRemoteIfNeeded,
     processVaultInitialisation,
     verifyAndUnlockSuspension,
     flagHandlerToEventHandler,
 } from "./redFlag";
+import { deleteScheduledFlags } from "./redFlag.cleanup";
 import {
     DEFAULT_SETTINGS,
     TweakValuesRecommendedTemplate,
@@ -93,6 +93,11 @@ const createStorageAccessMock = () => {
             return true;
         }),
         isExists: vi.fn((path: string) => Promise.resolve(files.has(path))),
+        statHidden: vi.fn(async (path: string) => (files.has(path) ? { type: "file" } : null)),
+        removeHidden: vi.fn(async (path: string) => {
+            contents.delete(path);
+            return files.delete(path);
+        }),
         normalisePath: vi.fn((path: string) => path),
         delete: vi.fn((path: string, _recursive?: boolean) => {
             files.delete(path);
@@ -237,38 +242,50 @@ describe("Red Flag Feature", () => {
         });
     });
 
-    describe("deleteFlagFile", () => {
-        it("should delete flag file if it exists", async () => {
-            const host = createHostMock();
-            const log = createLoggerMock();
-
-            host.mocks.storageAccess.files.add(FlagFilesOriginal.FETCH_ALL);
-
-            await deleteFlagFile(host as any, log, FlagFilesOriginal.FETCH_ALL);
-
-            const exists = await host.mocks.storageAccess.isExists(
-                host.mocks.storageAccess.normalisePath(FlagFilesOriginal.FETCH_ALL)
-            );
-            expect(exists).toBe(false);
+    describe("deleteScheduledFlags", () => {
+        it("leaves unrelated flags and the manual emergency stop alone", async () => {
+            const host = createHostMock(true);
+            const storage = host.mocks.storageAccess;
+            storage.files.add(FlagFilesOriginal.SUSPEND_ALL);
+            await deleteScheduledFlags(host as any, "REBUILD_ALL");
+            expect(storage.removeHidden).not.toHaveBeenCalled();
+            expect(storage.files.size).toBe(2);
         });
 
-        it("should not throw error if file does not exist", async () => {
+        it("does not remove a folder with a reserved name", async () => {
             const host = createHostMock();
-            const log = createLoggerMock();
-
-            await expect(deleteFlagFile(host as any, log, FlagFilesOriginal.FETCH_ALL)).resolves.not.toThrow();
+            const storage = host.mocks.storageAccess;
+            storage.statHidden.mockResolvedValueOnce({ type: "folder" });
+            await expect(deleteScheduledFlags(host as any, "FETCH_ALL")).rejects.toThrow("redflag3.md");
+            expect(storage.removeHidden).not.toHaveBeenCalled();
         });
 
-        it("should log error if deletion fails", async () => {
+        it("stops when the Vault still sees a flag missing from storage", async () => {
+            const host = createHostMock(true);
+            const storage = host.mocks.storageAccess;
+            storage.statHidden.mockResolvedValue(null);
+            await expect(deleteScheduledFlags(host as any, "FETCH_ALL")).rejects.toThrow("flag_fetch.md");
+            expect(storage.removeHidden).not.toHaveBeenCalled();
+        });
+
+        it("does not treat a failed verification as proof of removal", async () => {
             const host = createHostMock();
-            const log = createLoggerMock();
+            const storage = host.mocks.storageAccess;
+            storage.files.add(FlagFilesOriginal.REBUILD_ALL);
+            storage.statHidden.mockResolvedValueOnce({ type: "file" }).mockRejectedValueOnce(new Error("unavailable"));
+            await expect(deleteScheduledFlags(host as any, "REBUILD_ALL")).rejects.toThrow("redflag2.md");
+            expect(storage.removeHidden).toHaveBeenCalledOnce();
+        });
 
-            host.mocks.storageAccess.delete.mockRejectedValueOnce(new Error("Delete failed"));
-            host.mocks.storageAccess.files.add(FlagFilesOriginal.FETCH_ALL);
-
-            await deleteFlagFile(host as any, log, FlagFilesOriginal.FETCH_ALL);
-
-            expect(log).toHaveBeenCalled();
+        it("checks the actual path even when removal reports failure", async () => {
+            const host = createHostMock(true);
+            const storage = host.mocks.storageAccess;
+            storage.removeHidden.mockImplementationOnce(async (path) => {
+                storage.files.delete(path);
+                return false;
+            });
+            await deleteScheduledFlags(host as any, "FETCH_ALL");
+            expect(storage.files.size).toBe(0);
         });
     });
 
@@ -455,13 +472,11 @@ describe("Red Flag Feature", () => {
 
         it("should clean up both original and human-readable fetch all flag files", async () => {
             const host = createHostMock();
-            const log = createLoggerMock();
 
             host.mocks.storageAccess.files.add(FlagFilesOriginal.FETCH_ALL);
             host.mocks.storageAccess.files.add(FlagFilesHumanReadable.FETCH_ALL);
 
-            await deleteFlagFile(host as any, log, FlagFilesOriginal.FETCH_ALL);
-            await deleteFlagFile(host as any, log, FlagFilesHumanReadable.FETCH_ALL);
+            await deleteScheduledFlags(host as any, "FETCH_ALL");
 
             const originalExists = await host.mocks.storageAccess.isExists(
                 host.mocks.storageAccess.normalisePath(FlagFilesOriginal.FETCH_ALL)
@@ -1147,13 +1162,11 @@ describe("Red Flag Feature", () => {
 
         it("should clean up both original and human-readable rebuild all flag files", async () => {
             const host = createHostMock();
-            const log = createLoggerMock();
 
             host.mocks.storageAccess.files.add(FlagFilesOriginal.REBUILD_ALL);
             host.mocks.storageAccess.files.add(FlagFilesHumanReadable.REBUILD_ALL);
 
-            await deleteFlagFile(host as any, log, FlagFilesOriginal.REBUILD_ALL);
-            await deleteFlagFile(host as any, log, FlagFilesHumanReadable.REBUILD_ALL);
+            await deleteScheduledFlags(host as any, "REBUILD_ALL");
 
             const originalExists = await host.mocks.storageAccess.isExists(
                 host.mocks.storageAccess.normalisePath(FlagFilesOriginal.REBUILD_ALL)
@@ -1175,21 +1188,51 @@ describe("Red Flag Feature", () => {
         });
     });
 
-    describe("Flag file cleanup on error", () => {
-        it("should handle errors during flag file deletion gracefully", async () => {
+    describe("Scheduled rebuild cleanup", () => {
+        const flag = FlagFilesHumanReadable.REBUILD_ALL;
+
+        function scheduledRebuild(cancel: boolean) {
             const host = createHostMock();
+            const log = createLoggerMock();
+            const storage = host.mocks.storageAccess;
+            storage.files.add(flag);
+            // Obsidian 1.15.1 accepts trashFile without removing anything when trashOption is null.
+            storage.delete.mockResolvedValue(undefined);
+            host.mocks.ui.dialogManager.openWithExplicitCancel.mockResolvedValueOnce(
+                cancel ? "cancelled" : { extra: { preventFetchingConfig: true } }
+            );
+            return { ...host.mocks, storage, log, handler: createRebuildFlagHandler(host as any, log) };
+        }
 
-            // Simulate error in delete operation
-            host.mocks.storageAccess.delete.mockRejectedValueOnce(new Error("Delete failed"));
-
-            try {
-                await host.mocks.storageAccess.delete(FlagFilesOriginal.FETCH_ALL, true);
-            } catch {
-                // Error handled
-            }
-
-            expect(host.mocks.storageAccess.delete).toHaveBeenCalled();
+        it.each([false, true])("clears the flag even when trash does nothing (cancel=%s)", async (cancel) => {
+            const { handler, storage, appLifecycle, rebuilder } = scheduledRebuild(cancel);
+            await handler.handle();
+            expect(await handler.check()).toBe(false);
+            expect(storage.delete).not.toHaveBeenCalled();
+            expect(rebuilder.$rebuildEverything).toHaveBeenCalledTimes(cancel ? 0 : 1);
+            expect(appLifecycle.performRestart).toHaveBeenCalledTimes(cancel ? 1 : 0);
         });
+
+        it.each([false, true])("stops if removal leaves the flag behind (cancel=%s)", async (cancel) => {
+            const { handler, storage, log, appLifecycle } = scheduledRebuild(cancel);
+            storage.removeHidden.mockResolvedValueOnce(true);
+            await expect(handler.handle()).resolves.toBe(false);
+            expect(await handler.check()).toBe(true);
+            expect(log).toHaveBeenCalledWith(expect.stringContaining(flag), expect.anything());
+            expect(log).not.toHaveBeenCalledWith("Rebuild everything operation completed.", expect.anything());
+            expect(appLifecycle.performRestart).not.toHaveBeenCalled();
+        });
+    });
+
+    it("keeps a cancelled fetch suspended when flag removal fails", async () => {
+        const host = createHostMock(true);
+        const log = createLoggerMock();
+        host.mocks.ui.confirm.confirmWithMessage.mockResolvedValueOnce("Cancel");
+        host.mocks.storageAccess.removeHidden.mockRejectedValueOnce(new Error("Delete failed"));
+        await expect(createFetchAllFlagHandler(host as any, log).handle()).resolves.toBe(false);
+        expect(log).toHaveBeenCalledWith(expect.stringContaining(FlagFilesHumanReadable.FETCH_ALL), expect.anything());
+        expect(host.mocks.appLifecycle.performRestart).not.toHaveBeenCalled();
+        expect(host.mocks.setting.settings.suspendFileWatching).toBe(true);
     });
 
     describe("Integration: Handler registration on layout ready", () => {
@@ -2216,7 +2259,7 @@ describe("Fetch flag selection lifecycle", () => {
 
     it("keeps reflection suspended if the flag cannot be removed after completion", async () => {
         const { host, handler } = scheduledFetch();
-        host.mocks.storageAccess.delete.mockRejectedValueOnce(new Error("read-only storage"));
+        host.mocks.storageAccess.removeHidden.mockRejectedValueOnce(new Error("read-only storage"));
         await expect(handler.handle()).resolves.toBe(false);
         expect(host.mocks.storageAccess.files.has(FlagFilesHumanReadable.FETCH_ALL)).toBe(true);
         expect(host.mocks.setting.settings).toMatchObject({
@@ -2269,7 +2312,7 @@ describe("Fetch confirmation lifecycle", () => {
             .mockResolvedValueOnce(SIMPLE_FETCH_STAGE1_REMOTE_WINS)
             .mockResolvedValueOnce(SIMPLE_FETCH_STAGE2_REMOTE_DELETE_NONE)
             .mockResolvedValueOnce("Cancel");
-        host.mocks.storageAccess.delete.mockRejectedValueOnce(new Error("deletion interrupted"));
+        host.mocks.storageAccess.removeHidden.mockRejectedValueOnce(new Error("deletion interrupted"));
         const handler = createFetchAllFlagHandler(host as any, vi.fn());
         await expect(handler.handle()).resolves.toBe(false);
         expect(host.mocks.storageAccess.files.has(FlagFilesHumanReadable.FETCH_ALL)).toBe(true);
@@ -2311,7 +2354,7 @@ describe("Fetch confirmation lifecycle", () => {
             vault: "identical",
             extra: { preventFetchingConfig: true },
         });
-        host.mocks.storageAccess.delete.mockRejectedValueOnce(new Error("read-only storage"));
+        host.mocks.storageAccess.removeHidden.mockRejectedValueOnce(new Error("read-only storage"));
         await expect(createFetchAllFlagHandler(host as any, vi.fn()).handle()).resolves.toBe(false);
         expect(host.mocks.rebuilder.$fetchLocal).toHaveBeenCalledOnce();
         expect(host.mocks.storageAccess.files.has(FlagFilesHumanReadable.FETCH_ALL)).toBe(true);

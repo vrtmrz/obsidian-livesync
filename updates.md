@@ -21,6 +21,8 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
     - Self-hosted LiveSync now processes deletions and renames that Obsidian reports while the plug-in is reading the note. Copies that have already reappeared remain in the Vault.
 - **Moving or deleting a note preserves concurrent edits from other devices.**
     - If an edit has reached the local database but has yet to appear in the Vault, it remains available for conflict resolution. If the plug-in cannot confirm which version was in the Vault, it keeps the database copy.
+- **A completed or cancelled rebuild no longer prompts us to repeat it when Obsidian's trash setting is `null`.** ([#1434](https://github.com/vrtmrz/obsidian-livesync/issues/1434))
+    - Scheduled rebuilds and fetches now remove their flag files directly and check that they are gone. If removal fails, the plug-in reports the problem before announcing completion or restarting.
 
 ### Improved
 

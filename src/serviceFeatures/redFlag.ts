@@ -15,7 +15,7 @@ import type {
     RebuildEverythingResult,
 } from "@/modules/features/SetupWizard/dialogs/setupDialogTypes";
 import { askAndPerformFastSetupOnScheduledFetchAll } from "./redFlag.simpleFetch";
-import { deleteFetchFlags } from "./redFlag.fetchState";
+import { deleteScheduledFlags, FlagCleanupError } from "./redFlag.cleanup";
 import { OBSIDIAN_LAYOUT_PRIORITY } from "./obsidianLayoutPriority";
 import { ConnectionStringParser } from "@vrtmrz/livesync-commonlib/compat/common/ConnectionString";
 import { activateRemoteConfiguration } from "@vrtmrz/livesync-commonlib/remote-configurations";
@@ -43,19 +43,6 @@ export async function isFlagFileExist(host: NecessaryServices<never, "storageAcc
     return false;
 }
 
-export async function deleteFlagFile(host: NecessaryServices<never, "storageAccess">, log: LogFunction, path: string) {
-    try {
-        const isFlagged = await host.serviceModules.storageAccess.isExists(
-            host.serviceModules.storageAccess.normalisePath(path)
-        );
-        if (isFlagged) {
-            await host.serviceModules.storageAccess.delete(path, true);
-        }
-    } catch (ex) {
-        log(`Could not delete ${path}`);
-        log(ex, LOG_LEVEL_VERBOSE);
-    }
-}
 const REMOTE_KEEP_CURRENT = "Use active remote";
 const REMOTE_CANCEL = "Cancel";
 async function askAndActivateRemoteDatabase(host: NecessaryServices<"UI" | "setting", never>, log: LogFunction) {
@@ -138,14 +125,14 @@ export function createFetchAllFlagHandler(
         (await isFlagFileExist(host, FlagFilesHumanReadable.FETCH_ALL));
 
     // Cleanup fetch all flag files
-    const cleanupFlag = () => deleteFetchFlags(host);
+    const cleanupFlag = () => deleteScheduledFlags(host, "FETCH_ALL");
 
     // Handle the fetch all scheduled operation
     const onScheduled = async () => {
         // Select the remote database if there are multiple remotes configured.
         const isRemoteActivated = await askAndActivateRemoteDatabase(host, log);
         if (!isRemoteActivated) {
-            return await cancelScheduledInitialisation(host, cleanupFlag);
+            return await cancelScheduledInitialisation(host, log, cleanupFlag);
         }
 
         // Ask user for use Fast Setup
@@ -159,7 +146,7 @@ export function createFetchAllFlagHandler(
             await host.services.UI.dialogManager.openWithExplicitCancel<FetchEverythingResult>(FetchEverything);
         if (method === "cancelled") {
             log("Fetch everything cancelled by user.", LOG_LEVEL_NOTICE);
-            return await cancelScheduledInitialisation(host, cleanupFlag);
+            return await cancelScheduledInitialisation(host, log, cleanupFlag);
         }
         const { vault, extra } = method;
         const settings = await Promise.resolve(host.services.setting.currentSettings());
@@ -186,7 +173,7 @@ export function createFetchAllFlagHandler(
 
         if (!(await adjustSettingToRemoteIfNeeded(host, log, extra, settings))) {
             log("Fetch initialisation cancelled by user.", LOG_LEVEL_NOTICE);
-            return await cancelScheduledInitialisation(host, cleanupFlag);
+            return await cancelScheduledInitialisation(host, log, cleanupFlag);
         }
         return await processVaultInitialisation(
             host,
@@ -376,6 +363,7 @@ export async function adjustSettingToRemoteIfNeeded(
  */
 export async function cancelScheduledInitialisation(
     host: NecessaryServices<"setting" | "appLifecycle", never>,
+    log: LogFunction,
     cleanupFlag: () => Promise<void>
 ): Promise<false> {
     await host.services.setting.applyPartial(
@@ -385,7 +373,14 @@ export async function cancelScheduledInitialisation(
         },
         true
     );
-    await cleanupFlag();
+    try {
+        await cleanupFlag();
+    } catch (ex) {
+        if (!(ex instanceof FlagCleanupError)) throw ex;
+        log(ex.message, LOG_LEVEL_NOTICE);
+        log(ex, LOG_LEVEL_VERBOSE);
+        return false;
+    }
     host.services.appLifecycle.performRestart();
     return false;
 }
@@ -421,7 +416,10 @@ export async function processVaultInitialisation(
             completed = result;
             return result;
         } catch (ex) {
-            log("Error during vault initialisation process.", LOG_LEVEL_NOTICE);
+            log(
+                ex instanceof FlagCleanupError ? ex.message : "Error during vault initialisation process.",
+                LOG_LEVEL_NOTICE
+            );
             log(ex, LOG_LEVEL_VERBOSE);
             return false;
         }
@@ -492,10 +490,7 @@ export function createRebuildFlagHandler(
         (await isFlagFileExist(host, FlagFilesHumanReadable.REBUILD_ALL));
 
     // Cleanup rebuild flag files
-    const cleanupFlag = async () => {
-        await deleteFlagFile(host, log, FlagFilesOriginal.REBUILD_ALL);
-        await deleteFlagFile(host, log, FlagFilesHumanReadable.REBUILD_ALL);
-    };
+    const cleanupFlag = () => deleteScheduledFlags(host, "REBUILD_ALL");
 
     // Handle the rebuild everything scheduled operation
     const onScheduled = async () => {
@@ -506,12 +501,12 @@ export function createRebuildFlagHandler(
         >(RebuildEverything, { isP2P: isP2PMainRemote(settings) });
         if (method === "cancelled") {
             log("Rebuild everything cancelled by user.", LOG_LEVEL_NOTICE);
-            return await cancelScheduledInitialisation(host, cleanupFlag);
+            return await cancelScheduledInitialisation(host, log, cleanupFlag);
         }
         const { extra } = method;
         if (!(await adjustSettingToRemoteIfNeeded(host, log, extra, settings, "rebuild"))) {
             log("Rebuild initialisation cancelled by user.", LOG_LEVEL_NOTICE);
-            return await cancelScheduledInitialisation(host, cleanupFlag);
+            return await cancelScheduledInitialisation(host, log, cleanupFlag);
         }
         return await processVaultInitialisation(host, log, async () => {
             await host.serviceModules.rebuilder.$rebuildEverything();

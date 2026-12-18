@@ -5,13 +5,8 @@ import {
     FlagFilesHumanReadable,
     FlagFilesOriginal,
 } from "@vrtmrz/livesync-commonlib/compat/common/models/redflag.const";
-import {
-    clearFetchSelection,
-    deleteFetchFlags,
-    describeFetchRemote,
-    readFetchSelection,
-    saveFetchSelection,
-} from "./redFlag.fetchState";
+import { clearFetchSelection, describeFetchRemote, readFetchSelection, saveFetchSelection } from "./redFlag.fetchState";
+import { deleteScheduledFlags } from "./redFlag.cleanup";
 import { readFetchFlagState, writeFetchFlagState } from "./redFlag.fetchStateMarkdown";
 import {
     askSimpleFetchMode,
@@ -38,9 +33,8 @@ function fixture() {
             files.set(path, value);
             return true;
         }),
-        delete: vi.fn(async (path: string) => {
-            files.delete(path);
-        }),
+        statHidden: vi.fn(async (path: string) => (files.has(path) ? { type: "file" } : null)),
+        removeHidden: vi.fn(async (path: string) => files.delete(path)),
     };
     const confirm = vi.fn(async (_title: string, _message: string, buttons: string[]) => buttons[1]);
     const host = {
@@ -72,7 +66,7 @@ describe("Fetch flag state", () => {
         await saveFetchSelection(host, stage1, stage2);
         await expect(readFetchSelection(host)).resolves.toMatchObject({ stage1, stage2 });
         expect(files.has(modern)).toBe(false);
-        await deleteFetchFlags(host);
+        await deleteScheduledFlags(host, "FETCH_ALL");
         expect(files.size).toBe(0);
     });
 
@@ -83,7 +77,7 @@ describe("Fetch flag state", () => {
         files.set(modern, "");
         await askSimpleFetchMode(host);
         expect(confirm).toHaveBeenCalledTimes(2);
-        await deleteFetchFlags(host);
+        await deleteScheduledFlags(host, "FETCH_ALL");
         expect(files.size).toBe(0);
     });
 
@@ -111,16 +105,18 @@ describe("Fetch flag state", () => {
     it("retains the authoritative flag when removing the legacy alias fails", async () => {
         const { host, files, storage } = fixture();
         files.set(legacy, "");
-        storage.delete.mockRejectedValueOnce(new Error("delete failed"));
-        await expect(deleteFetchFlags(host)).rejects.toThrow("delete failed");
+        storage.removeHidden.mockRejectedValueOnce(new Error("delete failed"));
+        await expect(deleteScheduledFlags(host, "FETCH_ALL")).rejects.toMatchObject({
+            originalError: new Error("delete failed"),
+        });
         expect(files.has(modern)).toBe(true);
-        expect(storage.delete).toHaveBeenCalledOnce();
+        expect(storage.removeHidden).toHaveBeenCalledOnce();
     });
 
     it("detects a deletion which returned without removing the flag", async () => {
         const { host, files, storage } = fixture();
-        storage.delete.mockResolvedValueOnce(undefined);
-        await expect(deleteFetchFlags(host)).rejects.toThrow("Could not remove");
+        storage.removeHidden.mockResolvedValueOnce(true);
+        await expect(deleteScheduledFlags(host, "FETCH_ALL")).rejects.toThrow("Could not remove");
         expect(files.has(modern)).toBe(true);
     });
 
