@@ -23,6 +23,8 @@ import {
     type StartupScanPolicy,
 } from "@vrtmrz/livesync-commonlib/compat/services/base/ControlService";
 import { getVaultSyncMode } from "@/apps/cli/commands/vaultSyncModes";
+import type { OfflineDeletionLimitReport } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/offlineScanner";
+import { LOG_LEVEL_NOTICE } from "@vrtmrz/livesync-commonlib/compat/common/logger";
 import { HeadlessAPIService } from "@vrtmrz/livesync-commonlib/compat/services/implements/headless/HeadlessAPIService";
 import { NodeKeyValueDBService } from "./NodeKeyValueDBService";
 import { createNodeLocalStorage } from "./NodeLocalStorage";
@@ -52,7 +54,19 @@ class NodeControlService<T extends NodeServiceContext> extends ControlService<T>
             strictContentCheck: true,
             ignoreSuspending: mode.startupDatabaseOptions.ignoreSuspending,
             continueOnFileFailure: mode.startupDatabaseOptions.continueOnFileFailure,
+            // The decision belongs to this invocation, and nothing keeps it for a later one.
+            ...(this.context.ignoreOfflineDeletionLimit ? { ignoreOfflineDeletionLimit: true } : {}),
         };
+    }
+
+    /** The CLI cannot ask, so it stays stopped and says how its operator allows the deletions for one run. */
+    protected override reviewOfflineDeletionsAtStartup({ paths, limit }: OfflineDeletionLimitReport): Promise<boolean> {
+        this._log(
+            `The CLI cannot ask whether these ${paths.length} deletions are intended; at most ${limit} are recorded without confirmation. ` +
+                "Check the Vault folder and the paths (--verbose logs every path). If the files were deleted, moved, or renamed on purpose, run this command once with --ignore-offline-deletion-limit.",
+            LOG_LEVEL_NOTICE
+        );
+        return Promise.resolve(false);
     }
 }
 

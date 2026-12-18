@@ -136,6 +136,8 @@ The restart case requires the ordered event store. It checks that the failed eve
 
 The same restart covers [external moves during a read](https://github.com/vrtmrz/obsidian-livesync/issues/1424). With the Batch Save delays set to 5 and 60 seconds, the scenario moves a note through the filesystem and edits its destination while the source read is held. It waits for Obsidian's notification, then checks the Vault and database on both sides of the restart. The original path must stay absent and the destination must retain the edit.
 
+`offline-deletion-limit` needs no remote service. It stores forty notes, removes seventeen of them from disk while Obsidian is stopped, and checks that the start-up scan stops at its offline deletion limit: the dialogue opens, pressing Enter at once or dismissing it keeps Self-hosted LiveSync stopped, and no Metadata, note, or last-seen record changes. It then removes one more note while the dialogue is open, and checks that choosing to record the deletions asks again about all eighteen before it records them. Finally, five removed notes stay under the limit and are recorded at the next start-up without a dialogue. Set `E2E_OFFLINE_DELETION_LANGUAGE=ko` to run it with the Korean catalogue.
+
 The principal entry points are:
 
 ```bash

@@ -457,6 +457,8 @@ Setting key: couchDB_USER
 
 The username used to authenticate with CouchDB.
 
+If a proxy handles authentication, leave both **Username** and **Password** blank and keep **Use JWT Authentication** off. The setup dialogue asks for confirmation before connecting. Choose **No** to return to the form without connecting or saving. If you continue, the plug-in sends no automatic `Authorization` header and preserves any custom headers.
+
 #### Password
 
 Setting key: couchDB_PASSWORD

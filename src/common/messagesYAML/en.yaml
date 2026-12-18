@@ -1204,6 +1204,30 @@ obsidianLiveSyncSettingTab:
     warnNoAdmin: ⚠ You do not have administrator privileges.
 Of course, we can back up the data before proceeding.: Of course, we can back up the data before proceeding.
 Off: Off
+offlineDeletionReview:
+    msgConfirmationScope: "Your confirmation applies to all ${count} missing files, including those not shown."
+    msgMore: "…and ${count} more"
+    msgStopped: |-
+        ${count} files are in the local database but missing from this Vault. That is more than the ${limit} deletions which Self-hosted LiveSync records without confirmation, so it has stopped before starting synchronisation. Recording them as deleted would delete them on every device.
+
+        ${paths}
+
+        If the Vault folder is incomplete, for example because a restore or a cloud folder has not finished, keep Self-hosted LiveSync stopped, wait until the files are back, and restart Obsidian. If you deleted, moved, or renamed these files on purpose, you can record the deletions this once. Self-hosted LiveSync then checks the Vault again. If more than ${limit} files are missing and any of them is not one of these files, it asks again and records nothing.
+
+        This choice is offered when Obsidian starts. Restart Obsidian to see it again.
+    optionKeepStopped: Keep Self-hosted LiveSync stopped
+    optionRecordOnce: Record the deletions this once
+    titleAllPaths: "All ${count} paths"
+    titleFirstPaths: "First ${shown} of ${count} paths"
+    titleStopped: Many files are missing from this Vault
+offlineScanner:
+    msgMoreOfflineDeletions: "…and ${count} more"
+    msgOfflineDeletionLimitExceeded: |-
+        The scan stopped before reconciling any file. ${count} files are in the local database but missing from storage, and recording them as deleted would delete them on every device. A scan records up to ${limit} such deletions without confirmation.
+
+        ${paths}
+
+        Every path is logged at the information level. Before scanning again, check that the vault folder is complete: a restore from a backup has finished, a network or cloud folder is fully available, and no other tool is still rewriting the folder. If the files were deleted, moved, or renamed on purpose, allow the deletions for one scan.
 Ok: Ok
 Old Algorithm: Old Algorithm
 Older (${diff}): Older (${diff})

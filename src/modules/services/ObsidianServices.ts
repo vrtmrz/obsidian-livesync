@@ -25,6 +25,8 @@ import type {
     IReplicationService,
     ReflectionRecoveryCapability,
 } from "@vrtmrz/livesync-commonlib/compat/services/base/IService";
+import type { OfflineDeletionLimitReport } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/offlineScanner";
+import { askToRecordOfflineDeletionsOnce } from "./offlineDeletionReview.ts";
 
 type ActivityOptions = {
     label?: string;
@@ -136,5 +138,10 @@ export class ObsidianControlService extends ControlService<ObsidianServiceContex
                 await this.replication.onFileReflectionFailed(target, error);
             },
         };
+    }
+
+    /** A person decides in a dialogue whether to record the deletions which stopped the start-up scan. */
+    protected override async reviewOfflineDeletionsAtStartup(report: OfflineDeletionLimitReport): Promise<boolean> {
+        return await askToRecordOfflineDeletionsOnce(this.services.APIService.confirm, report);
     }
 }

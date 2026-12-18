@@ -96,6 +96,8 @@ export interface CLIOptions {
     force?: boolean;
     /** One explicit fetch-fast invocation may apply retained logical deletions to the Vault. */
     deleteRemoteDeleted?: boolean;
+    /** One explicit daemon or mirror invocation may record every offline local deletion its start-up scan finds. */
+    ignoreOfflineDeletionLimit?: boolean;
     writeSettings?: boolean;
     /** Restore the former zero exit code after a returned remote-administration verification failure. */
     compatRemoteAdminExitZero?: boolean;

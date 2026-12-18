@@ -121,9 +121,10 @@ describe("replicator probe factories", () => {
         const replicator = mocks.couchDB[0];
         const close = vi.fn(async () => undefined);
         const databaseClose = vi.fn(async () => undefined);
+        const fetch = vi.fn(async () => Response.json({}));
         replicator.isMobile.mockReturnValue(true);
         replicator.connectRemoteCouchDBWithSetting.mockResolvedValue({
-            db: { close: databaseClose },
+            db: { close: databaseClose, fetch },
             info: {},
             close,
         });
@@ -131,10 +132,59 @@ describe("replicator probe factories", () => {
         source.couchDB_URI = "https://changed.example.test";
         expect(await probe.check({ createIfMissing: false, showResult: true })).toEqual({ ok: true });
 
-        expect(replicator.connectRemoteCouchDBWithSetting).toHaveBeenCalledWith(snapshot, true, false, false);
+        expect(replicator.connectRemoteCouchDBWithSetting).toHaveBeenCalledWith(snapshot, true, false, true);
         expect(replicator.connectRemoteCouchDBWithSetting.mock.calls[0][0]).not.toBe(source);
+        expect(fetch).toHaveBeenCalledExactlyOnceWith("");
+        expect(mocks.logger).toHaveBeenCalledExactlyOnceWith("Connected to vault successfully", LOG_LEVEL_NOTICE);
         expect(close).toHaveBeenCalledOnce();
         expect(databaseClose).not.toHaveBeenCalled();
+    });
+
+    it("rejects HTTP 403 from the database even when the response contains valid JSON", async () => {
+        const translate = vi.fn(() => "Connection failed");
+        const settings = createSettings();
+        const probe = await createCouchDBConnectionProbeFactory({ services: { context: { translate } } } as never)(
+            settings
+        );
+        const fetch = vi.fn(async () => Response.json({ error: "forbidden" }, { status: 403 }));
+        const close = vi.fn();
+        mocks.couchDB[0].connectRemoteCouchDBWithSetting.mockResolvedValue({ db: { fetch }, info: {}, close });
+
+        await expect(probe.check({ createIfMissing: false, showResult: true })).resolves.toEqual({
+            ok: false,
+            reason: "HTTP 403",
+        });
+        expect(translate).toHaveBeenCalledWith("liveSyncReplicator.couldNotConnectTo", {
+            uri: settings.couchDB_URI,
+            name: settings.couchDB_DBNAME,
+            db: "HTTP 403",
+        });
+        expect(mocks.logger).toHaveBeenCalledExactlyOnceWith("Connection failed", LOG_LEVEL_NOTICE);
+        expect(close).toHaveBeenCalledOnce();
+    });
+
+    it("reports HTTP errors thrown during automatic CouchDB setup and closes the connection", async () => {
+        const settings = createSettings();
+        const probe = await createCouchDBConnectionProbeFactory({} as never)(settings);
+        const fetch = vi.fn().mockRejectedValue({ status: 403, error: "forbidden" });
+        const close = vi.fn();
+        const connect = mocks.couchDB[0].connectRemoteCouchDBWithSetting;
+        connect.mockResolvedValue({ db: { fetch }, close });
+
+        await expect(probe.check()).resolves.toEqual({ ok: false, reason: "HTTP 403" });
+        expect(connect).toHaveBeenCalledWith(settings, false, true, true);
+        expect(mocks.logger).not.toHaveBeenCalled();
+        expect(close).toHaveBeenCalledOnce();
+    });
+
+    it("rejects a non-JSON success page in place of database information", async () => {
+        const probe = await createCouchDBConnectionProbeFactory({} as never)(createSettings());
+        const fetch = vi.fn(async () => new Response("<html>Login</html>"));
+        const close = vi.fn();
+        mocks.couchDB[0].connectRemoteCouchDBWithSetting.mockResolvedValue({ db: { fetch }, close });
+
+        await expect(probe.check()).resolves.toMatchObject({ ok: false });
+        expect(close).toHaveBeenCalledOnce();
     });
 
     it("inspects CouchDB identity without encryption setup or remote writes and closes on failure", async () => {
@@ -196,14 +246,15 @@ describe("replicator probe factories", () => {
         const probe = await createCouchDBConnectionProbeFactory({} as never)(createSettings());
         const replicator = mocks.couchDB[0];
         replicator.connectRemoteCouchDBWithSetting.mockResolvedValue({
-            info: { db_name: "vault" },
+            db: { fetch: async () => Response.json({ db_name: "server-vault" }) },
+            info: {},
             close: vi.fn(async () => undefined),
         });
 
         await expect(probe.check({ showResult: true })).resolves.toEqual({ ok: true });
 
         expect(mocks.logger).toHaveBeenCalledTimes(1);
-        expect(mocks.logger).toHaveBeenCalledWith("Connected to vault successfully", LOG_LEVEL_NOTICE);
+        expect(mocks.logger).toHaveBeenCalledWith("Connected to server-vault successfully", LOG_LEVEL_NOTICE);
 
         mocks.logger.mockClear();
         await expect(probe.check()).resolves.toEqual({ ok: true });

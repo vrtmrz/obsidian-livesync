@@ -27,7 +27,12 @@
         type SetupRemoteCouchDBInitialData,
         type SetupRemoteCouchDBResultType,
     } from "./setupDialogTypes";
-    import { isValidCouchDBServerURL, probeCouchDBConnection } from "@/modules/features/SetupWizard/connection/couchDBConnectionProbe";
+    import {
+        canProceedWithCouchDB,
+        confirmCouchDBConnection,
+        isValidCouchDBServerURL,
+        probeCouchDBConnection,
+    } from "@/modules/features/SetupWizard/connection/couchDBConnectionProbe";
     import { $msg as translateMessage } from "@/common/translation";
     import { REMOTE_RESOURCE_KINDS } from "@vrtmrz/livesync-commonlib/replication";
 
@@ -70,46 +75,36 @@
         return trialRemoteSetting;
     }
     let processing = $state(false);
-    async function checkConnection() {
+    async function checkAndCommit() {
+        if (processing) return;
+        error = "";
+        processing = true;
         try {
-            processing = true;
             const trialRemoteSetting = generateSetting();
+            if (!(await confirmCouchDBConnection(trialRemoteSetting, context.services.confirm))) return;
             const probe = await context.services.replicator.createRemoteResource(
                 REMOTE_RESOURCE_KINDS.CONNECTION,
                 trialRemoteSetting
             );
             if (!probe) {
-                return translateMessage("Failed to connect to the server. Please check your settings.");
+                error = translateMessage("Failed to connect to the server. Please check your settings.");
+                return;
             }
             try {
                 const result = await probeCouchDBConnection(probe, setupMode === "create-or-connect");
-                if (result.ok) {
-                    return "";
-                } else {
-                    return translateMessage("Failed to connect to the server: ${reason}", {
-                        reason: `${result.reason}`,
-                    });
+                if (!result.ok) {
+                    error = translateMessage("Failed to connect to the server: ${reason}", { reason: `${result.reason}` });
+                    return;
                 }
             } catch (e) {
-                return translateMessage("Failed to connect to the server: ${reason}", { reason: `${e}` });
-            }
-        } finally {
-            processing = false;
-        }
-    }
-
-    async function checkAndCommit() {
-        error = "";
-        try {
-            error = (await checkConnection()) || "";
-            if (!error) {
-                const setting = generateSetting();
-                setResult(pickCouchDBSyncSettings(setting));
+                error = translateMessage("Failed to connect to the server: ${reason}", { reason: `${e}` });
                 return;
             }
+            setResult(pickCouchDBSyncSettings(trialRemoteSetting));
         } catch (e) {
             error = translateMessage("Error during connection test: ${reason}", { reason: `${e}` });
-            return;
+        } finally {
+            processing = false;
         }
     }
     function commit() {
@@ -135,15 +130,7 @@
     const isUseJWT = $derived.by(() => {
         return syncSetting.useJWT;
     });
-    const canProceed = $derived.by(() => {
-        return (
-            isValidCouchDBServerURL(syncSetting.couchDB_URI.trim()) &&
-            syncSetting.couchDB_USER.trim().length > 0 &&
-            syncSetting.couchDB_PASSWORD.trim().length > 0 &&
-            syncSetting.couchDB_DBNAME.trim().length > 0 &&
-            (isUseJWT ? syncSetting.jwtKey.trim().length > 0 : true)
-        );
-    });
+    const canProceed = $derived(canProceedWithCouchDB(syncSetting));
     const testSettings = $derived.by(() => {
         return generateSetting();
     });
@@ -188,7 +175,7 @@
         autocorrect="off"
         autocapitalize="off"
         spellcheck="false"
-        required
+        required={isUseJWT || syncSetting.couchDB_PASSWORD !== ""}
         bind:value={syncSetting.couchDB_USER}
     />
 </InputRow>
@@ -197,7 +184,7 @@
         name="couchdb-password"
         placeholder={translateMessage("Enter your password")}
         bind:value={syncSetting.couchDB_PASSWORD}
-        required
+        required={isUseJWT || syncSetting.couchDB_USER !== ""}
     />
 </InputRow>
 
