@@ -25,7 +25,7 @@ import {
     parseJournalMaintenanceRequest,
 } from "./commands/types";
 import type { CLICommand, CLICommandContext, CLIOptions } from "./commands/types";
-import { getVaultSyncMode } from "./commands/vaultSyncModes";
+import { getVaultSyncMode, scansVaultOnStartup } from "./commands/vaultSyncModes";
 import { getForceRequirementError } from "./commands/utils";
 import { getPathFromUXFileInfo } from "@vrtmrz/livesync-commonlib/compat/common/typeUtils";
 import { stripAllPrefixes } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
@@ -133,6 +133,10 @@ Options:
                               (defaults to database-path; allows separate PouchDB and vault dirs)
   --force, -f             Required for rebuild, fetch, fetch-fast, and journal-reset
   --delete-remote-deleted (fetch-fast only) Apply logical deletions to the Vault, even over unsynchronised edits
+  --ignore-offline-deletion-limit
+                           (daemon/mirror only) Record as deleted every file which has gone missing from the Vault
+                           Use for one run, after the notice which names this option; check the Vault folder and
+                           the missing paths first (--verbose logs each one)
   --interval <N>, -i <N>  (daemon only) Poll CouchDB every N seconds instead of using the _changes feed
   --write-settings         Write setting changes after a successful command
   --include-db-like-dirs    Include user directories whose names resemble database directories
@@ -207,6 +211,7 @@ export function parseArgs(standardIo: StandardIo = createNodeStandardIo()): CLIO
     let debug = false;
     let force = false;
     let deleteRemoteDeleted = false;
+    let ignoreOfflineDeletionLimit = false;
     let writeSettings = false;
     let compatRemoteAdminExitZero = false;
     let includeDbLikeDirs = false;
@@ -269,6 +274,9 @@ export function parseArgs(standardIo: StandardIo = createNodeStandardIo()): CLIO
             case "--delete-remote-deleted":
                 deleteRemoteDeleted = true;
                 break;
+            case "--ignore-offline-deletion-limit":
+                ignoreOfflineDeletionLimit = true;
+                break;
             case "--write-settings":
                 writeSettings = true;
                 break;
@@ -305,6 +313,11 @@ export function parseArgs(standardIo: StandardIo = createNodeStandardIo()): CLIO
         writeStderrLine(standardIo, "Error: --delete-remote-deleted is only available with fetch-fast");
         process.exit(1);
     }
+    // The option reaches the start-up scan alone, and no other command runs one.
+    if (ignoreOfflineDeletionLimit && !scansVaultOnStartup(command)) {
+        writeStderrLine(standardIo, "Error: --ignore-offline-deletion-limit is only available with daemon and mirror");
+        process.exit(1);
+    }
     if (command === "fetch-fast" && commandArgs.length > 0) {
         writeStderrLine(standardIo, `Error: Unexpected argument for fetch-fast: '${commandArgs[0]}'`);
         process.exit(1);
@@ -328,6 +341,7 @@ export function parseArgs(standardIo: StandardIo = createNodeStandardIo()): CLIO
         debug,
         force,
         deleteRemoteDeleted,
+        ignoreOfflineDeletionLimit,
         writeSettings,
         compatRemoteAdminExitZero,
         includeDbLikeDirs,
@@ -495,7 +509,13 @@ export async function main(
     };
 
     // Create service context and hub
-    const context = new NodeServiceContext(databasePath, standardIo, vaultPath, options.command);
+    const context = new NodeServiceContext(
+        databasePath,
+        standardIo,
+        vaultPath,
+        options.command,
+        options.ignoreOfflineDeletionLimit
+    );
     const serviceHubInstance = new NodeServiceHub<NodeServiceContext>(databasePath, context);
     serviceHubInstance.API.addLog.setHandler((message: unknown, level: LOG_LEVEL) => {
         let levelStr = "";

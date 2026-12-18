@@ -1,3 +1,7 @@
+import { $msg } from "@/common/translation";
+import type { Confirm } from "@vrtmrz/livesync-commonlib/compat/interfaces/Confirm";
+import type { CouchDBConnection } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import { generateCredentialObject } from "@vrtmrz/livesync-commonlib/compat/replication/httplib";
 import type { RemoteConnectionProbe, RemoteConnectionProbeResult } from "@vrtmrz/livesync-commonlib/replication";
 import { withOwnedRemoteResource } from "@/common/core/replication/ownedRemoteResource";
 
@@ -18,4 +22,29 @@ export function isValidCouchDBServerURL(value: string): boolean {
     } catch {
         return false;
     }
+}
+
+export function canProceedWithCouchDB(settings: CouchDBConnection): boolean {
+    if (!isValidCouchDBServerURL(settings.couchDB_URI.trim()) || !settings.couchDB_DBNAME.trim()) return false;
+    const credentials = generateCredentialObject(settings);
+    if (credentials.type === "none") return true;
+    return (
+        settings.couchDB_USER.trim().length > 0 &&
+        settings.couchDB_PASSWORD.trim().length > 0 &&
+        (!settings.useJWT || settings.jwtKey.trim().length > 0)
+    );
+}
+
+export async function confirmCouchDBConnection(
+    settings: CouchDBConnection,
+    confirm: Pick<Confirm, "askYesNoDialog">
+): Promise<boolean> {
+    if (generateCredentialObject(settings).type !== "none") return true;
+    const answer = await confirm.askYesNoDialog(
+        $msg(
+            "Both fields are blank. Try connecting without a CouchDB username and password? Any custom headers will still be sent."
+        ),
+        { title: $msg("Connect without CouchDB credentials?"), defaultOption: "No" }
+    );
+    return answer === "yes";
 }

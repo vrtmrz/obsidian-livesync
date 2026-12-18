@@ -74,6 +74,7 @@ livesync-cli [database-path] [command] [args...]
 - `--include-db-like-dirs`: Include ordinary directories whose names match the default database-name exclusions. See [database-like directory exclusions](#database-like-directory-exclusions). Hidden entries and user ignore rules remain excluded.
 - `--force` / `-f` confirms database replacement for `rebuild`, `fetch`, and `fetch-fast`, clearing local history for `journal-reset`, or overwriting an existing file for `init-settings`.
 - `--delete-remote-deleted` (`fetch-fast` only): Remove Vault files with a retained, conflict-free logical deletion in the fetched database. **Please back up local edits first.** This can remove files with newer, unsynchronised changes.
+- `--ignore-offline-deletion-limit` (`daemon` and `mirror` only): Let the start-up scan of this invocation record as deleted every file which has gone missing from the Vault, however many. Use it for one invocation, and only after following [Start-up stops because many files are missing](#start-up-stops-because-many-files-are-missing).
 - `--write-settings`: Write setting migrations and other lasting changes after the command succeeds.
     - `init-settings` writes its target file. `setup`, `remote-add`, `remote-rm`, `remote-set`, and `remote-activate` write their settings changes without this option.
     - `fetch`, `fetch-fast`, and `rebuild` always retain the selected local database suffix after success. Other lasting changes from these commands still require this option.
@@ -207,6 +208,59 @@ Corruption in the currently selected runtime KV remains an initialisation error.
 
 Use one CLI process at a time for each database directory. Separate runtime
 scopes do not make concurrent writers to shared device settings supported.
+
+### Start-up stops because many files are missing
+
+`daemon` and `mirror` scan the Vault against the local database when they
+start. A file which an earlier scan saw in the Vault and which is missing now
+is recorded as deleted, and that deletion replicates to every device. A Vault
+folder which is only partly available looks the same. The scan therefore
+records at most ten such deletions without confirmation, or a tenth of the
+files which the database tracks when that is more.
+
+Above that limit, the scan reconciles no file and the command exits with code
+`1`. A notice on standard error gives the number of missing files and names the
+first ten, in the display language of the settings. The CLI cannot ask as
+Obsidian does, so a second notice, which begins
+`The CLI cannot ask whether these`, names the option below. Nothing has been
+recorded at that point.
+
+1. Review the paths. The first notice names ten of them. Run the same command
+   with `--verbose` to log every path on a line of its own, as
+   `Offline deletion not recorded: <path>`.
+2. Check that the Vault folder is complete: a restore from a backup has
+   finished, a network or cloud folder is fully available, and no other tool is
+   still rewriting the folder. If files are missing by mistake, bring them back
+   and run the command again. The scan proceeds as usual once no more files
+   than the limit are missing.
+3. If the files were deleted, moved, or renamed on purpose, run the command
+   once with `--ignore-offline-deletion-limit`. The files of a moved or renamed
+   folder count as deleted at their former paths.
+
+```bash
+livesync-cli ./my-db --vault /path/to/obsidian-vault --ignore-offline-deletion-limit mirror
+```
+
+The option applies to that invocation only and is not saved to settings, so the
+next invocation is limited again. It does not carry the list which was
+reviewed: the scan records every file which is missing when it runs. Check the
+folder again immediately before using it, and add `--verbose` to log each
+deletion which the run records, as `DELETE DATABASE: <path>`.
+
+Keep the option out of service units, container commands, and scripts which
+start the CLI unattended, because every start would then skip the check. For a
+daemon which runs as a service, stop the service, run `mirror` once with the
+option and the same database path, `--vault`, and `--settings`, then start the
+service again.
+
+A service manager which restarts the daemon after this failure repeats the scan
+each time. The daemon then starts as soon as the number of missing files is
+within the limit, and records the files which are still missing as deleted.
+Stop the service while a restore or a mount is still in progress, instead of
+leaving it to retry.
+
+The limit never falls below ten files, so it does not protect a Vault of ten
+files or fewer.
 
 ### Examples
 
@@ -545,6 +599,8 @@ Options:
   --settings, -s <path>   Path to settings file (default: .livesync/settings.json in local database directory)
   --force, -f             Required for rebuild, fetch, fetch-fast, and journal-reset
   --delete-remote-deleted (fetch-fast only) Apply logical deletions even over unsynchronised edits
+  --ignore-offline-deletion-limit
+                           (daemon/mirror only) Record as deleted every file which has gone missing from the Vault
   --verbose, -v           Enable verbose logging
   --debug, -d             Enable debug logging (includes verbose)
   --interval <N>, -i <N>  (daemon only) Poll CouchDB every N seconds instead of using the _changes feed
@@ -718,7 +774,7 @@ With case-insensitive document IDs, an untracked change from `Plan.md` to `plan.
 
 6. **Initialisation flag** — On the very first successful run, writes `initialized = true` to the key-value database so that subsequent runs can restore state in step 2.
 
-Note: `mirror` does not respect file deletions. If a file is deleted in storage, it will be restored on the next `mirror` run. To delete a file, use the `rm` command instead. This is a little inconvenient, but it is intentional behaviour (if we handle this automatically in `mirror`, we should be against a ton of edge cases).
+Note: `mirror` records a deletion only for a file which an earlier scan saw in storage and which is missing now, and only if the database entry is not newer than that file was. An entry whose file has never been in storage is restored instead, as in the table above. When more files are missing than the limit allows, the scan stops before recording anything; see [Start-up stops because many files are missing](#start-up-stops-because-many-files-are-missing). To mark a file as deleted in the database directly, use the `rm` command.
 
 ##### daemon
 
@@ -730,6 +786,8 @@ Note: `mirror` does not respect file deletions. If a file is deleted in storage,
 In **LiveSync mode** the `_changes` feed delivers remote changes as they arrive, with sub-second latency. In **polling mode** (`--interval N`) the CLI polls CouchDB every N seconds. Use polling mode if your CouchDB instance does not support long-lived HTTP connections, or if you need predictable network usage.
 
 The daemon exits cleanly on `SIGINT` or `SIGTERM`.
+
+If the initial scan stops because many files are missing from the Vault, the daemon exits with code `1` before it synchronises anything. See [Start-up stops because many files are missing](#start-up-stops-because-many-files-are-missing).
 
 ```bash
 # LiveSync mode (default — _changes feed, near-real-time)

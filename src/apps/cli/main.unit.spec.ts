@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { VALID_COMMANDS } from "./commands/types";
 import { main as runCliMain, parseArgs as parseCliArgs } from "./main";
 
 function createStandardIoMock() {
@@ -78,6 +79,7 @@ describe("CLI parseArgs", () => {
         expect(combined).toContain("journal-reset <send|receive|both>");
         expect(combined).toContain("fetch-fast");
         expect(combined).toContain("--delete-remote-deleted");
+        expect(combined).toContain("--ignore-offline-deletion-limit");
     });
 
     it.each([false, true])("parses the DB-like directory compatibility option (%s)", (enabled) => {
@@ -250,6 +252,31 @@ describe("CLI parseArgs", () => {
         expect(() => parseArgs()).toThrowError("__EXIT__:1");
         expect(standardIo.writeStderr).toHaveBeenCalledWith(expect.stringContaining("fetch-fast"));
     });
+
+    it.each([
+        { name: "the default daemon", args: [], command: "daemon", commandArgs: [] },
+        { name: "an explicit daemon", args: ["daemon"], command: "daemon", commandArgs: [] },
+        { name: "mirror", args: ["mirror"], command: "mirror", commandArgs: [] },
+        { name: "mirror and a Vault path", args: ["mirror", "./vault"], command: "mirror", commandArgs: ["./vault"] },
+    ])("only ignores the offline deletion limit on explicit request for $name", ({ args, command, commandArgs }) => {
+        process.argv = ["node", "livesync-cli", "./databasePath", ...args];
+        expect(parseArgs().ignoreOfflineDeletionLimit).toBe(false);
+        process.argv.push("--ignore-offline-deletion-limit");
+        expect(parseArgs()).toMatchObject({ command, ignoreOfflineDeletionLimit: true, commandArgs });
+    });
+
+    // No other command runs a start-up scan. If one starts to, it accepts the option, and the message has to name it.
+    it.each([...VALID_COMMANDS].filter((command) => command !== "daemon" && command !== "mirror"))(
+        "rejects --ignore-offline-deletion-limit with %s",
+        (command) => {
+            process.argv = ["node", "livesync-cli", "./databasePath", command, "--ignore-offline-deletion-limit"];
+            mockProcessExit();
+            expect(() => parseArgs()).toThrowError("__EXIT__:1");
+            expect(standardIo.writeStderr).toHaveBeenCalledWith(
+                "Error: --ignore-offline-deletion-limit is only available with daemon and mirror\n"
+            );
+        }
+    );
 
     it("parses remote-add command", () => {
         process.argv = [

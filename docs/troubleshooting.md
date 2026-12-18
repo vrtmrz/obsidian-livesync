@@ -101,6 +101,25 @@ The **Synchronisation paused for compatibility review** dialogue opens after the
 
 Review the stated reason before continuing. When **Resume synchronisation** is available, first update every synchronising device, then use that action to record the current internal database version and restore the configured synchronisation behaviour. If the action is unavailable, the running installation is older than the recorded database or settings format. Update that installation instead of resetting the database merely to remove the warning.
 
+## Many files are missing from this Vault
+
+At start-up, Self-hosted LiveSync compares the Vault with its local database. A file which it saw in the Vault earlier and which is missing now is recorded as deleted, and that deletion reaches every device. A Vault folder which is only partly available looks the same as a deliberate deletion. Self-hosted LiveSync therefore records at most ten such deletions without confirmation, or a tenth of the files which it tracks in a larger Vault. When more files are missing, it stops before reconciling any file or starting synchronisation. A notice appears, and the **Many files are missing from this Vault** dialogue opens.
+
+The dialogue gives the number of missing files and shows the first ten paths. Expand the list to see up to 1,000 paths. If more than 1,000 files are missing, a heading such as **First 1000 of 1003 paths** tells you how many paths you can see. Your choice applies to all the missing files, including those not shown. Before answering, check that the Vault folder is complete:
+
+- a restore from a backup has finished;
+- a network or cloud folder is fully available; and
+- no other tool is still rewriting the folder.
+
+Then choose one of the two actions:
+
+- **Keep Self-hosted LiveSync stopped** is the default, and closing the dialogue has the same effect. Self-hosted LiveSync does not record these files as deleted. Use it when files are missing by mistake, or when you are not sure. Wait until the files are back, then restart Obsidian.
+- **Record the deletions this once** is for files which you deleted, moved, or renamed on purpose. Self-hosted LiveSync then checks the Vault again. If more files than the limit are missing and any of them is not one of the files which the dialogue was about, it records nothing and asks again about all of them. Otherwise it records the missing files, and the recorded deletions then reach the other devices.
+
+Either answer applies to that start-up only, and the dialogue is offered when Obsidian starts. To see it again, restart Obsidian.
+
+The CLI cannot ask. Its `daemon` and `mirror` commands name the first ten paths on standard error, log every path with `--verbose`, and exit with code `1`. After the same check, and only if the files were deleted, moved, or renamed on purpose, run the command once with `--ignore-offline-deletion-limit`. See [Start-up stops because many files are missing](../src/apps/cli/README.md#start-up-stops-because-many-files-are-missing).
+
 ## Files are missing or excluded
 
 Check Obsidian's `Detect all file extensions`, LiveSync selectors, ignore files, file-size limits, modification-time limits, and Hidden File Sync rules. A filtered file is different from a file which reached the database but could not be reconstructed from its chunks.

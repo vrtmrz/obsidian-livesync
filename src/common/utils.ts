@@ -25,11 +25,11 @@ import {
     type UXFileInfoStub,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
 export { ICHeader, ICXHeader } from "./types.ts";
-import { writeString } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/convert";
+import { _requestToCouchDBFetch as fetchCouchDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/utils_couchdb";
 import { sameChangePairs } from "./stores.ts";
 
 import { scheduleTask } from "octagonal-wheels/concurrency/task";
-import { AuthorizationHeaderGenerator } from "@vrtmrz/livesync-commonlib/compat/replication/httplib";
+import { createCouchDBAuth, generateBasicCredentials } from "@vrtmrz/livesync-commonlib/compat/replication/httplib";
 import type { KeyValueDatabase } from "@vrtmrz/livesync-commonlib/compat/interfaces/KeyValueDatabase";
 
 export { scheduleTask, cancelTask, cancelAllTasks } from "octagonal-wheels/concurrency/task";
@@ -128,22 +128,7 @@ export const _requestToCouchDBFetch = async (
     body?: unknown,
     method?: string
 ) => {
-    const utf8str = String.fromCharCode.apply(null, [...writeString(`${username}:${password}`)]);
-    const encoded = compatGlobal.btoa(utf8str);
-    const authHeader = "Basic " + encoded;
-    const transformedHeaders: Record<string, string> = {
-        authorization: authHeader,
-        "content-type": "application/json",
-    };
-    const uri = `${baseUri.replace(/\/+$/, "")}/${path}`;
-    const requestParam = {
-        url: uri,
-        method: method || (body ? "PUT" : "GET"),
-        headers: new Headers(transformedHeaders),
-        contentType: "application/json",
-        body: JSON.stringify(body),
-    };
-    return await _fetch(uri, requestParam);
+    return await fetchCouchDB(baseUri.replace(/\/+$/, ""), username, password, path, body, method);
 };
 
 export const _requestToCouchDB = async (
@@ -155,10 +140,12 @@ export const _requestToCouchDB = async (
     method?: string,
     customHeaders?: Record<string, string>
 ) => {
-    // Create each time to avoid caching.
-    const authHeaderGen = new AuthorizationHeaderGenerator();
-    const authHeader = await authHeaderGen.getAuthorizationHeader(credentials);
-    const transformedHeaders: Record<string, string> = { authorization: authHeader, origin: origin, ...customHeaders };
+    const authHeader = await createCouchDBAuth(credentials).getAuthorizationHeader();
+    const transformedHeaders: Record<string, string> = {
+        ...(authHeader !== undefined ? { authorization: authHeader } : {}),
+        origin,
+        ...customHeaders,
+    };
     const uri = `${baseUri.replace(/\/+$/, "")}/${path}`;
     const requestParam: RequestUrlParam = {
         url: uri,
@@ -185,7 +172,7 @@ export const requestToCouchDB = async (
     const uri = `_node/_local/_config${key ? "/" + key : ""}`;
     return await _requestToCouchDB(
         baseUri,
-        { username, password, type: "basic" },
+        generateBasicCredentials(username, password),
         origin,
         uri,
         body,
@@ -211,7 +198,7 @@ import { BASE_IS_NEW, EVEN, TARGET_IS_NEW } from "@vrtmrz/livesync-commonlib/com
 export { BASE_IS_NEW, EVEN, TARGET_IS_NEW };
 // Why 2000? : ZIP FILE Does not have enough resolution.
 import { compareMTime } from "@vrtmrz/livesync-commonlib/compat/common/utils";
-import { _fetch, compatGlobal } from "@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions";
+
 export { compareMTime };
 function getKey(file: AnyEntry | string | UXFileInfoStub) {
     const key = typeof file == "string" ? file : stripAllPrefixes(file.path);

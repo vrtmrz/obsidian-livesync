@@ -11,6 +11,7 @@ import type { TaggedType } from "octagonal-wheels/common/types";
 import type { AllMessageKeys, I18N_LANGS, LiveSyncCatalogueMessageKey } from "./rosetta";
 import { allMessages } from "./messages/combinedMessages.prod.ts";
 import {
+    liveSyncProvisionalChineseMessages,
     liveSyncProvisionalEnglishMessages,
     liveSyncProvisionalJapaneseMessages,
     type LiveSyncProvisionalMessageKey,
@@ -73,11 +74,13 @@ function _getMessage(key: string, lang: I18N_LANGS) {
         allMessages[key] ?? (provisionalEnglish === undefined ? undefined : ({ def: provisionalEnglish } as const));
     if (msgs === undefined && isCommonlibMessageKey(key)) return englishMessageTranslator(key);
     const resolvedLang = resolveLanguage(lang);
-    let msg =
-        msgs?.[resolvedLang] ??
-        (resolvedLang === "ja"
-            ? liveSyncProvisionalJapaneseMessages[key as LiveSyncProvisionalMessageKey]
-            : undefined);
+    const provisionalTranslations =
+        resolvedLang === "ja"
+            ? liveSyncProvisionalJapaneseMessages
+            : resolvedLang === "zh"
+              ? liveSyncProvisionalChineseMessages
+              : undefined;
+    let msg = msgs?.[resolvedLang] ?? provisionalTranslations?.[key as LiveSyncProvisionalMessageKey];
 
     if (!msg) {
         if (missingTranslations.indexOf(key) === -1) {
@@ -136,12 +139,9 @@ export function $msg<T extends AllMessageKeys>(
     params: Record<string, string> = {},
     lang?: I18N_LANGS
 ): TaggedType<string, T> {
-    let msg = $t(key, lang);
-    for (const [placeholder, value] of Object.entries(params)) {
-        const regex = new RegExp(`\\\${${placeholder}}`, "g");
-        msg = msg.replace(regex, value);
-    }
-    return msg as TaggedType<string, T>;
+    return $t(key, lang).replace(/\$\{([^}]+)\}/g, (match, placeholder: string) =>
+        Object.prototype.hasOwnProperty.call(params, placeholder) ? params[placeholder] : match
+    ) as TaggedType<string, T>;
 }
 
 /** Supplies the LiveSync-owned language catalogue through the Commonlib host boundary. */
