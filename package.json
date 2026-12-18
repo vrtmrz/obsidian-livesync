@@ -1,6 +1,6 @@
 {
     "name": "obsidian-livesync",
-    "version": "1.0.56",
+    "version": "1.0.57",
     "description": "Reflect your vault changes to some other devices immediately. Please make sure to disable other synchronize solutions to avoid content corruption or duplication.",
     "main": "main.js",
     "type": "module",
@@ -209,7 +209,7 @@
         "tsx": "^4.21.0",
         "typescript": "6.0.3",
         "typescript-eslint": "8.69.0",
-        "vite": "^8.1.6",
+        "vite": "^8.1.7",
         "vitest": "^4.1.12",
         "yaml": "^2.8.2"
     },

@@ -1,7 +1,7 @@
 {
     "name": "webpeer",
     "private": true,
-    "version": "1.0.56-webpeer",
+    "version": "1.0.57-webpeer",
     "type": "module",
     "scripts": {
         "dev": "vite",
@@ -24,6 +24,6 @@
         "svelte": "5.56.3",
         "svelte-check": "^4.6.0",
         "typescript": "6.0.3",
-        "vite": "^8.1.6"
+        "vite": "^8.1.7"
     }
 }
