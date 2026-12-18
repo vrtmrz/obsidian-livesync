@@ -129,12 +129,10 @@ export const checkConfig = async (editingSettings: ObsidianLiveSyncSettings) => 
         // Compare version string with the target version.
         // version must be a string like "3.2.1" or "3.10.2", and must be two or three parts.
 
-        // Admin check
-        //  for database creation and deletion
-        if (!(editingSettings.couchDB_USER in responseConfig.admins)) {
-            addSuccess($msg("obsidianLiveSyncSettingTab.warnNoAdmin"));
-        } else {
-            addSuccess($msg("obsidianLiveSyncSettingTab.okAdminPrivileges"));
+        // Proxy authentication does not identify the effective user in the local settings.
+        if (credential.type !== "none") {
+            const isAdmin = editingSettings.couchDB_USER in responseConfig.admins;
+            addSuccess(isAdmin ? $msg("obsidianLiveSyncSettingTab.okAdminPrivileges") : $msg("obsidianLiveSyncSettingTab.warnNoAdmin"));
         }
         if (isCouchDBVersionAtLeast(versionStr, "3.2.0")) {
             // HTTP user-authorization check

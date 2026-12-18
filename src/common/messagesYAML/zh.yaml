@@ -14,7 +14,6 @@
 (Obsolete) Use an old adapter for compatibility: (已弃用)为兼容性使用旧适配器
 (RegExp) Empty to sync all files. Set filter as a regular expression to limit synchronising files.: （正则表达式）留空表示同步所有文件。可设置正则表达式来限制需要同步的文件。
 (RegExp) If this is set, any changes to local and remote files that match this will be skipped.: （正则表达式）如果已设置，则所有匹配此模式的本地和远端文件变更都会被跳过。
-(Select this if another device is already using LiveSync.) This option adds this device to that existing synchronisation setup.: （如果你已经在另一台电脑或手机上使用同步，请选择此项。）此选项适合将当前设备加入现有 LiveSync 配置的用户。
 (Select this if you already have another synchronising device.) This option adds this device to the same synchronisation.: （如果你已有另一台正在同步的设备，请选择此项。）此选项会把本设备加入同一个同步。
 (Select this if you are configuring this device as the first synchronisation device.) This option is suitable if you are new to LiveSync and want to set it up from scratch.: （如果你正在将此设备配置为第一台同步设备，请选择此项。）此选项适合初次使用 LiveSync，并希望从头开始配置的用户。
 "↑: Overwrite Remote": ↑：覆盖远端
@@ -81,9 +80,7 @@ Batch database update: 批量数据库更新
 Batch limit: 批量限制
 Batch size: 批量大小
 Batch size of on-demand fetching: 按需获取的批量大小
-Before v0.17.16, we used an old adapter for the local database. Now the new adapter is preferred. However, it needs local database rebuilding. Please disable this toggle when you have enough time. If leave it enabled, also while fetching from the remote database, you will be asked to disable this.:
-  在 v0.17.16
-  之前,我们使用旧适配器作为本地数据库。现在首选新适配器。但是,它需要重建本地数据库。请在有足够时间时禁用此开关。如果保持启用状态,并且在从远程数据库获取时,系统将要求您禁用此开关。
+Before v0.17.16, we used an old adapter for the local database. Now the new adapter is preferred. However, it needs local database rebuilding. Please disable this toggle when you have enough time. If leave it enabled, also while fetching from the remote database, you will be asked to disable this.: 在 v0.17.16 之前,我们使用旧适配器作为本地数据库。现在首选新适配器。但是,它需要重建本地数据库。请在有足够时间时禁用此开关。如果保持启用状态,并且在从远程数据库获取时,系统将要求您禁用此开关。
 Broadcasting?: 正在广播？
 Bucket Name: 存储桶名称
 by resetting the remote, you will be informed on other devices.: 重置远端后，其他设备会收到通知。
@@ -217,16 +214,13 @@ Doctor:
     Yes: 确定
   Dialogue:
     Main: |-
-      您好！配置医生已根据您的要求启动(感谢您)！！遗憾的是,检测到部分配置存在潜在问题。请放心,我们将逐一解决这些问题。
+      配置医生已启动，原因是${activateReason}。检测到以下配置可能有问题，可以逐项检查。
 
-      提前告知您,我们将就以下事项进行确认：
+      ${issues}
 
-      为数据块计算修订版本(此前行为)
-      增强块大小
-
-      我们开始处理吗?
+      现在开始检查吗？
     MainFix: |-
-
+      
       ## ${name}
 
       | 当前值 | 理想值 |
@@ -257,8 +251,7 @@ Doctor:
     SomeSkipped: 我们将某些问题留给了以后处理。是否要在下次启动时再次询问您？
   RULES:
     E2EE_V02500:
-      REASON: 端到端加密现在变得更加稳健、更快。另外，之前的端到端加密在重新进行的代码审查中被发现存在安全漏洞，因此应尽快启用。对此给你带来的不便，我们深表歉意。此外，该设置不向前兼容，所有已同步的设备都必须更新到
-        v0.25.0 或更高版本。无需重建，数据会从新的传输方式转换为新格式，不过仍建议尽可能进行重建。
+      REASON: 端到端加密现在变得更加稳健、更快。另外，之前的端到端加密在重新进行的代码审查中被发现存在安全漏洞，因此应尽快启用。对此给你带来的不便，我们深表歉意。此外，该设置不向前兼容，所有已同步的设备都必须更新到 v0.25.0 或更高版本。无需重建，数据会从新的传输方式转换为新格式，不过仍建议尽可能进行重建。
 Document History: 文档历史记录
 Duplicate: 复制
 Duplicate remote: 复制远端配置
@@ -276,8 +269,7 @@ Enable poweruser features: 启用高级用户功能
 Enable this if your Object Storage doesn't support CORS: "如果您的对象存储不支持 CORS,请启用此功能 "
 Enable this option to automatically apply the most recent change to documents even when it conflicts: 启用此选项可在文档冲突时自动应用最新的更改
 Enabled: 已启用
-Enabling end-to-end encryption ensures that your data is encrypted on your device before being sent to the remote server. This means that even if someone gains access to the server, they won't be able to read your data without the passphrase. Make sure to remember your passphrase, as it will be required to decrypt your data on other devices.:
-  启用端到端加密可确保数据在发送到远端服务器之前已在本设备上加密。这意味着即使有人获得了服务器的访问权限，没有密码短语也无法读取你的数据。请务必记住你的密码短语，因为在其他设备上解密数据时需要用到它。
+Enabling end-to-end encryption ensures that your data is encrypted on your device before being sent to the remote server. This means that even if someone gains access to the server, they won't be able to read your data without the passphrase. Make sure to remember your passphrase, as it will be required to decrypt your data on other devices.: 启用端到端加密可确保数据在发送到远端服务器之前已在本设备上加密。这意味着即使有人获得了服务器的访问权限，没有密码短语也无法读取你的数据。请务必记住你的密码短语，因为在其他设备上解密数据时需要用到它。
 Encrypt contents on the remote database. If you use the plugin's synchronization feature, enabling this is recommended.: "加密远程数据库中的内容。如果您使用插件的同步功能,则建议启用此功能 "
 Encrypting sensitive configuration items: 加密敏感配置项
 Encryption Algorithm: 加密算法
@@ -385,15 +377,9 @@ If this enabled, all chunks will be stored with the revision made from its conte
 If this enabled, All files are handled as case-Sensitive (Previous behaviour).: 如果启用,所有文件都将视为区分大小写(以前的行为)
 If this enabled, chunks will be split into semantically meaningful segments. Not all platforms support this feature.: 如果启用此功能,数据块将被分割成具有语义意义的段落。并非所有平台都支持此功能
 If this is set, changes to local files which are matched by the ignore files will be skipped. Remote changes are determined using local ignore files.: 如果设置了此项,与忽略文件匹配的本地文件的更改将被跳过。远程更改使用本地忽略文件确定
-If this option is enabled, PouchDB will hold the connection open for 60 seconds, and if no change arrives in that time, close and reopen the socket, instead of holding it open indefinitely. Useful when a proxy limits request duration but can increase resource usage.:
-  如果启用此选项,PouchDB 将保持连接打开 60
-  秒,如果在此时间内没有更改到达,则关闭并重新打开套接字,而不是无限期保持打开。当代理限制请求持续时间时有用,但可能会增加资源使用ß
-If you cannot avoid CORS issues, you might want to try this option. It uses Obsidian's internal API to communicate with the CouchDB server. Not compliant with web standards, but works. Note that this might break in future Obsidian versions.:
-  如果无法避开 CORS 问题，可以试试此选项。它使用 Obsidian 的内部 API 与 CouchDB 服务器通信。不符合 Web
-  标准，但可用。请注意，未来的 Obsidian 版本可能会使其失效。
-If you cannot avoid CORS issues, you might want to try this option. It uses Obsidian's internal API to communicate with the S3 server. Not compliant with web standards, but works. Note that this might break in future Obsidian versions.:
-  如果无法避开 CORS 问题，可以试试此选项。它使用 Obsidian 的内部 API 与 S3 服务器通信。不符合 Web 标准，但可用。请注意，未来的
-  Obsidian 版本可能会使其失效。
+If this option is enabled, PouchDB will hold the connection open for 60 seconds, and if no change arrives in that time, close and reopen the socket, instead of holding it open indefinitely. Useful when a proxy limits request duration but can increase resource usage.: 如果启用此选项,PouchDB 将保持连接打开 60 秒,如果在此时间内没有更改到达,则关闭并重新打开套接字,而不是无限期保持打开。当代理限制请求持续时间时有用,但可能会增加资源使用ß
+If you cannot avoid CORS issues, you might want to try this option. It uses Obsidian's internal API to communicate with the CouchDB server. Not compliant with web standards, but works. Note that this might break in future Obsidian versions.: 如果无法避开 CORS 问题，可以试试此选项。它使用 Obsidian 的内部 API 与 CouchDB 服务器通信。不符合 Web 标准，但可用。请注意，未来的 Obsidian 版本可能会使其失效。
+If you cannot avoid CORS issues, you might want to try this option. It uses Obsidian's internal API to communicate with the S3 server. Not compliant with web standards, but works. Note that this might break in future Obsidian versions.: 如果无法避开 CORS 问题，可以试试此选项。它使用 Obsidian 的内部 API 与 S3 服务器通信。不符合 Web 标准，但可用。请注意，未来的 Obsidian 版本可能会使其失效。
 If you have unsynchronised changes in your Vault on this device, they will likely diverge from the server's versions after the reset. This may result in a large number of file conflicts.: 如果本设备的库中有未同步的更改，重置后它们很可能与服务器上的版本产生分歧。这可能导致大量文件冲突。
 If you reached the payload size limit when using IBM Cloudant, please decrease batch size and batch limit to a lower value.: 如果在使用 IBM Cloudant 时达到载荷大小上限，请把批量大小和批量上限调低。
 If you understand the risks and still wish to proceed, select so.: 如果你明白风险但仍希望继续，请选择此项。
@@ -418,9 +404,7 @@ INVERTED: 已反转
 "Issue detection log:": 问题检测日志：
 It is strongly advised to create a backup before proceeding. Continuing without a backup may lead to data loss.: 强烈建议在继续之前先做备份。没有备份继续可能导致数据丢失。
 Just for a minute, please!: 请稍等一分钟！
-JWT (JSON Web Token) authentication allows you to securely authenticate with the CouchDB server using tokens. Ensure that your CouchDB server is configured to accept JWTs and that the provided key and settings match the server's configuration. Incidentally, I have not verified it very thoroughly.:
-  JWT（JSON Web Token）身份验证让你可以用令牌安全地通过 CouchDB 服务器验证身份。请确保你的 CouchDB 服务器已配置为接受
-  JWT，且所提供的密钥和设置与服务器配置相符。顺带一提，我并没有非常彻底地验证过它。
+JWT (JSON Web Token) authentication allows you to securely authenticate with the CouchDB server using tokens. Ensure that your CouchDB server is configured to accept JWTs and that the provided key and settings match the server's configuration. Incidentally, I have not verified it very thoroughly.: JWT（JSON Web Token）身份验证让你可以用令牌安全地通过 CouchDB 服务器验证身份。请确保你的 CouchDB 服务器已配置为接受 JWT，且所提供的密钥和设置与服务器配置相符。顺带一提，我并没有非常彻底地验证过它。
 JWT Algorithm: JWT 算法
 JWT Expiration Duration (minutes): JWT 有效期（分钟）
 JWT Key: JWT 密钥
@@ -428,12 +412,12 @@ JWT Key ID (kid): JWT 密钥 ID（kid）
 JWT Subject (sub): JWT 主体（sub）
 K:
   exp: 实验性
-  long_p2p_sync: "%{title_p2p_sync} (%{exp})"
-  P2P: "%{Peer}-to-%{Peer}"
-  Peer: Peer
+  long_p2p_sync: "%{title_p2p_sync}"
+  P2P: "%{Peer}与%{Peer}直连"
+  Peer: 对等设备
   ScanCustomization: 扫描自定义
-  short_p2p_sync: P2P同步(%{exp})
-  title_p2p_sync: Peer-to-Peer 同步
+  short_p2p_sync: P2P 同步
+  title_p2p_sync: 点对点同步
 Keep empty folder: 保留空文件夹
 lang_def: 默认
 lang-de: Deutsche
@@ -591,6 +575,10 @@ moduleLocalDatabase:
 moduleLog:
   pathComponentTooLong: 此路径中包含超过 ${maxBytes} 个 UTF-8 字节的文件或文件夹名。在某些 Android 和 Linux 文件系统上可能无法正常工作。
   showLog: 显示日志
+  syncMode:
+    configured: 已配置自动同步：${modes}。
+    manual: 仅限手动同步。自动同步已关闭。
+    periodic: 定时同步
 moduleMigration:
   fix0256:
     buttons:
@@ -712,8 +700,7 @@ Notify when the estimated remote storage size exceeds on start up: 启动时当�
 Number of batches to process at a time. Defaults to 40. Minimum is 2. This along with batch size controls how many docs are kept in memory at a time.: 一次处理的批量数量。默认为 40。最小为 2。此设置与批量大小一起控制一次在内存中保留多少文档
 Number of changes to sync at a time. Defaults to 50. Minimum is 2.: 一次同步的更改数量。默认为 50。最小为 2。
 Obfuscate Properties: 混淆属性
-Obfuscating properties (e.g., path of file, size, creation and modification dates) adds an additional layer of security by making it harder to identify the structure and names of your files and folders on the remote server. This helps protect your privacy and makes it more difficult for unauthorized users to infer information about your data.:
-  混淆属性（例如文件路径、大小、创建和修改日期）通过让远端服务器上更难识别你文件和文件夹的结构与名称，增加了一层额外的安全保障。这有助于保护你的隐私，也让未授权用户更难推断出关于你数据的信息。
+Obfuscating properties (e.g., path of file, size, creation and modification dates) adds an additional layer of security by making it harder to identify the structure and names of your files and folders on the remote server. This helps protect your privacy and makes it more difficult for unauthorized users to infer information about your data.: 混淆属性（例如文件路径、大小、创建和修改日期）通过让远端服务器上更难识别你文件和文件夹的结构与名称，增加了一层额外的安全保障。这有助于保护你的隐私，也让未授权用户更难推断出关于你数据的信息。
 Obsidian version: Obsidian 版本
 obsidianLiveSyncSettingTab:
   btnApply: 应用
@@ -786,7 +773,7 @@ obsidianLiveSyncSettingTab:
   msgConfigCheckFailed: 配置检查失败。仍要继续吗？
   msgConnectionCheck: --连接检查--
   msgConnectionProxyNote: 如果您在连接检查时遇到问题(即使检查了配置后),请检查您的反向代理配置
-  msgCurrentOrigin: "当前源: {origin}"
+  msgCurrentOrigin: "当前源：${origin}"
   msgDiscardConfirmation: 您真的要丢弃现有的设置和数据库吗？
   msgDone: --完成--
   msgEnableCors: 设置 httpd.enable_cors
@@ -808,7 +795,7 @@ obsidianLiveSyncSettingTab:
 
     如果您遇到任何问题,或对此功能有任何想法,请在 GitHub 上创建 issue。
     感谢您的巨大贡献
-  msgOriginCheck: "源检查: {org}"
+  msgOriginCheck: "源检查：${org}"
   msgRebuildRequired: |-
     需要重建数据库以应用更改。请选择应用更改的方法。
 
@@ -921,7 +908,7 @@ obsidianLiveSyncSettingTab:
   titleSyncSettings: 同步设置
   titleSyncSettingsViaMarkdown: 通过 Markdown 同步设置
   titleUpdateThinning: 更新精简
-  warnCorsOriginUnmatched: ⚠ CORS 源不匹配 {from}->{to}
+  warnCorsOriginUnmatched: ⚠ CORS 源不匹配：${from} → ${to}
   warnNoAdmin: ⚠ 您没有管理员权限
 Of course, we can back up the data before proceeding.: 当然，我们可以先备份数据再继续。
 Off: 关闭
@@ -954,32 +941,17 @@ P2P:
   NoAutoSyncPeers: 未找到自动同步的对等方，请在 %{long_p2p_sync} 面板中设置对等方
   NoKnownPeers: 未检测到对等方，正在等待其他对等方的连接...
   Note:
-    description: >2-
-       This replicator allows us to synchronise our vault with other devices
-      using a peer-to-peer connection. We can        use this to synchronise our
-      vault with our other devices without using a cloud service.
-
-      This replicator is based on Trystero. It also uses a signaling server to
-      establish a connection between devices. The signaling server is used to
-      exchange connection information between devices. It does (or,should) not
-      know or store any of our data.
+    description: >-
+      点对点同步可直接在你的设备之间同步库，无需云服务。此复制器基于 Trystero，通过信令服务器交换连接信息。按设计，信令服务器不会读取或存储库数据。
 
 
-      The signaling server can be hosted by anyone. This is just a Nostr relay.
-      For the sake of simplicity and checking the behaviour of the replicator,
-      an instance of the signaling server is hosted by vrtmrz. You can use the
-      experimental server provided by vrtmrz, or you can use any other server.
+      任何人都可以托管信令服务器，它是一个 Nostr 中继。为方便使用和测试，vrtmrz 提供了一个实验性公共中继。你也可以使用其他中继。
 
 
-      By the way, even if the signaling server does not store our data, it can
-      see the connection information of some of our devices. Please be aware of
-      this. Also, be cautious when using the server provided by someone else.
-    important_note: The Experimental Implementation of the Peer-to-Peer Replicator.
-    important_note_sub: This feature is still in the experimental stage. Please be
-      aware that this feature may not work as expected. Furthermore, it may have
-      some bugs, security issues, and other issues. Please use this feature at
-      your own risk. Please contribute to the development of this feature.
-    Summary: What is this  feature? (and some important notes, please read once)
+      即使信令服务器不存储库数据，它仍能看到部分设备的连接信息。使用他人提供的服务器时，请留意这一点。
+    important_note: 点对点复制器
+    important_note_sub: 此功能仍处于早期阶段，使用前请务必备份数据。欢迎参与开发。
+    Summary: 点对点同步如何工作？（请先阅读以下注意事项）
   NotEnabled: "%{title_p2p_sync} 未启用，无法建立新连接。"
   P2PReplication: "%{P2P} 复制"
   PaneTitle: "%{long_p2p_sync}"
@@ -1138,22 +1110,18 @@ Replicator:
         Unlock: 解锁远程数据库
       Message:
         _value: >
-          Remote database is locked. This is due to a rebuild on one of the
-          terminals.
-
-          The device is therefore asked to withhold the connection to avoid
-          database corruption.
+          有设备重建了远端数据库，远端现已锁定。为避免损坏数据库，本设备已暂停连接。
 
 
-          There are three options that we can do:
+          请选择下一步操作：
 
 
           - %{Replicator.Dialogue.Locked.Action.Fetch}
-            The most preferred and reliable way. This will dispose the local database once, and fetch all from the remote database again, In most case, we can perform this safely. However, it takes some time and should be done in stable network.
+            推荐使用，最为可靠。此操作会丢弃本地数据库，再从远端重新获取全部同步信息。大多数情况下可安全执行，但需要一些时间，请确保网络稳定。
           - %{Replicator.Dialogue.Locked.Action.Unlock}
-            This method can only be used if we are already reliably synchronised by other replication methods. This does not simply mean that we have the same files. If you are not sure, you should avoid it.
+            仅当本设备已通过其他复制方式可靠地完成同步时才可解锁。仅凭两端文件相同无法确认这一点。如不确定，请勿解锁。
           - %{Replicator.Dialogue.Locked.Action.Dismiss}
-              This will cancel the operation. And we will asked again on next request.
+            取消本次操作。下次连接时会再次询问。
         Fetch: 已安排获取全部内容。插件将重启以执行该操作。
         Unlocked: 远程数据库已解锁。请重试该操作。
       Title: 已锁定
@@ -1162,8 +1130,7 @@ Replicator:
     InitialiseFatalError: 没有可用的复制器，这是一个致命错误。
     Pending: 部分文件事件仍在等待处理。复制已取消。
     SomeModuleFailed: 由于某个模块出错，复制已取消。
-    VersionUpFlash: An update has been detected. Please open the Settings dialogue
-      and check the Change Log. Replication has been cancelled.
+    VersionUpFlash: 远端同步已暂停，等待兼容性检查。请运行「Review why synchronisation is paused」命令，查看原因和可执行的操作。
 Requires restart of Obsidian: 需要重启 Obsidian
 Requires restart of Obsidian.: "需要重启 Obsidian "
 Rerun Onboarding Wizard: 重新运行引导向导
@@ -1379,7 +1346,7 @@ Setup:
     GuidanceLine2: 你可以在命令面板中运行“将设置复制为新的 Setup URI”命令来生成新的 Setup URI。
     InvalidInfo: Setup URI 无效，请检查后重试。
     LabelPassphrase: Vault 密码短语
-    LabelSetupURI: Setup URI
+    LabelSetupURI: 配置 URI
     PlaceholderPassphrase: 输入 Vault 密码短语
     Title: 输入 Setup URI
     ValidInfo: Setup URI 有效，可以使用。
@@ -1453,17 +1420,14 @@ The files in this Vault are almost identical to the server's.: 本库中的文�
   如有可能，建议先更新所有设备。如果有已不再使用的设备，可以先锁定一次远程端以清除全部已接受节点。
 The Group ID and passphrase are used to identify your group of devices. Make sure to use the same Group ID and passphrase on all devices you want to synchronise.: 组 ID 和密码短语用于标识你的设备组。请确保所有要同步的设备都使用相同的组 ID 和密码短语。
 The Hash algorithm for chunk IDs: 块 ID 的哈希算法(实验性)
-The IndexedDB adapter often offers superior performance in certain scenarios, but it has been found to cause memory leaks when used with LiveSync mode. When using LiveSync mode, please use IDB adapter instead.:
-  IndexedDB 适配器在某些场景下性能更好，但已发现与 LiveSync 模式同用时会造成内存泄漏。使用 LiveSync 模式时，请改用 IDB
-  适配器。
+The IndexedDB adapter often offers superior performance in certain scenarios, but it has been found to cause memory leaks when used with LiveSync mode. When using LiveSync mode, please use IDB adapter instead.: IndexedDB 适配器在某些场景下性能更好，但已发现与 LiveSync 模式同用时会造成内存泄漏。使用 LiveSync 模式时，请改用 IDB 适配器。
 the latest synchronisation data will be downloaded from the server to this device.: 最新的同步数据将从服务器下载到本设备。
 the local database, that is to say the synchronisation information, must be reconstituted.: 本地数据库（即同步信息）必须重建。
 The maximum duration for which chunks can be incubated within the document. Chunks exceeding this period will graduate to independent chunks.: "文档中可以孵化的数据块的最大持续时间。超过此时间的数据块将成为独立数据块 "
 The maximum number of chunks that can be incubated within the document. Chunks exceeding this number will immediately graduate to independent chunks.: "文档中可以孵化的数据块的最大数量。超过此数量的数据块将立即成为独立数据块 "
 The maximum total size of chunks that can be incubated within the document. Chunks exceeding this size will immediately graduate to independent chunks.: "文档中可以孵化的数据块的最大总大小。超过此大小的数据块将立即成为独立数据块 "
 The minimum interval for automatic synchronisation on event.: 基于事件自动同步的最小间隔。
-The remote database is locked for synchronisation to prevent vault corruption because this device is not marked as 'resolved'. Please back up your vault, reset the local database, and select 'Mark this device as resolved'. This warning will persist until replication confirms the device is resolved.:
-  为防止数据仓库损坏，由于此设备尚未标记为“已确认”，远程数据库已被锁定，暂停同步。请先备份你的仓库、重置本地数据库，然后选择“将此设备标记为已确认”。在复制过程确认此设备已完成确认之前，此警告会持续显示。
+The remote database is locked for synchronisation to prevent vault corruption because this device is not marked as 'resolved'. Please back up your vault, reset the local database, and select 'Mark this device as resolved'. This warning will persist until replication confirms the device is resolved.: 为防止数据仓库损坏，由于此设备尚未标记为“已确认”，远程数据库已被锁定，暂停同步。请先备份你的仓库、重置本地数据库，然后选择“将此设备标记为已确认”。在复制过程确认此设备已完成确认之前，此警告会持续显示。
 The remote is already set up, and the configuration is compatible (or got compatible by this operation).: 远端已设置好，且配置兼容（或经此操作后已兼容）。
 The Setup-URI does not appear to be valid. Please check that you have copied it correctly.: 设置 URI 似乎无效。请检查是否完整复制。
 The Setup-URI is valid and ready to use.: 设置 URI 有效，可以使用。
@@ -1490,8 +1454,7 @@ This Vault is empty, or contains only new files that are not on the server.: 本
 This will rebuild the local database on this device using the most recent data from the server. This action is designed to resolve synchronisation inconsistencies and restore correct functionality.: 这将用服务器上的最新数据重建本设备的本地数据库。此操作旨在解决同步不一致并恢复正常功能。
 This will recreate chunks for all files. If there were missing chunks, this may fix the errors.: 这会为所有文件重新生成 chunks。如果之前存在缺失的 chunks，这可能修复相关错误。
 To minimise the creation of new conflicts: 以减少新冲突的产生
-To prevent unwanted vault corruption, the remote database has been locked for synchronisation. (This device is marked as 'resolved'.) When all your devices are marked as 'resolved', unlock the database. This warning will continue to appear until replication confirms the device is resolved.:
-  为防止意外的数据仓库损坏，远程数据库已被锁定，暂停同步。（此设备已被标记为“已确认”）当你的所有设备都标记为“已确认”后，再解锁数据库。在复制过程确认此设备已完成确认之前，此警告会持续显示。
+To prevent unwanted vault corruption, the remote database has been locked for synchronisation. (This device is marked as 'resolved'.) When all your devices are marked as 'resolved', unlock the database. This warning will continue to appear until replication confirms the device is resolved.: 为防止意外的数据仓库损坏，远程数据库已被锁定，暂停同步。（此设备已被标记为“已确认”）当你的所有设备都标记为“已确认”后，再解锁数据库。在复制过程确认此设备已完成确认之前，此警告会持续显示。
 Transfer Tweak: 传输微调
 TURN Credential: TURN 凭据
 TURN server settings are only necessary if you are behind a strict NAT or firewall that prevents direct P2P connections. In most cases, you can leave these fields blank.: 只有当处于阻止直接 P2P 连接的严格 NAT 或防火墙之后时，才需要 TURN 服务器设置。大多数情况下这些字段可以留空。
@@ -1511,11 +1474,11 @@ TweakMismatchResolve:
     UseRemoteWithRebuild: 将设置应用到此设备，并重新获取
   Message:
     AutoAcceptCompatibleUndefined: |-
-
+      
       各设备的设置似乎存在差异。你现在可以自动应用兼容的更改到这些配置。
       是否要启用此「自动接受」设置？
     Main: |-
-
+      
       远程数据库中的设置如下。这些值由与此设备至少同步过一次的其他设备配置。
 
       如果你想使用这些设置，请选择 %{TweakMismatchResolve.Action.UseConfigured}。
@@ -1541,23 +1504,23 @@ TweakMismatchResolve:
     remoteUpdated: 远端存储的配置已更新。
     UseRemote:
       WarningRebuildRecommended: |-
-
+        
         >[!NOTICE]
         > 部分更改是兼容的，但可能会占用额外的存储空间和传输流量。建议进行重建。不过，也可以暂不重建，留待今后维护时再进行。
         > ***应用前请确保你有充足的时间，并已连接到稳定的网络！***
       WarningRebuildRequired: |-
-
+        
         >[!WARNING]
         > 部分远程配置与本设备的本地数据库不兼容，将需要重建本地数据库。
         > ***应用前请确保你有充足的时间，并已连接到稳定的网络！***
     WarningIncompatibleRebuildRecommended: |-
-
+      
       >[!NOTICE]
       > 我们检测到部分值存在差异，导致本地数据库与远程数据库不兼容。
       > 部分更改是兼容的，但可能会占用额外的存储空间和传输流量。建议进行重建。不过，也可以暂不重建，留待今后维护时再进行。
       > 如果你要重建，大约需要几分钟或更长时间。**请先确认现在执行是安全的。**
     WarningIncompatibleRebuildRequired: |-
-
+      
       >[!WARNING]
       > 我们检测到某些值存在差异，导致本地数据库与远程数据库不兼容。
       > 需要重建本地或远程其中之一，两者都需要几分钟甚至更长时间。**请确保现在执行此操作是安全的。**
@@ -1695,8 +1658,7 @@ Ui:
       EdgeCaseBehaviour: 边界情况处理（行为）
       EdgeCaseDatabase: 边界情况处理（数据库）
       EdgeCaseProcessing: 边界情况处理（处理流程）
-      IndexedDbWarning: IndexedDB 适配器在某些场景下通常具有更好的性能，但在 LiveSync 模式下已发现可能导致内存泄漏。使用
-        LiveSync 模式时，请改用 IDB 适配器。
+      IndexedDbWarning: IndexedDB 适配器在某些场景下通常具有更好的性能，但在 LiveSync 模式下已发现可能导致内存泄漏。使用 LiveSync 模式时，请改用 IDB 适配器。
       MigratingToIdb: 正在将所有数据迁移到 IDB...
       MigratingToIndexedDb: 正在将所有数据迁移到 IndexedDB...
       MigrationIdbCompleted: 已完成迁移到 IDB。Obsidian 将立即使用新配置重新启动。
@@ -1887,6 +1849,21 @@ Ui:
       ProceedCouchDb: 继续配置 CouchDB
       ProceedP2P: 继续配置仅点对点模式
       Title: 输入服务器信息
+    ImportedSettingsApplied: 已成功应用导入的设置。
+    OutroExistingUser:
+      FetchSyncGuidance: |-
+        获取数据会关闭本设备的**自动同步**。
+
+        重启后，请按提示获取数据。等文件出现在库中并检查无误后，再到**同步设置**中选择同步模式或触发条件。
+      Next: 下一步
+      P2PFetchSyncGuidance: |-
+        获取数据会关闭本设备的 **P2P 自动启动和变更通知**。
+
+        重启后，请按提示获取数据。等文件出现在库中并检查无误后，在 **P2P 状态**中测试手动同步，再重新启用自动选项。
+      RestartConfirmationTitle: 重启前须知
+    SettingsTurnedOff: |-
+      设置向导已关闭以下选项
+      ${confs}
 Unique name between all synchronized devices. To edit this setting, please disable customization sync once.: 所有同步设备之间的唯一名称。要编辑此设置,请首先禁用自定义同步
 Unless you are certain, selecting this options is bit dangerous. It assumes that the server configuration is compatible with this device. If this is not the case, data loss may occur. Please ensure you know what you are doing.: 除非你非常确定，否则选择此选项有些危险。它假定服务器配置与本设备兼容。若不兼容，可能会发生数据丢失。请确保你清楚自己在做什么。
 Updating list...: 正在更新列表…
@@ -2003,8 +1980,7 @@ Enable P2P Synchronization: 启用 P2P 同步
 Enable forcePathStyle: 启用 forcePathStyle
 Enable per-file customization sync: 启用逐文件自定义同步
 Encrypt internal file Properties: 加密内部文件属性
-Encrypt file properties (paths, times, sizes, and Chunk references) used by Hidden File Sync and Customisation Sync. This affects future writes; manually rebuild the remote database to protect existing properties. Requires E2EE V2, Property Encryption, and compatible clients on every device.: 加密隐藏文件同步和自定义同步所使用的文件属性（路径、时间、大小以及数据块引用）。此设置影响之后的写入；如需保护已有属性，请手动重建远程数据库。需要 E2EE
-  V2 和属性加密，并且每台设备上的客户端都需兼容。
+Encrypt file properties (paths, times, sizes, and Chunk references) used by Hidden File Sync and Customisation Sync. This affects future writes; manually rebuild the remote database to protect existing properties. Requires E2EE V2, Property Encryption, and compatible clients on every device.: 加密隐藏文件同步和自定义同步所使用的文件属性（路径、时间、大小以及数据块引用）。此设置影响之后的写入；如需保护已有属性，请手动重建远程数据库。需要 E2EE V2 和属性加密，并且每台设备上的客户端都需兼容。
 Encryption passphrase. If changed, you should overwrite the server's database with the new (encrypted) files.: 加密密码短语。如果更改，你应当用新的（加密后的）文件覆盖服务器上的数据库。
 End-to-End Encryption Algorithm: 端到端加密算法
 File prefix on the bucket: 存储桶中的文件前缀
@@ -2015,8 +1991,7 @@ If enabled, the P2P connection will be automatically started when the applicatio
 If enabled, the file properties will be encrypted in the remote database. This is useful for protecting sensitive information in file paths, sizes, and IDs of its chunks. If you are using V1 E2EE, this only obfuscates the file path.: 启用后，文件属性将在远程数据库中加密。这有助于保护文件路径、大小以及其数据块 ID 等敏感信息。如果你使用的是 V1 E2EE，则只会混淆文件路径。
 If enabled, the forcePathStyle option will be used for bucket operations.: 启用后，存储桶操作将使用 forcePathStyle 选项。
 If enabled, the plugin will not attempt to connect to the remote database even if the chunk was not found locally.: 启用后，即使本地未找到数据块，插件也不会尝试连接远程数据库。
-If enabled, the request API will be used to avoid `inevitable` CORS problems. This is a workaround and may not work in all cases. PLEASE READ THE DOCUMENTATION BEFORE USING THIS OPTION. This is a less-secure option.: 启用后，将使用 Request API 来避免 `inevitable` CORS
-  问题。这只是一种变通方法，并非在所有情况下都有效。请务必在使用此选项前阅读文档。这是一个安全性较低的选项。
+If enabled, the request API will be used to avoid `inevitable` CORS problems. This is a workaround and may not work in all cases. PLEASE READ THE DOCUMENTATION BEFORE USING THIS OPTION. This is a less-secure option.: 启用后，将使用 Request API 来避免 `inevitable` CORS 问题。这只是一种变通方法，并非在所有情况下都有效。请务必在使用此选项前阅读文档。这是一个安全性较低的选项。
 If this enabled, JWT will be used for authentication.: 启用后将使用 JWT 认证。
 Internal timestamp for resolving compatible tweak mismatches.: 用于解决兼容的调整值不一致问题的内部时间戳。
 Keep replication active in the background: 在后台保持复制运行
@@ -2028,8 +2003,7 @@ MB per request: 每次请求的 MB 数
 Maximum file modification time for reflected file events: 可反映文件事件的最大修改时间
 Maximum request size for manually resending chunks: 手动重新发送数据块时的最大请求大小
 Minimum Chunk Size (Not Configurable from the UI Now).: 最小数据块大小（目前无法在界面中配置）。
-Move remotely deleted files to the trash, instead of deleting. (This setting is ineffective from Obsidian v1.7.2 onwards, as deletion always respects your Obsidian preferences.): 将远程删除的文件移至回收站，而不是直接删除。（此设置自 Obsidian v1.7.2 起不再生效，因为删除操作始终遵循你在 Obsidian
-  中的偏好设置。）
+Move remotely deleted files to the trash, instead of deleting. (This setting is ineffective from Obsidian v1.7.2 onwards, as deletion always respects your Obsidian preferences.): 将远程删除的文件移至回收站，而不是直接删除。（此设置自 Obsidian v1.7.2 起不再生效，因为删除操作始终遵循你在 Obsidian 中的偏好设置。）
 Now we can choose how to split the chunks; V3 is the most efficient. If you have troubled, please make this Default or Legacy.: 现在可以选择数据块的分割方式；V3 效率最高。如果遇到问题，请将此项设为 Default 或 Legacy。
 Please use V2, V1 is deprecated and will be removed in the future, It was not a very appropriate algorithm. Only for compatibility V1 is kept.: 请使用 V2。V1 已被弃用，将来会被移除，它并不是非常合适的算法。仅出于兼容性而保留 V1。
 Process files even if seems to be corrupted: 即使文件疑似损坏也进行处理
@@ -2061,3 +2035,26 @@ Allow sleep during synchronisation on the desktop: 桌面端同步期间允许�
 Desktop only. Allow sleep on this device even when the general option is disabled.: 仅限桌面端。即使通用选项已禁用，也允许此设备进入睡眠。
 Enable advanced mode: 启用高级模式
 Enable power user mode: 启用专家模式
+Add trailing slash and continue: 添加末尾斜杠并继续
+Another Journal operation is already in progress. Try again when it finishes.: 另一个日志操作正在进行中，请在完成后重试。
+Check Object Storage folder prefix: 检查对象存储文件夹前缀
+CouchDB only. Version 0 preserves legacy path identity; version 1 uses Unicode NFC. Physical file names stay unchanged. Update every device and stop synchronisation, then Rebuild both databases from a complete authoritative Vault and Fetch on the other devices. Resolve colliding file names first. P2P and Object Storage do not support version 1.: 仅适用于 CouchDB。版本 0 沿用旧版路径标识方式，版本 1 使用 Unicode NFC。磁盘上的文件名保持原样。请先解决文件名冲突，更新所有设备并停止同步。然后以一份完整、可作为基准的库为来源重建本地和远端数据库，再在其他设备上获取数据。P2P 和对象存储不支持版本 1。
+Could not clear the local Journal history. Check the log and try again.: 无法清除本地日志历史记录。请查看日志后重试。
+Keep as typed and continue: 按当前输入保留并继续
+Legacy path identity: 旧版路径标识
+Object Storage Journal replication is not available. Retry this action when the connection is ready.: 对象存储日志复制当前不可用。请在连接就绪后重试此操作。
+Object Storage only. Lists Journals from the beginning and receives only those this device has not processed. The full remote listing may take time. This action does not send local changes, and processed history is retained.: 仅适用于对象存储。从头列出远端日志并仅接收本设备尚未处理的条目。列出全部远端条目可能需要一些时间。此操作不会发送本地变更，且会保留已处理历史记录。
+Object Storage only. Runs a normal receive first. If the receive does not complete, the local scan does not start. It then scans local changes from the beginning and sends only unknown changes. The full local scan may take time; Journal history is retained.: 仅适用于对象存储。先执行一次常规接收；若接收未完成，则不会开始本地扫描。随后从头扫描本地变更，并仅发送远端未知的变更。完整扫描本地变更可能需要一些时间；日志历史记录会保留。
+Path identity mode: 路径标识模式
+Receive Journals: 接收日志
+Rescan and send: 重新扫描并发送
+Rescan local changes and send: 重新扫描本地变更并发送
+Rescan remote Journals and receive: 重新扫描远端日志并接收
+The folder prefix does not end with '/'. Without the slash, it may overlap with another folder prefix.: 文件夹前缀未以 '/' 结尾。若缺少末尾斜杠，可能会与其他文件夹前缀重叠。
+The local Journal rescan and send completed.: 已完成本地变更重新扫描并发送。
+The local Journal rescan and send failed. Check the log for details before retrying.: 本地变更重新扫描并发送失败。重试前请先查看日志了解详情。
+The local Journal rescan and send stopped before completion. Run it again when ready.: 本地变更重新扫描并发送在完成前已停止。准备好后请再次运行。
+The remote Journal listing and receive completed.: 已完成远端日志列出并接收。
+The remote Journal listing and receive failed. Check the log for details before retrying.: 远端日志列出并接收失败。重试前请先查看日志了解详情。
+The remote Journal listing and receive stopped before completion. Run it again when ready.: 远端日志列出并接收在完成前已停止。准备好后请再次运行。
+Unicode NFC path identity: Unicode NFC 路径标识

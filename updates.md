@@ -14,6 +14,8 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ### Improved
 
+- **We can now connect to CouchDB through an authenticating proxy without storing a CouchDB username or password.** ([#1416](https://github.com/vrtmrz/obsidian-livesync/issues/1416))
+    - Leave both **Username** and **Password** blank and keep **Use JWT Authentication** off. The setup dialogue asks for confirmation before connecting. The plug-in preserves any custom `Authorization` header.
 - **Start-up now stops and asks before recording many missing files as deleted.**
     - Starting while the Vault folder is incomplete
         - If a backup restore, or a network or cloud folder, has not finished when Obsidian starts, the missing files look as though we deleted them while Obsidian was closed. Recording them as deleted would delete them on every device.

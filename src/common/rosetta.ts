@@ -116,7 +116,7 @@ export function expandKeywords<T extends Record<string, U>, U extends Record<str
     return ret as T;
 }
 
-/** Keys translated by LiveSync itself, including English-only provisional messages. */
+/** Keys translated by LiveSync itself, including provisional messages. */
 export type LiveSyncCatalogueMessageKey = MessageKeys | LiveSyncProvisionalMessageKey;
 
 /** Keys accepted by the composed LiveSync and Commonlib translation boundary. */
