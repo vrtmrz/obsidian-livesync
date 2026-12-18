@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { englishMessageTranslator } from "@vrtmrz/livesync-commonlib/context";
 import { $msg, setLang, translateLiveSyncMessage } from "@/common/translation";
 import { SUPPORTED_I18N_LANGS } from "@/common/rosetta";
-import { liveSyncProvisionalEnglishMessages } from "@/common/messages/LiveSyncProvisionalMessages";
+import * as provisional from "@/common/messages/LiveSyncProvisionalMessages";
 
 describe("LiveSync-owned translation catalogue", () => {
     afterEach(() => setLang("def"));
@@ -30,6 +30,16 @@ describe("LiveSync-owned translation catalogue", () => {
         expect($msg("More actions for ${DEVICE}", { DEVICE: "phone" }, "ja")).toBe("phone のその他の操作");
         setLang("def");
         expect($msg("File identity")).toBe("File identity");
+    });
+
+    it("falls back to English when a provisional Simplified Chinese translation is missing", () => {
+        const translations = vi.spyOn(provisional, "liveSyncProvisionalChineseMessages", "get").mockReturnValue({});
+        try {
+            setLang("zh");
+            expect($msg("More actions for ${DEVICE}", { DEVICE: "phone" })).toBe("More actions for phone");
+        } finally {
+            translations.mockRestore();
+        }
     });
 
     it("selects Traditional Chinese and preserves the English fallback for provisional messages", () => {
@@ -85,7 +95,7 @@ describe("LiveSync-owned translation catalogue", () => {
     });
 
     it("keeps the additional-device P2P Fetch explanation in the LiveSync-owned provisional catalogue", () => {
-        expect(liveSyncProvisionalEnglishMessages).toMatchObject({
+        expect(provisional.liveSyncProvisionalEnglishMessages).toMatchObject({
             "Setup Complete: Preparing to Fetch from Another Device":
                 "Setup Complete: Preparing to Fetch from Another Device",
             "The P2P connection has been configured successfully. The initial synchronisation data must now be fetched from an online source device.":

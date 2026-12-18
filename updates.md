@@ -12,6 +12,11 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Improved
+
+- **We can now connect to CouchDB through an authenticating proxy without storing a CouchDB username or password.** ([#1416](https://github.com/vrtmrz/obsidian-livesync/issues/1416))
+    - Leave both **Username** and **Password** blank and keep **Use JWT Authentication** off. The setup dialogue asks for confirmation before connecting. The plug-in preserves any custom `Authorization` header.
+
 ## 1.0.56
 
 14th December, 2026

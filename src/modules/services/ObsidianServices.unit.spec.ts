@@ -136,6 +136,7 @@ describe("Obsidian start-up scan", () => {
             expect(initialiseDatabase).toHaveBeenLastCalledWith(false, false, false, true, {
                 strictContentCheck: strict,
                 onReflectionFailed: expect.any(Function),
+                onOfflineDeletionLimitExceeded: expect.any(Function),
             });
         }
     });

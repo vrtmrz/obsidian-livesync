@@ -397,9 +397,9 @@ describe("CLI database preparation", () => {
             await start(command, runner, 1, isReconstructionCommand(command));
 
             expect(runner).toHaveBeenCalledOnce();
-            expect(observed).toEqual([
-                [false, false, ignoreSuspending, continueOnFileFailure, { strictContentCheck: true }],
-            ]);
+            // The control service always gives the scan its receiver for the report of a stopped scan.
+            const scanOptions = { strictContentCheck: true, onOfflineDeletionLimitExceeded: expect.any(Function) };
+            expect(observed).toEqual([[false, false, ignoreSuspending, continueOnFileFailure, scanOptions]]);
         }
     );
 
