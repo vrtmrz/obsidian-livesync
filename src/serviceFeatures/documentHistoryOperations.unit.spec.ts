@@ -75,7 +75,6 @@ it("binds reads, revision copies, confirmation and writes to the selected file",
     expect(askYesNoDialog).toHaveBeenCalledWith("Apply?", { defaultOption: "No" });
     const confirm = vi.fn();
     expect(await ops.applyLeaf({ revision, deleted: false }, confirm)).toEqual({ status: "stale" });
-    expect(await ops.restoreDeletion(revision, confirm)).toEqual({ status: "stale" });
     expect(fetchEntryMeta).toHaveBeenCalledWith(file, revision, true);
     expect(await ops.restoreContent(revision)).toEqual({ status: "source-unavailable" });
     expect(fetchEntry).toHaveBeenCalledWith(file, revision, true, true);

@@ -10,7 +10,7 @@ import type {
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { readHistoryBranches } from "@/modules/features/DocumentHistory/documentHistoryBranches";
 import { hasHistoryContent, restoreDocumentHistoryRevision } from "./documentHistoryRestoration";
-import { applyHistoryLeaf, restoreHistoryDeletion, type HistorySelection } from "./documentHistoryState";
+import { applyHistoryLeaf, type HistorySelection } from "./documentHistoryState";
 import { saveHistoryCopy } from "./documentHistoryCopy";
 
 type HistoryChanges = LiveSyncLocalDB["managers"]["changeManager"];
@@ -49,8 +49,6 @@ export function createDocumentHistoryOperations(host: HistoryHost, file: FilePat
         confirm: (message: string) => services.UI.confirm.askYesNoDialog(message, { defaultOption: "No" }),
         applyLeaf: (selection: HistorySelection, confirm: (target: FilePath) => Promise<boolean>) =>
             applyHistoryLeaf(host, file, selection, confirm),
-        restoreDeletion: (revision: string, confirm: (target: FilePath) => Promise<boolean>) =>
-            restoreHistoryDeletion(host, file, revision, confirm),
         restoreContent: (rev: string) => restoreDocumentHistoryRevision(host, file, rev, isValidPath),
     };
 }

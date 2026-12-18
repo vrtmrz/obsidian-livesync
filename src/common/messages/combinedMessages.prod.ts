@@ -1713,9 +1713,6 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "删除远端配置「${name}」？",
         "zh-tw": "要刪除遠端設定「${name}」嗎？",
     },
-    "Deletion revision ${REVISION} was saved, but Vault reflection did not complete.": {
-        def: "Deletion revision ${REVISION} was saved, but Vault reflection did not complete.",
-    },
     DENIED: {
         def: "DENIED",
         es: "DENEGADO",
@@ -9684,9 +9681,6 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
             "zh-tw":
                 "強烈建議重新啟動 Obsidian。在重新啟動之前，部分變更可能尚未生效，顯示也可能不一致。你確定要現在重新啟動嗎？",
         },
-    "Restore deletion on the current winner": {
-        def: "Restore deletion on the current winner",
-    },
     "Restore or reconstruct local database from remote.": {
         def: "Restore or reconstruct local database from remote.",
         es: "Restaura o reconstruye la base de datos local desde el remoto.",
@@ -11793,9 +11787,6 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ru: "Так можно разделить подключения между устройствами. Для одних и тех же устройств задайте одинаковый ID комнаты.",
         zh: "这可以隔离设备之间的连接。同一组设备请使用相同的房间 ID。",
         "zh-tw": "這可以將你的裝置連線彼此隔離。同一群裝置請使用相同的房間 ID。",
-    },
-    "This creates a new revision on the current winner.": {
-        def: "This creates a new revision on the current winner.",
     },
     "This device": {
         def: "This device",

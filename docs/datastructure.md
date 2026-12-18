@@ -106,8 +106,9 @@ current CouchDB Metadata.
 
 A converted logical deletion with no surviving inline body records
 `hasRetainedContent: false` and a size of zero. A deletion retaining a
-zero-byte file omits that flag. History can restore the deletion in both
-cases and offers content restoration when the bytes are available.
+zero-byte file omits that flag. Document History can restore the empty
+file when the deletion retained it. A deletion with no surviving body
+has no content to restore.
 
 `eden` remains in the shared type for existing data compatibility. New
 configuration does not enable Eden, and current writers do not create

@@ -280,7 +280,18 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
         );
         await captureStep(page, screenshotDir, "06-mobile-revision-actions");
         await save.click();
-        await modal.getByRole("button", { name: "More actions for " + notePath }).waitFor();
+        await modal.locator('button[title="Older revision"]').click();
+        await modal.getByText("(At this revision, the file has been deleted)", { exact: false }).waitFor();
+        await more.click();
+        const items = page.locator(".menu-item");
+        await items.filter({ hasText: "Restore retained content" }).waitFor();
+        assertEqual(
+            await items.filter({ hasText: /deletion|apply this revision/i }).count(),
+            0,
+            "Mobile History offered to apply a historical deletion."
+        );
+        await captureStep(page, screenshotDir, "07-mobile-historical-deletion");
+        await page.keyboard.press("Escape");
         await modal.locator(".modal-close-button").click();
     });
     await setObsidianMobileTestMode(session.remoteDebuggingPort, false, 15000);
@@ -383,33 +394,29 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
         await selector.selectOption(tree.head);
         await modal.getByText("History conflict content", { exact: true }).waitFor();
         await modal.locator('button[title="Older revision"]').click();
-        await modal.getByText("History conflict content", { exact: false }).waitFor();
-        const deletion = modal.getByRole("button", { name: "Restore deletion on the current winner" });
-        await deletion.click();
-        await page.getByRole("button", { name: "Yes", exact: true }).click();
+        const restore = modal.getByRole("button", { name: "Restore retained content" });
+        await restore.waitFor();
+        assertTrue(await restore.isEnabled(), "The historical deletion lost its retained content.");
+        assertEqual(
+            await modal.getByRole("button", { name: /deletion|apply this revision/i }).count(),
+            0,
+            "History offered to apply a historical deletion."
+        );
+        await captureStep(page, screenshotDir, "08-historical-deletion");
+        await page.keyboard.press("Escape");
         await modal.waitFor({ state: "hidden" });
     });
-    const final = await evaluate<{
-        parent: string;
-        retained: string;
-        deleted: boolean;
-        exists: boolean;
-        provenance: boolean;
-        conflicts: string[];
-    }>(`
+    const previewed = await evaluate<{ winner: string; text: string; provenance: string; conflicts: string[] }>(`
         await core.services.fileProcessing.commitPendingFileEvents();
-        const doc=await db.getRaw(id,{revs_info:true,conflicts:true});
+        const doc=await db.getRaw(id,{conflicts:true});
         const store=core.services.keyValueDB.openSimpleStore("file-reflection-provenance-v1");
-        const retained=(await db.getDBEntry(path,{rev:doc._rev},false,false,true)).data.join("");
-        return JSON.stringify({parent:doc._revs_info[1].rev,retained,deleted:doc.deleted,exists:await app.vault.adapter.exists(path),
-            provenance:!!await store.get(path),conflicts:doc._conflicts||[]});
+        return JSON.stringify({winner:doc._rev,text:await app.vault.adapter.read(path),
+            provenance:(await store.get(path))?.revision,conflicts:doc._conflicts||[]});
     `);
-    assertEqual(final.parent, tree.winner, "Historical deletion used the wrong parent.");
-    assertEqual(final.retained, "History conflict content", "Restored deletion retained different content.");
-    assertEqual(final.deleted, true, "Historical deletion did not produce a logical deletion.");
-    assertEqual(final.exists, false, "Historical deletion left the Vault file present.");
-    assertEqual(final.provenance, false, "Deleted Vault file retained provenance.");
-    assertEqual(final.conflicts.join(","), tree.head, "Unexpected changes to the other branches.");
+    assertEqual(previewed.winner, tree.winner, "Previewing a deletion changed the winner.");
+    assertEqual(previewed.text, applied.text, "Previewing a deletion changed the Vault file.");
+    assertEqual(previewed.provenance, tree.head, "Previewing a deletion changed the Vault provenance.");
+    assertEqual(previewed.conflicts.join(","), tree.head, "Previewing a deletion changed the remaining conflict.");
     // Resolve the final conflict externally while its contents are on screen.
     await openHistoryPicker(cli, session.cliEnv);
     await withHistoryPage(async (page) => {
@@ -428,23 +435,21 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
         await modal.getByText(/New history data is available/).waitFor();
         assertEqual(await preview.isVisible(), true, "Resolving the last conflict closed the preview.");
         assertEqual(await selector.inputValue(), tree.head, "The displayed revision changed.");
-        const survivor = await evaluate<{ parent: string }>(`
-            const winner=await db.getRaw(id,{revs_info:true});
-            return JSON.stringify({parent:winner._revs_info[1].rev});
-        `);
-        assertEqual(survivor.parent, final.parent, "Resolving the conflict changed the surviving history.");
+        const survivor = await evaluate<string>(`return JSON.stringify((await db.getRaw(id))._rev);`);
+        assertEqual(survivor, tree.winner, "Resolving the conflict changed the surviving history.");
         await page.keyboard.press("Escape");
         await modal.waitFor({ state: "hidden" });
     });
-    // Neither new leaf has the retained historical text. Remove only the device-local
-    // record to simulate a Vault with live bytes and no known editing ancestry.
+    // Give both new branches a shared deletion with retained text. Neither leaf has
+    // that text, and the Vault has no recorded editing ancestry.
     const branches = await evaluate<{ local: string; remote: string }>(`
-        const parent=await db.getRaw(id);
+        const retained=await db.getRaw(id,{rev:${JSON.stringify(tree.deletion)}});
+        const parent=await db.putRaw({...retained,_rev:${JSON.stringify(tree.winner)}});
         const store=async text=>{
             const body=new Blob([text],{type:"text/plain"});
             return core.databaseFileAccess.storeWithBaseRevision({
-                name:path.split("/").pop(),path,body,stat:{type:"file",size:body.size,ctime:parent.ctime,mtime:Date.now()}
-            },parent._rev,true);
+                name:path.split("/").pop(),path,body,stat:{type:"file",size:body.size,ctime:retained.ctime,mtime:Date.now()}
+            },parent.rev,true);
         };
         const local=await store("Local branch");
         const remote=await store("Remote branch");
@@ -499,7 +504,7 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
         copyName,
         applied,
         liveDeletion,
-        final,
+        previewed,
         independent,
         restoredBranch,
         externalResolutionKeptPreview: true,

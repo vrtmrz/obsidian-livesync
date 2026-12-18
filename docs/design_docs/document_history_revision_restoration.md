@@ -2,7 +2,7 @@
 
 ## Status
 
-Implemented for ordinary Vault files, including branch selection and restoration of logical deletion.
+Implemented for ordinary Vault files, including branch selection and recovery of content retained after deletion.
 
 ## Problem and scope
 
@@ -26,11 +26,10 @@ Document History opens on the current PouchDB winner. When a document has
 unresolved conflicts, the branch selector also offers each current conflict
 leaf. Selecting a branch or a revision only changes what the dialogue displays.
 
-Applying a current leaf reflects that exact revision to the Vault. Restoring
-historical content writes the selected bytes as an ordinary Vault edit. This
-also applies to readable content retained by a logical deletion. Restoring a
-past deletion is a separate action that creates a logical deletion below the
-current winner.
+Applying a current leaf reflects that exact revision to the Vault. History
+can apply a logical deletion only when it is a current leaf. Restoring
+historical content writes the selected bytes as an ordinary Vault edit,
+including any readable content retained by a logical deletion.
 
 ## Evidence
 
@@ -97,12 +96,9 @@ restores the common ancestor of two Markdown branches, automatic merging
 may then apply the changes from the other branch. **Save revision copy**
 keeps a separate copy of the selected bytes.
 
-Applying an existing leaf and restoring a historical deletion still use
-explicit database revisions. Restoring a deletion retains the selected
-revision's Chunk references and writes a child of the current winner after
-confirmation. If the database rejects the write, the Vault file remains
-in place. If reflection fails after the write, the new revision remains
-in the database for inspection.
+Applying a current leaf uses the selected database revision directly.
+If that leaf represents a logical deletion, confirming the action removes
+the Vault file. The database revision tree stays intact.
 
 ## History presentation boundary
 
@@ -124,12 +120,11 @@ outstanding preview and search results.
 | Current leaf with content | Apply this revision to Vault | Request reflection of the exact leaf. |
 | Current logical deletion | Apply logical deletion to Vault | Confirm the target and request reflection of the selected deletion. |
 | Historical content | Restore this content | Write the selected bytes as an ordinary Vault edit. |
-| Historical deletion | Restore deletion on the current winner | Confirm the target, create a logical deletion below the current winner, and request reflection of the new revision. |
 | Readable content retained by a deletion | Restore retained content | Write the retained bytes as an ordinary Vault edit. |
 
-History checks the Vault path before and after asking for confirmation. If a
-folder occupies that path, it shows the folder name and keeps History open.
-The check happens before writing a deletion revision or reflecting a leaf.
+When applying a current leaf, History checks the Vault path before and after
+asking for confirmation. If a folder occupies that path, it shows the folder
+name and keeps History open.
 
 The Settings Inspector and the command palette offer conversion of live
 initial-format file revisions. History operates on current-format revisions.
@@ -146,7 +141,7 @@ the **…** button beside the branch selector opens the revision actions.
 The plug-in owns revision selection, content reconstruction, the Vault edit,
 and the dialogue messages. Commonlib handles ordinary file events, revision
 provenance, Chunk creation, and Metadata persistence. The file handler also
-reflects exact revisions for the explicit leaf and deletion actions.
+reflects the selected revision when the user applies a current leaf.
 
 ## Non-goals
 
@@ -159,9 +154,11 @@ automatic conflict resolution are outside the scope of this action.
 
 The Obsidian History restoration exercise uses a winner and two competing
 branches in an isolated Vault. It checks exact-revision application and
-provenance, the revision-based export filename and bytes, external resolution of a conflict
-leaf, and the new winner child, absent file, and cleared provenance after a
-historical deletion.
+provenance, the revision-based export filename and bytes, and external
+resolution of a conflict leaf. Applying a current logical deletion removes
+the Vault file and clears its provenance. For a past deletion, the desktop
+buttons and narrow-screen menu offer recovery of the retained content
+without an action to delete the file.
 
 The real-Obsidian exercise also restores retained content without an extra
 save, verifies the non-deleted successor, and reopens History at that

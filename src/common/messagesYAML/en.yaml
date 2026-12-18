@@ -421,9 +421,7 @@ How to display network errors when the sync server is unreachable.: How to displ
 However, This should not be enabled if you want to increase your secrecy more.:
     However, This should not be enabled if you want to increase your secrecy
     more.
-"Restore deletion on the current winner": "Restore deletion on the current winner"
 "Restore this content": "Restore this content"
-"This creates a new revision on the current winner.": "This creates a new revision on the current winner."
 "History branch": "History branch"
 "New history data is available. Close and reopen History to view it.": "New history data is available. Close and reopen History to view it."
 "Current version": "Current version"
@@ -431,7 +429,6 @@ However, This should not be enabled if you want to increase your secrecy more.:
 "Save revision copy": "Save revision copy"
 "Saved revision to ${FILE}": "Saved revision to ${FILE}"
 "Restore retained content": "Restore retained content"
-"Deletion revision ${REVISION} was saved, but Vault reflection did not complete.": "Deletion revision ${REVISION} was saved, but Vault reflection did not complete."
 "Vault reflection did not complete for revision ${REVISION}.": "Vault reflection did not complete for revision ${REVISION}."
 "The selected revision cannot be applied. Reopen History.": "The selected revision cannot be applied. Reopen History."
 "History action failed. Reopen History to check the current revisions.": "History action failed. Reopen History to check the current revisions."

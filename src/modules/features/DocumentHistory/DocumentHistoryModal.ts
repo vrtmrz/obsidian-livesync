@@ -471,7 +471,7 @@ export class DocumentHistoryModal extends Modal {
         });
         this.saveButton = this.addAction(buttons, $msg("Save revision copy"), () => this.saveCopy());
         this.applyButton = this.addAction(buttons, $msg("Apply this revision to Vault"), () =>
-            this.applySelectedState()
+            this.applySelectedLeaf()
         );
         this.recoverButton = this.addAction(buttons, $msg("Restore this content"), () => this.restoreContent());
         this.updateActions();
@@ -671,14 +671,10 @@ export class DocumentHistoryModal extends Modal {
         this.copyButton.disabled = this.acting || !hasBody || isImage(this.file);
         this.saveButton.disabled =
             this.acting || !this.currentDoc || !!splitDocumentPath(parseDocumentPath(this.currentDoc.path)).prefix;
-        this.applyButton.hidden = !selected || (!head && !selected.deleted);
+        this.applyButton.hidden = !head;
         this.applyButton.disabled = this.acting || !selected || (!selected.deleted && !hasBody);
         this.applyButton.setText(
-            selected?.deleted
-                ? head
-                    ? $msg("Apply logical deletion to Vault")
-                    : $msg("Restore deletion on the current winner")
-                : $msg("Apply this revision to Vault")
+            selected?.deleted ? $msg("Apply logical deletion to Vault") : $msg("Apply this revision to Vault")
         );
         this.recoverButton.hidden = !selected || (!!head && !selected.deleted);
         this.recoverButton.disabled = this.acting || !hasBody;
@@ -692,10 +688,9 @@ export class DocumentHistoryModal extends Modal {
         Logger($msg("Saved revision to ${FILE}", { FILE: path }), LOG_LEVEL_NOTICE);
     }
 
-    private async applySelectedState() {
+    private async applySelectedLeaf() {
         const selected = this.selected;
         if (!selected) return;
-        const head = this.branches.some((branch) => branch.head === selected.revision);
         const confirm = async (path: FilePath) => {
             if (this.selected !== selected) return false;
             const message = selected.deleted
@@ -707,13 +702,10 @@ export class DocumentHistoryModal extends Modal {
                       REVISION: selected.revision,
                       FILE: path,
                   });
-            const detail = head ? message : message + " " + $msg("This creates a new revision on the current winner.");
-            const answer = await this.history.confirm(detail);
+            const answer = await this.history.confirm(message);
             return answer === "yes" && this.selected === selected;
         };
-        const result = head
-            ? await this.history.applyLeaf(selected, confirm)
-            : await this.history.restoreDeletion(selected.revision, confirm);
+        const result = await this.history.applyLeaf(selected, confirm);
         if (result.status === "cancelled") return;
         if (result.status === "folder") {
             Logger($msg("History.TargetIsFolder", { FILE: result.path }), LOG_LEVEL_NOTICE);
@@ -721,13 +713,11 @@ export class DocumentHistoryModal extends Modal {
         }
         if (result.status === "handled") {
             this.close();
-        } else if (result.status === "reflection-failed" || result.status === "stored-not-reflected") {
-            const variables = { REVISION: result.revision };
-            const message =
-                result.status === "stored-not-reflected"
-                    ? $msg("Deletion revision ${REVISION} was saved, but Vault reflection did not complete.", variables)
-                    : $msg("Vault reflection did not complete for revision ${REVISION}.", variables);
-            Logger(message, LOG_LEVEL_NOTICE);
+        } else if (result.status === "reflection-failed") {
+            Logger(
+                $msg("Vault reflection did not complete for revision ${REVISION}.", { REVISION: result.revision }),
+                LOG_LEVEL_NOTICE
+            );
             if ("cause" in result) Logger(result.cause, LOG_LEVEL_VERBOSE);
             this.close();
         } else {
