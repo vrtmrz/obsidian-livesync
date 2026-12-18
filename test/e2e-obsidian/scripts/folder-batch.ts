@@ -1,6 +1,11 @@
+import { DoctorRegulation } from "@vrtmrz/livesync-commonlib/compat/common/configForDoc";
 import { evalObsidianJson } from "../runner/cli.ts";
 import { discoverObsidianCli, requireObsidianBinary } from "../runner/environment.ts";
-import { createE2eObsidianDeviceLocalState, waitForLiveSyncCoreReady } from "../runner/liveSyncWorkflow.ts";
+import {
+    createE2eObsidianDeviceLocalState,
+    initialiseTemporaryDatabase,
+    waitForLiveSyncCoreReady,
+} from "../runner/liveSyncWorkflow.ts";
 import { startObsidianLiveSyncSession, type ObsidianLiveSyncSession } from "../runner/session.ts";
 import { createTemporaryVault } from "../runner/vault.ts";
 
@@ -33,8 +38,8 @@ async function main(): Promise<void> {
             cliBinary,
             vault,
             pluginData: {
-                doctorProcessedVersion: "1.0.0",
-                isConfigured: true,
+                doctorProcessedVersion: DoctorRegulation.version,
+                isConfigured: false,
                 liveSync: false,
                 remoteType: "",
                 couchDB_URI: "http://127.0.0.1:5984",
@@ -50,6 +55,7 @@ async function main(): Promise<void> {
             },
             localStorageEntries: createE2eObsidianDeviceLocalState(vault.name),
         });
+        await initialiseTemporaryDatabase(cliBinary, session.cliEnv, vault.name);
         await waitForLiveSyncCoreReady(cliBinary, session.cliEnv);
         const result = await evalObsidianJson<{ descendants: number; renamed: number; deleted: number; missingRejected: boolean }>(
             cliBinary,

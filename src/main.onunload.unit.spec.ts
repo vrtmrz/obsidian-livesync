@@ -13,7 +13,7 @@ const unusedStartupDependencies: readonly [string, readonly string[]][] = [
     ["./modules/features/ModuleLog.ts", ["ModuleLog"]],
     ["./modules/essentialObsidian/ModuleObsidianEvents.ts", ["ModuleObsidianEvents"]],
     ["./modules/features/ModuleObsidianSettingTab.ts", ["ModuleObsidianSettingDialogue"]],
-    ["./modules/features/ModuleObsidianDocumentHistory.ts", ["ModuleObsidianDocumentHistory"]],
+    ["./serviceFeatures/useDocumentHistory", ["useDocumentHistory"]],
     ["./modules/features/ModuleGlobalHistory.ts", ["ModuleObsidianGlobalHistory"]],
     ["./features/LocalDatabaseMainte/CmdLocalDatabaseMainte.ts", ["LocalDatabaseMaintenance"]],
     ["./modules/services/ObsidianServiceHub.ts", ["ObsidianServiceHub"]],
@@ -54,6 +54,7 @@ const unusedStartupDependencies: readonly [string, readonly string[]][] = [
     ["./serviceFeatures/syncGuard", ["useSyncGuardFeature"]],
     ["./serviceFeatures/syncGuard/SyncGuardOverlay", ["SyncGuardOverlay"]],
     ["./serviceFeatures/startupLifecycle", ["useStartupLifecycleFeature"]],
+    ["./serviceFeatures/useLegacyInlineConversion", ["useLegacyInlineConversion"]],
     ["./serviceFeatures/useJoinedDevices", ["useJoinedDevicesFeature"]],
     ["./serviceFeatures/useDatabaseDiagnostics", ["useDatabaseDiagnosticsFeature"]],
 ];

@@ -14,11 +14,22 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ### Fixed
 
+- **Restoring content from Document History now works like editing the file in the Vault.**
+    - When we restore a deleted note, we no longer need to save it again for Self-hosted LiveSync to pick up the change. The usual conflict resolution settings apply, including automatic merging.
+- **Hidden File Sync now refreshes an open JSON conflict comparison when it picks up a local edit to the same file.**
+- **Notes moved with another tool are less likely to reappear in their old location after a restart.** [#1424](https://github.com/vrtmrz/obsidian-livesync/issues/1424)
+    - Self-hosted LiveSync now processes deletions and renames that Obsidian reports while the plug-in is reading the note. Copies that have already reappeared remain in the Vault.
+- **Moving or deleting a note preserves concurrent edits from other devices.**
+    - If an edit has reached the local database but has yet to appear in the Vault, it remains available for conflict resolution. If the plug-in cannot confirm which version was in the Vault, it keeps the database copy.
 - **A completed or cancelled rebuild no longer prompts us to repeat it when Obsidian's trash setting is `null`.** ([#1434](https://github.com/vrtmrz/obsidian-livesync/issues/1434))
     - Scheduled rebuilds and fetches now remove their flag files directly and check that they are gone. If removal fails, the plug-in reports the problem before announcing completion or restarting.
 
 ### Improved
 
+- We can now save a separate copy of a revision from Document History.
+    - Open **…** beside **Copy to clipboard** and choose **Save revision copy**.
+        - The suggested filename includes a short revision ID, as in `draft.rev-12-abcdef.md`. We can edit the name. The folder and extension stay the same.
+        - If our sync settings exclude the new name, we can use **Copy to clipboard** to recover the text in a new note.
 - **We can now connect to CouchDB through an authenticating proxy without storing a CouchDB username or password.** ([#1416](https://github.com/vrtmrz/obsidian-livesync/issues/1416))
     - Leave both **Username** and **Password** blank and keep **Use JWT Authentication** off. The setup dialogue asks for confirmation before connecting. The plug-in preserves any custom `Authorization` header.
 - **Start-up now stops and asks before recording many missing files as deleted.**

@@ -421,6 +421,32 @@ How to display network errors when the sync server is unreachable.: How to displ
 However, This should not be enabled if you want to increase your secrecy more.:
     However, This should not be enabled if you want to increase your secrecy
     more.
+"Restore this content": "Restore this content"
+"History branch": "History branch"
+"New history data is available. Close and reopen History to view it.": "New history data is available. Close and reopen History to view it."
+"Current version": "Current version"
+"Conflict version": "Conflict version"
+"Save revision copy": "Save revision copy"
+History.FilenameWithoutExtension: Filename (${EXTENSION} will be added)
+History.CopyFailed: Could not save the copy with this filename. Try another name.
+History.CopyFailedWithClipboard: Could not save the copy with this filename. Choose ‘Copy to clipboard’, then paste the text into a new note.
+"Saved revision to ${FILE}": "Saved revision to ${FILE}"
+"Restore retained content": "Restore retained content"
+"Vault reflection did not complete for revision ${REVISION}.": "Vault reflection did not complete for revision ${REVISION}."
+"The selected revision cannot be applied. Reopen History.": "The selected revision cannot be applied. Reopen History."
+"History action failed. Reopen History to check the current revisions.": "History action failed. Reopen History to check the current revisions."
+History.TargetIsFolder: Cannot apply this revision because ${FILE} is a folder.
+LegacyInline.Convert: Convert old file format
+LegacyInline.Requested: Conversion requested
+LegacyInline.InspectAgain: To check the result, select ‘${ACTION}’ again.
+LegacyInline.Converted: Converted ${FILE} to the current database format.
+LegacyInline.Stale: The selected revision of ${FILE} has already changed. Run the old file format search again.
+LegacyInline.Mismatch: The stored ID of ${FILE} does not match its current path. Review its identity in the Inspector.
+LegacyInline.Failed: Could not convert ${FILE}. Review the original revision in the Inspector.
+LegacyInline.Skipped: Synchronisation skipped ${FILE} because it uses the old inline file format.
+LegacyInline.Pick: Select an old-format file to convert
+LegacyInline.None: No old-format file revisions were found.
+LegacyInline.ListFailed: Could not list old-format files in the local database.
 I am setting up a new server for the first time / I want to reset my existing server.:
     I am setting up a new server for the first time / I want to reset my
     existing server.

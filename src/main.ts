@@ -14,7 +14,7 @@ import { ModuleLog } from "./modules/features/ModuleLog.ts";
 import { withOwnedResource } from "octagonal-wheels/resource";
 import { ModuleObsidianEvents } from "./modules/essentialObsidian/ModuleObsidianEvents.ts";
 import { ModuleObsidianSettingDialogue } from "./modules/features/ModuleObsidianSettingTab.ts";
-import { ModuleObsidianDocumentHistory } from "./modules/features/ModuleObsidianDocumentHistory.ts";
+import { useDocumentHistory } from "./serviceFeatures/useDocumentHistory";
 import { ModuleObsidianGlobalHistory } from "./modules/features/ModuleGlobalHistory.ts";
 import { LocalDatabaseMaintenance } from "./features/LocalDatabaseMainte/CmdLocalDatabaseMainte.ts";
 import { ObsidianServiceHub } from "./modules/services/ObsidianServiceHub.ts";
@@ -58,6 +58,7 @@ import { useSyncGuardFeature } from "./serviceFeatures/syncGuard";
 import { SyncGuardOverlay } from "./serviceFeatures/syncGuard/SyncGuardOverlay";
 import { useStartupLifecycleFeature } from "./serviceFeatures/startupLifecycle";
 import { registerObsidianDatabaseOpen } from "./serviceFeatures/obsidianStartupDatabase";
+import { useLegacyInlineConversion } from "./serviceFeatures/useLegacyInlineConversion";
 import { useJoinedDevicesFeature } from "./serviceFeatures/useJoinedDevices";
 import { useDatabaseDiagnosticsFeature } from "./serviceFeatures/useDatabaseDiagnostics";
 import { useDatabaseConnectionRecovery } from "./serviceFeatures/databaseConnectionRecovery";
@@ -121,6 +122,7 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             vault: services.vault,
         });
 
+        const provenance = createFileReflectionProvenance(services.keyValueDB, true);
         const fileHandler = new ServiceFileHandler({
             events: services.context.events,
             API: services.API,
@@ -132,7 +134,13 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
             path: services.path,
             replication: services.replication,
             storageAccess: storageAccess,
-            fileReflectionProvenance: createFileReflectionProvenance(services.keyValueDB, true),
+            fileReflectionProvenance: provenance,
+        });
+        const { context, API, appLifecycle, vault, database, path, UI } = services;
+        useDocumentHistory({
+            app: this.app,
+            services: { context, API, appLifecycle, vault, database, path, UI },
+            serviceModules: { databaseFileAccess, fileHandler, storageAccess, vaultAccess },
         });
         const rebuilder = new ObsidianRebuilder({
             path: services.path,
@@ -189,7 +197,6 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
                     new ModuleObsidianSettingDialogue(this, core),
                     new ModuleObsidianSettingsAsMarkdown(core),
                     new ModuleLog(this, core),
-                    new ModuleObsidianDocumentHistory(this, core),
                     new ModuleObsidianGlobalHistory(this, core),
                     // new ModuleDev(this, core),
                     new SetupManager(core), // this should be moved to core?
@@ -226,6 +233,11 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
                 useSyncGuardFeature(core, (onBypass) => new SyncGuardOverlay(this.app.workspace.containerEl, onBypass));
                 useDatabaseDiagnosticsFeature(core);
                 useJoinedDevicesFeature(core, serviceHub.context.noticeGroups);
+                const { context, API, appLifecycle, database, path, UI } = serviceHub;
+                useLegacyInlineConversion(
+                    { services: { context, API, appLifecycle, database, path, UI }, serviceModules: {} },
+                    context.noticeGroups
+                );
                 useRemoteConfiguration(core);
 
                 useSetupProtocolFeature(core, setupManager);

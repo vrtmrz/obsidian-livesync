@@ -1272,6 +1272,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "冲突与删除选项",
         "zh-tw": "衝突與刪除選項",
     },
+    "Conflict version": {
+        def: "Conflict version",
+    },
     Connect: {
         def: "Connect",
         es: "Conectar",
@@ -1468,6 +1471,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ru: "Текущий адаптер: {adapter}",
         zh: "当前适配器：{adapter}",
         "zh-tw": "目前的轉接器：{adapter}",
+    },
+    "Current version": {
+        def: "Current version",
     },
     "Custom Headers": {
         def: "Custom Headers",
@@ -3252,6 +3258,24 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "高亮差异",
         "zh-tw": "醒目顯示差異",
     },
+    "History action failed. Reopen History to check the current revisions.": {
+        def: "History action failed. Reopen History to check the current revisions.",
+    },
+    "History branch": {
+        def: "History branch",
+    },
+    "History.CopyFailed": {
+        def: "Could not save the copy with this filename. Try another name.",
+    },
+    "History.CopyFailedWithClipboard": {
+        def: "Could not save the copy with this filename. Choose ‘Copy to clipboard’, then paste the text into a new note.",
+    },
+    "History.FilenameWithoutExtension": {
+        def: "Filename (${EXTENSION} will be added)",
+    },
+    "History.TargetIsFolder": {
+        def: "Cannot apply this revision because ${FILE} is a folder.",
+    },
     "How should files that were deleted on other devices be handled?\n\n- **${NEWER_CLEANUP}**: Delete local files if they were deleted on remote.\n  This is useful if you want to keep your vault clean and consistent across devices, but please make sure you have a backup if there is already any important data in your vault.\n- **${NEWER_SYNC_ALL}**: Recreate remote files even if they were deleted on remote.\n  This option will keep all your local files, but it may cause duplicates if there are files that exist on local but not on remote. You can clean up these duplicates manually after the synchronisation.":
         {
             def: "How should files that were deleted on other devices be handled?\n\n- **${NEWER_CLEANUP}**: Delete local files if they were deleted on remote.\n  This is useful if you want to keep your vault clean and consistent across devices, but please make sure you have a backup if there is already any important data in your vault.\n- **${NEWER_SYNC_ALL}**: Recreate remote files even if they were deleted on remote.\n  This option will keep all your local files, but it may cause duplicates if there are files that exist on local but not on remote. You can clean up these duplicates manually after the synchronisation.",
@@ -4209,6 +4233,39 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "従来のパス識別",
         zh: "旧版路径标识",
         "zh-tw": "舊版路徑識別",
+    },
+    "LegacyInline.Convert": {
+        def: "Convert old file format",
+    },
+    "LegacyInline.Converted": {
+        def: "Converted ${FILE} to the current database format.",
+    },
+    "LegacyInline.Failed": {
+        def: "Could not convert ${FILE}. Review the original revision in the Inspector.",
+    },
+    "LegacyInline.InspectAgain": {
+        def: "To check the result, select ‘${ACTION}’ again.",
+    },
+    "LegacyInline.ListFailed": {
+        def: "Could not list old-format files in the local database.",
+    },
+    "LegacyInline.Mismatch": {
+        def: "The stored ID of ${FILE} does not match its current path. Review its identity in the Inspector.",
+    },
+    "LegacyInline.None": {
+        def: "No old-format file revisions were found.",
+    },
+    "LegacyInline.Pick": {
+        def: "Select an old-format file to convert",
+    },
+    "LegacyInline.Requested": {
+        def: "Conversion requested",
+    },
+    "LegacyInline.Skipped": {
+        def: "Synchronisation skipped ${FILE} because it uses the old inline file format.",
+    },
+    "LegacyInline.Stale": {
+        def: "The selected revision of ${FILE} has already changed. Run the old file format search again.",
     },
     "Limit: {datetime} ({timestamp})": {
         def: "Limit: {datetime} ({timestamp})",
@@ -5686,6 +5743,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ru: "НОВОЕ",
         zh: "新增",
         "zh-tw": "新",
+    },
+    "New history data is available. Close and reopen History to view it.": {
+        def: "New history data is available. Close and reopen History to view it.",
     },
     "New Remote": {
         def: "New Remote",
@@ -9695,6 +9755,12 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "从远端恢复或重建本地数据库。",
         "zh-tw": "從遠端還原或重建本機資料庫。",
     },
+    "Restore retained content": {
+        def: "Restore retained content",
+    },
+    "Restore this content": {
+        def: "Restore this content",
+    },
     Rev: {
         def: "Rev",
         es: "Rev",
@@ -9802,6 +9868,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         zh: "保存并应用",
         "zh-tw": "儲存並套用",
     },
+    "Save revision copy": {
+        def: "Save revision copy",
+    },
     "Save settings to a markdown file. You will be notified when new settings arrive. You can set different files by the platform.":
         {
             def: "Save settings to a markdown file. You will be notified when new settings arrive. You can set different files by the platform.",
@@ -9821,6 +9890,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ru: "Сохранить без проверки связи",
         zh: "不连接直接保存",
         "zh-tw": "不連線，直接儲存",
+    },
+    "Saved revision to ${FILE}": {
+        def: "Saved revision to ${FILE}",
     },
     "Saving will be performed forcefully after this number of seconds.": {
         def: "Saving will be performed forcefully after this number of seconds.",
@@ -11684,6 +11756,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ja: "トークンのローテーション期間（分単位）。生成された各トークンはこの期間内でのみ有効です。",
         zh: "令牌的轮换时长（单位：分钟）。每个生成的令牌仅在此时长内有效。",
         "zh-tw": "權杖的輪替間隔，以分鐘為單位。每個新權杖只在這段時間內有效。",
+    },
+    "The selected revision cannot be applied. Reopen History.": {
+        def: "The selected revision cannot be applied. Reopen History.",
     },
     "The Setup-URI does not appear to be valid. Please check that you have copied it correctly.": {
         def: "The Setup-URI does not appear to be valid. Please check that you have copied it correctly.",
@@ -15082,6 +15157,9 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
         ru: "Имя пользователя",
         zh: "用户名",
         "zh-tw": "使用者名稱",
+    },
+    "Vault reflection did not complete for revision ${REVISION}.": {
+        def: "Vault reflection did not complete for revision ${REVISION}.",
     },
     "Verbose Log": {
         def: "Verbose Log",

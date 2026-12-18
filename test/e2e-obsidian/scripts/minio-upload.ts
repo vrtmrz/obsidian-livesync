@@ -30,6 +30,7 @@ import {
     configureObjectStorage,
     createE2eObjectStoragePluginData,
     createE2eObsidianDeviceLocalState,
+    initialiseTemporaryDatabase,
     prepareRemote,
     pushLocalChanges,
     waitForLiveSyncCoreReady,
@@ -106,31 +107,6 @@ async function waitForObjectStorageObjects(prefix: string): Promise<string[]> {
         await new Promise((resolve) => setTimeout(resolve, 500));
     }
     throw new Error(`Timed out waiting for Object Storage objects under ${prefix}. Last keys: ${keys.join(", ")}`);
-}
-
-async function initialiseTemporaryDatabase(
-    cliBinary: string,
-    env: NodeJS.ProcessEnv,
-    vaultName: string
-): Promise<void> {
-    await evalObsidianJson<boolean>(
-        cliBinary,
-        [
-            "(async()=>{",
-            "const plugins=app.plugins;",
-            "const core=plugins.plugins['obsidian-livesync'].core;",
-            "const setting=core.services.setting;",
-            `if(app.vault.getName()!==${JSON.stringify(vaultName)}||setting.currentSettings().isConfigured) throw new Error('Expected a new test Vault');`,
-            "await core.rebuilder.resetLocalDatabase();",
-            "if(!setting.currentSettings().localDatabaseIdentity) throw new Error('Missing test database identity');",
-            "await setting.savePartialSettings({isConfigured:true});",
-            "await plugins.disablePlugin('obsidian-livesync');",
-            "await plugins.enablePlugin('obsidian-livesync');",
-            "return JSON.stringify(true);",
-            "})()",
-        ].join(""),
-        env
-    );
 }
 
 async function checkJournalRescans(

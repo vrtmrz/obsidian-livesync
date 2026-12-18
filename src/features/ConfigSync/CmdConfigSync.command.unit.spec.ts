@@ -52,7 +52,8 @@ vi.mock("@/features/HiddenFileCommon/obsidianCommunityPlugins.ts", () => ({
 }));
 
 import { cancelTask } from "@/common/utils.ts";
-import { ConfigSync, PluginDataExDisplayV2, type IPluginDataExDisplay } from "./CmdConfigSync";
+import type { DocumentID, FilePathWithPrefix } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import { ConfigSync, PluginDataExDisplayV2 } from "./CmdConfigSync";
 
 describe("ConfigSync commands", () => {
     it("shows the Customisation Sync command only whilst the feature is enabled", () => {
@@ -119,12 +120,22 @@ describe("ConfigSync commands", () => {
 describe("PluginDataExDisplayV2", () => {
     const entryWithModifiedTimes = (mtimes: number[]) =>
         new PluginDataExDisplayV2({
-            documentPath: "ix:device/plugin_main/example",
+            documentPath: "ix:device/plugin_main/example" as FilePathWithPrefix,
             category: "PLUGIN_MAIN",
             name: "example",
             term: "device",
-            files: mtimes.map((mtime, index) => ({ filename: `file-${index}`, mtime, data: [] })),
-        } as unknown as IPluginDataExDisplay);
+            mtime: 0,
+            files: mtimes.map((mtime, index) => ({
+                _id: `member-${index}` as DocumentID,
+                path: `ix:device/plugin_main/example%file-${index}` as FilePathWithPrefix,
+                filename: `file-${index}`,
+                ctime: mtime,
+                mtime,
+                size: 0,
+                datatype: "newnote",
+                data: [],
+            })),
+        });
 
     it("averages millisecond modification times without truncating them to 32 bits", () => {
         const mtime = Date.UTC(2026, 8, 15);
