@@ -1,98 +1,44 @@
-import type { FilePath, FilePathWithPrefix, UXFileInfo } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { readAsBlob } from "@vrtmrz/livesync-commonlib/compat/common/utils";
-import type { DatabaseFileAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/DatabaseFileAccess";
-import type { IFileHandler } from "@vrtmrz/livesync-commonlib/compat/interfaces/FileHandler";
+import type { FileAccessObsidian } from "@/serviceModules/FileAccessObsidian";
+import type { FilePath, FilePathWithPrefix, LoadedEntry } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import { readContent } from "@vrtmrz/livesync-commonlib/compat/common/utils";
+import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import { parseDocumentPath, splitDocumentPath } from "@vrtmrz/livesync-commonlib/storage";
 
-export type DocumentHistoryRestorationCore = {
-    databaseFileAccess: Pick<
-        DatabaseFileAccess,
-        "fetchEntry" | "fetchEntryMeta" | "getConflictedRevs" | "storeWithLiveBaseRevision"
-    >;
-    fileHandler: Pick<IFileHandler, "dbToStorageWithSpecificRev">;
+type HistoryContentHost = NecessaryServices<"path", "databaseFileAccess"> & {
+    serviceModules: { vaultAccess: Pick<FileAccessObsidian, "writeVaultEdit"> };
 };
 
 export type DocumentHistoryRestorationResult =
-    | {
-          status: "restored";
-          path: FilePath;
-          revision: string;
-          conflictsRemain: boolean | undefined;
-          conflictCheckError?: unknown;
-      }
+    | { status: "restored"; path: FilePath }
     | { status: "source-unavailable" }
     | { status: "current-unavailable" }
-    | { status: "unsupported-path" }
-    | { status: "database-write-refused" }
-    | { status: "stored-not-reflected"; path: FilePath; revision: string; cause?: unknown };
+    | { status: "unsupported-path" };
 
-export type DocumentHistoryRestorationOptions = {
-    now?: () => number;
-    isPathValid?: (path: FilePath) => boolean;
-};
+/** A bodyless deletion cannot be restored as content. A retained empty file can. */
+export function hasHistoryContent(entry: LoadedEntry | false): entry is LoadedEntry {
+    return !!entry && (!entry.deleted || (entry.hasRetainedContent !== false && Number.isFinite(entry.size)));
+}
 
 /**
- * Restore historical content as a new child of the current database winner, then reflect
- * that exact new revision to the Vault. The historical revision supplies content, not ancestry.
+ * The current document supplies the destination and the selected revision supplies the bytes.
+ * Completion means the Vault write succeeded. The ordinary watcher handles ancestry and conflicts.
  */
 export async function restoreDocumentHistoryRevision(
-    core: DocumentHistoryRestorationCore,
+    { services, serviceModules: { databaseFileAccess, vaultAccess } }: HistoryContentHost,
     path: FilePathWithPrefix,
     sourceRevision: string,
-    options: DocumentHistoryRestorationOptions = {}
+    isPathValid: (path: FilePath) => boolean
 ): Promise<DocumentHistoryRestorationResult> {
-    const now = options.now ?? Date.now;
-    const isPathValid = options.isPathValid ?? (() => true);
-    const source = await core.databaseFileAccess.fetchEntry(path, sourceRevision, true, true);
-    if (source === false) {
-        return { status: "source-unavailable" };
-    }
+    const source = await databaseFileAccess.fetchEntry(path, sourceRevision, true, true);
+    if (!hasHistoryContent(source)) return { status: "source-unavailable" };
 
-    const current = await core.databaseFileAccess.fetchEntryMeta(path, undefined, true);
-    if (current === false || !current._rev) {
-        return { status: "current-unavailable" };
-    }
+    const current = await databaseFileAccess.fetchEntryMeta(path, undefined, true);
+    if (!current || !current._rev || current._id !== source._id) return { status: "current-unavailable" };
 
-    const body = readAsBlob(source);
     const { prefix, path: storagePath } = splitDocumentPath(parseDocumentPath(current.path));
-    if (prefix !== "" || !isPathValid(storagePath)) {
+    if (prefix || !isPathValid(storagePath) || (await services.path.path2id(storagePath)) !== current._id) {
         return { status: "unsupported-path" };
     }
-    const file: UXFileInfo = {
-        name: storagePath.split("/").pop() ?? storagePath,
-        path: storagePath,
-        stat: {
-            ctime: current.ctime,
-            mtime: now(),
-            size: body.size,
-            type: "file",
-        },
-        body,
-    };
-    const revision = await core.databaseFileAccess.storeWithLiveBaseRevision(file, current._rev, true);
-    if (revision === false) {
-        return { status: "database-write-refused" };
-    }
-
-    try {
-        const reflected = await core.fileHandler.dbToStorageWithSpecificRev(storagePath, revision, true);
-        if (!reflected) {
-            return { status: "stored-not-reflected", path: storagePath, revision };
-        }
-    } catch (cause) {
-        return { status: "stored-not-reflected", path: storagePath, revision, cause };
-    }
-
-    try {
-        const conflictsRemain = (await core.databaseFileAccess.getConflictedRevs(storagePath)).length > 0;
-        return { status: "restored", path: storagePath, revision, conflictsRemain };
-    } catch (conflictCheckError) {
-        return {
-            status: "restored",
-            path: storagePath,
-            revision,
-            conflictsRemain: undefined,
-            conflictCheckError,
-        };
-    }
+    await vaultAccess.writeVaultEdit(storagePath, readContent(source));
+    return { status: "restored", path: storagePath };
 }

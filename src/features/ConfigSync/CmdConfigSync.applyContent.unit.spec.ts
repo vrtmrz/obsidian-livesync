@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 const { openPicker, jsonResult } = vi.hoisted(() => ({
     openPicker: vi.fn(),
@@ -75,9 +75,11 @@ import {
     CANCELLED,
     LOG_LEVEL_NOTICE,
     LOG_LEVEL_VERBOSE,
+    type DocumentID,
     type FilePathWithPrefix,
     type LoadedEntry,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import { readHiddenFileContent, readHiddenFileContentAsString } from "@/features/HiddenFileCommon/hiddenFileContent";
 import { ConfigSync, type PluginDataExDisplayV2 } from "./CmdConfigSync";
 
 const BASE_DIR = ".obsidian";
@@ -153,11 +155,18 @@ function setup(file: ApplyFile, currentText = "before", currentBinary = new Arra
 async function displayItem(configSync: ConfigSync, path: FilePathWithPrefix, content: string) {
     const display = configSync.createPluginDataFromV2(path);
     const file = await configSync.createPluginDataExFileV2(path, {
+        _id: `${path}` as DocumentID,
+        _rev: "2-binder",
         path,
+        type: "plain",
         datatype: "plain",
+        children: [],
+        eden: {},
+        size: content.length,
+        ctime: 0,
         data: [`header\u200b\n\u200c${btoa(content)}`],
         mtime: 1,
-    } as LoadedEntry);
+    });
     if (!display || !file) throw new Error("Missing member");
     await display.setFile(file);
     return display;
@@ -235,6 +244,19 @@ describe("legacy Customisation Sync binders", () => {
 });
 
 describe("ConfigSync V2 content application", () => {
+    it("reads the member bytes from a plain binder and keeps its revision for the comparison dialogue", async () => {
+        const { configSync } = setup(makeApplyFile("plain", []));
+        const path = "ix:Local/SNIPPET/theme.css%theme.css" as FilePathWithPrefix;
+        const display = await displayItem(configSync, path, "SGVsbG8=");
+        const member = display.files[0];
+        expectTypeOf(member).not.toMatchTypeOf<LoadedEntry>();
+        expect(member).toMatchObject({ _id: path, _rev: "2-binder", datatype: "newnote" });
+        expect(member).not.toHaveProperty("type");
+        expect(readHiddenFileContentAsString(member)).toBe("SGVsbG8=");
+        expect(readHiddenFileContentAsString({ datatype: "plain", data: ["文字", "列"] })).toBe("文字列");
+        expect(readHiddenFileContent(member)).toEqual(new TextEncoder().encode("SGVsbG8=").buffer);
+    });
+
     it.each(["THEME", "PLUGIN_MAIN", "PLUGIN_ETC"])(
         "keeps a %s item with only one visible member out of the file picker",
         async (category) => {

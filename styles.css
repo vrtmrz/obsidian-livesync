@@ -903,6 +903,65 @@ body.is-mobile .livesync-compatibility-review-notice {
     margin-left: 10px;
 }
 
+.livesync-document-history .history-branch-row > select[hidden] {
+    display: none;
+}
+
+.livesync-document-history .history-branch-row select {
+    min-width: 0;
+    max-width: 100%;
+    text-overflow: ellipsis;
+}
+
+.livesync-document-history .history-actions {
+    display: flex;
+    gap: var(--size-4-2);
+    margin-top: var(--size-4-2);
+}
+
+.livesync-document-history .history-copy {
+    flex: 1;
+    min-width: 0;
+}
+
+.livesync-document-history .history-more-actions {
+    flex: 0 0 44px;
+    padding-inline: 0;
+}
+
+@media (max-width: 600px) {
+    .livesync-document-history .history-actions button {
+        min-height: 44px;
+    }
+
+    .livesync-document-history .history-branch-row select {
+        width: 100%;
+    }
+
+    .livesync-document-history .history-search-row {
+        flex-wrap: wrap;
+        margin-inline: 0;
+        padding-inline: 0;
+    }
+
+    .livesync-document-history .history-search-row .history-search-input {
+        flex: 1 1 8rem;
+        min-width: 0;
+    }
+
+    .livesync-document-history .history-search-row span:empty {
+        display: none;
+    }
+
+    .livesync-document-history .history-diff-options-row {
+        flex-wrap: wrap;
+    }
+
+    .livesync-document-history .op-info {
+        overflow-wrap: anywhere;
+    }
+}
+
 .history-search-row {
     display: flex;
     gap: 5px;

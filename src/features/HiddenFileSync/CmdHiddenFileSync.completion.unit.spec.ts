@@ -80,6 +80,7 @@ async function createHiddenFileSync() {
         _databaseInfoLastProcessed: new Map(),
         _fileInfoLastKnown: new Map(),
         semaphore: Semaphore(10),
+        queueConflictCheck: vi.fn(),
         _log: vi.fn(),
     });
     return { fixture, hiddenFileSync, storageAccess, kvDB, databaseService, appLifecycle };
@@ -124,12 +125,29 @@ describe("Hidden File Sync initial modification times", () => {
 });
 
 describe("Hidden File Sync optional save outcomes", () => {
+    it("requests a fresh comparison for a saved local edit but not its echo or the merge itself", async () => {
+        const { fixture, hiddenFileSync, storageAccess } = await createHiddenFileSync();
+        const filename = ".obsidian/app.json" as FilePath;
+        storageAccess.setFile('{"shared":"edited"}');
+        await expect(hiddenFileSync.trackStorageFileModification(filename)).resolves.toBe(true);
+        expect(hiddenFileSync.queueConflictCheck).toHaveBeenCalledExactlyOnceWith(`i:${filename}`);
+
+        await hiddenFileSync.trackStorageFileModification(filename);
+        const saved = await fixture.localDatabase.getDBEntry(`i:${filename}` as FilePath);
+        if (!saved || !saved._rev) throw new Error("Missing saved revision");
+        storageAccess.setFile('{"shared":"merged"}', 3_000);
+        const merged = await hiddenFileSync.loadFileWithInfo(filename);
+        await expect(hiddenFileSync.storeInternalFileToDatabase(merged, true, saved._rev)).resolves.toBe(true);
+        expect(hiddenFileSync.queueConflictCheck).toHaveBeenCalledOnce();
+    });
+
     it("retries a failed database write when the storage fingerprint is unchanged", async () => {
         const { fixture, hiddenFileSync } = await createHiddenFileSync();
         await expect(hiddenFileSync.isTargetFile(path)).resolves.toBe(true);
         vi.spyOn(fixture.localDatabase, "putDBEntry").mockRejectedValueOnce(new Error("temporary database failure"));
 
         await expect(hiddenFileSync.trackStorageFileModification(path)).resolves.toBe(false);
+        expect(hiddenFileSync.queueConflictCheck).not.toHaveBeenCalled();
         await expect(hiddenFileSync.trackStorageFileModification(path)).resolves.toBe(true);
 
         expect(fixture.localDatabase.putDBEntry).toHaveBeenCalledTimes(2);
@@ -156,6 +174,7 @@ describe("Hidden File Sync optional save outcomes", () => {
             kind: "completed",
         });
         expect(putDBEntry).toHaveBeenCalledTimes(2);
+        expect(hiddenFileSync.queueConflictCheck).toHaveBeenCalledExactlyOnceWith(`i:${path}`);
         const saved = await fixture.localDatabase.getDBEntry(`i:${path}` as FilePath);
         expect(saved).not.toBe(false);
         if (saved) expect(await getText(saved)).toBe(content);

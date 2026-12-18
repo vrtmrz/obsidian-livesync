@@ -93,14 +93,22 @@ The current persisted file types are:
 - `plain`, for text content represented by literal text Chunks; and
 - `newnote`, for binary content represented by Base64 Chunks.
 
-The compatibility-only `notes` type stores content directly in its `data`
-field rather than in `children`. Existing data may be read through selected
-legacy paths, but current writers do not create `notes` documents, and not
-every current replication path accepts newly created legacy documents.
+The initial file format stored Base64 bytes directly in `data` and used
+`type: "notes"` or omitted the type. Ordinary file processing skips these
+revisions. In Obsidian, the Notice, the **Select an old-format file to
+convert** command, and the Settings Inspector can convert a selected live
+revision to current Metadata and Chunks. [Inspect conflicts and file/database
+differences](settings.md#inspect-conflicts-and-filedatabase-differences).
 
 `datatype` appears on Commonlib's loaded and saving representations. The
 current Metadata writer does not persist it, so it is absent from ordinary
 current CouchDB Metadata.
+
+A converted logical deletion with no surviving inline body records
+`hasRetainedContent: false` and a size of zero. A deletion retaining a
+zero-byte file omits that flag. Document History can restore the empty
+file when the deletion retained it. A deletion with no surviving body
+has no content to restore.
 
 `eden` remains in the shared type for existing data compatibility. New
 configuration does not enable Eden, and current writers do not create

@@ -4,7 +4,7 @@
     import type { AnyEntry, FilePathWithPrefix } from "@vrtmrz/livesync-commonlib/compat/common/types";
     import { getDocData, isAnyNote, isDocContentSame, readAsBlob } from "@vrtmrz/livesync-commonlib/compat/common/utils";
     import { diff_match_patch } from "@/deps.ts";
-    import { DocumentHistoryModal } from "@/modules/features/DocumentHistory/DocumentHistoryModal.ts";
+    import { EVENT_REQUEST_SHOW_HISTORY } from "@/modules/features/DocumentHistory/events";
     import { isPlainText, stripAllPrefixes } from "@vrtmrz/livesync-commonlib/compat/string_and_binary/path";
     import type { LiveSyncBaseCore } from "@/LiveSyncBaseCore.ts";
     import { $msg as translateMessage } from "@/common/translation";
@@ -192,7 +192,10 @@
     onDestroy(() => {});
 
     function showHistory(file: string, rev: string) {
-        new DocumentHistoryModal(plugin.app, plugin.core, plugin, file as unknown as FilePathWithPrefix, undefined, rev).open();
+        core.services.context.events.emitEvent(EVENT_REQUEST_SHOW_HISTORY, {
+            file: file as FilePathWithPrefix,
+            initialRevision: rev,
+        });
     }
     function openFile(file: string) {
         plugin.app.workspace.openLinkText(file, file);
