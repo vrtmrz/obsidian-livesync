@@ -47,6 +47,7 @@ const focusedScenarios = new Set([
     "startup-content-check",
     "stale-file-restart",
     "deletion-recovery",
+    "offline-deletion-limit",
     "local-file-retry",
     "folder-batch",
     "file-name-source",

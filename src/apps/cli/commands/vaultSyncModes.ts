@@ -41,3 +41,9 @@ const VAULT_SYNC_MODES: Readonly<Partial<Record<CLICommand, CLIVaultSyncMode>>> 
 export function getVaultSyncMode(command?: CLICommand): CLIVaultSyncMode | undefined {
     return command === undefined ? undefined : VAULT_SYNC_MODES[command];
 }
+
+/** Test whether the command scans the Vault against the local database while it starts. */
+export function scansVaultOnStartup(command?: CLICommand): boolean {
+    const mode = getVaultSyncMode(command);
+    return mode !== undefined && mode.scanOnStartup !== false;
+}

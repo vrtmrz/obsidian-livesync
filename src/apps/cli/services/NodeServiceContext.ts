@@ -9,7 +9,9 @@ export class NodeServiceContext extends ServiceContext {
         readonly databasePath: string,
         readonly standardIo: StandardIo,
         readonly runtimeVaultPath: string = databasePath,
-        readonly command?: CLICommand
+        readonly command?: CLICommand,
+        /** True when this invocation was given `--ignore-offline-deletion-limit` for its start-up scan. */
+        readonly ignoreOfflineDeletionLimit: boolean = false
     ) {
         super({ events: eventHub, translate: translateLiveSyncMessage });
     }

@@ -17,6 +17,27 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 - **A completed or cancelled rebuild no longer prompts us to repeat it when Obsidian's trash setting is `null`.** ([#1434](https://github.com/vrtmrz/obsidian-livesync/issues/1434))
     - Scheduled rebuilds and fetches now remove their flag files directly and check that they are gone. If removal fails, the plug-in reports the problem before announcing completion or restarting.
 
+### Improved
+
+- **We can now connect to CouchDB through an authenticating proxy without storing a CouchDB username or password.** ([#1416](https://github.com/vrtmrz/obsidian-livesync/issues/1416))
+    - Leave both **Username** and **Password** blank and keep **Use JWT Authentication** off. The setup dialogue asks for confirmation before connecting. The plug-in preserves any custom `Authorization` header.
+- **Start-up now stops and asks before recording many missing files as deleted.**
+    - Starting while the Vault folder is incomplete
+        - If a backup restore, or a network or cloud folder, has not finished when Obsidian starts, the missing files look as though we deleted them while Obsidian was closed. Recording them as deleted would delete them on every device.
+        - When more than ten files are missing, or more than a tenth of a larger Vault, the plug-in now stops before synchronising. The **Many files are missing from this Vault** dialogue lists up to 1,000 paths. Our choice applies to all the missing files, including those not shown.
+        - **Keep Self-hosted LiveSync stopped** is the default and leaves these deletions unrecorded. Once the files are back, restart Obsidian.
+        - If we deleted, moved, or renamed the files on purpose, **Record the deletions this once** lets that start-up record them. The plug-in then checks the Vault again. If the number of missing files still exceeds the limit and the check finds a newly missing file, it asks again before recording any of these deletions.
+        - Fewer missing files are recorded as deleted without a question, as before. A Vault of ten files or fewer is therefore not protected.
+    - See [Many files are missing from this Vault](https://github.com/vrtmrz/obsidian-livesync/blob/main/docs/troubleshooting.md#many-files-are-missing-from-this-vault) for what to check before answering.
+
+### CLI
+
+- **`daemon` and `mirror` now stop at the same limit instead of recording many missing files as deleted.**
+    - The command exits with code `1` before reconciling any file. It names the first ten missing paths on standard error, and `--verbose` logs each path on its own line.
+    - Check that the Vault folder is complete, then run the command again. If the files were deleted, moved, or renamed on purpose, add `--ignore-offline-deletion-limit` for that run only.
+    - The option records every file missing during that run, not only the paths we reviewed. Keep it out of service units and scripts which start the CLI unattended.
+    - See [Start-up stops because many files are missing](https://github.com/vrtmrz/obsidian-livesync/blob/main/src/apps/cli/README.md#start-up-stops-because-many-files-are-missing).
+
 ## 1.0.56
 
 14th December, 2026

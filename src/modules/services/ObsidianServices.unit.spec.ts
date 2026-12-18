@@ -136,6 +136,7 @@ describe("Obsidian start-up scan", () => {
             expect(initialiseDatabase).toHaveBeenLastCalledWith(false, false, false, true, {
                 strictContentCheck: strict,
                 onReflectionFailed: expect.any(Function),
+                onOfflineDeletionLimitExceeded: expect.any(Function),
             });
         }
     });
@@ -211,4 +212,72 @@ describe("Obsidian reflection recovery", () => {
             expect(replication.reflectionRecovery).toBe(policy);
         }
     );
+});
+
+describe("Obsidian review of offline deletions at start-up", () => {
+    const KEEP = "Keep Self-hosted LiveSync stopped";
+    const RECORD = "Record the deletions this once";
+    const paths = Array.from({ length: 12 }, (_, i) => `Folder/note-${i + 1}.md`);
+    type ScanOptions = {
+        ignoreOfflineDeletionLimit?: boolean;
+        confirmedOfflineDeletions?: ReadonlySet<string>;
+        onOfflineDeletionLimitExceeded?: (report: { paths: string[]; limit: number }) => void;
+    };
+
+    /** A control service whose scan stops, as the offline scanner does, until every missing path is confirmed. */
+    function createControl(answer: string | false) {
+        const initialiseDatabase = vi.fn(async (_show, _reopen, _ignore, _continue, options: ScanOptions) => {
+            if (paths.every((path) => options.confirmedOfflineDeletions?.has(path))) return true;
+            options.onOfflineDeletionLimitExceeded?.({ paths: [...paths], limit: 10 });
+            return false;
+        });
+        const askSelectStringDialogue = vi.fn(async (_message: string, _buttons: string[], _options: object) => answer);
+        const control = new ObsidianControlService(
+            {} as never,
+            {
+                appLifecycleService: { onLoaded: handler() },
+                settingService: { currentSettings: () => ({ strictContentCheckOnStartup: false }) },
+                APIService: { addLog: vi.fn(), confirm: { askSelectStringDialogue } },
+                databaseEventService: { initialiseDatabase },
+                replicationService: { onFileReflectionFailed: vi.fn() },
+            } as never
+        );
+        const confirmed = () =>
+            initialiseDatabase.mock.calls.map(([, , , , options]) => [...(options.confirmedOfflineDeletions ?? [])]);
+        return { control, initialiseDatabase, askSelectStringDialogue, confirmed };
+    }
+
+    it.each([
+        ["chooses to keep it stopped", KEEP],
+        ["dismisses the dialogue", false],
+    ] as const)("stays stopped when the person %s", async (_name, answer) => {
+        const { control, askSelectStringDialogue, confirmed } = createControl(answer);
+
+        await expect(control.prepareDatabaseForStartup()).resolves.toBe(false);
+
+        expect(askSelectStringDialogue).toHaveBeenCalledOnce();
+        expect(confirmed()).toEqual([[]]);
+    });
+
+    it("asks in a dialogue which names the paths, and keeps Self-hosted LiveSync stopped by default", async () => {
+        const { control, askSelectStringDialogue } = createControl(KEEP);
+
+        await control.prepareDatabaseForStartup();
+
+        const [message, buttons, options] = askSelectStringDialogue.mock.calls[0];
+        expect(message).toContain("12 files are in the local database but missing from this Vault.");
+        expect(message).toContain("> - `Folder/note-12.md`");
+        expect(buttons).toEqual([KEEP, RECORD]);
+        expect(options).toEqual({ defaultAction: KEEP, title: "Many files are missing from this Vault" });
+    });
+
+    it("gives the scan which follows the answer the paths which the person confirmed", async () => {
+        const { control, askSelectStringDialogue, confirmed } = createControl(RECORD);
+
+        await expect(control.prepareDatabaseForStartup()).resolves.toBe(true);
+
+        // The first scan stopped. The scan after the answer records the paths which the dialogue showed.
+        expect(askSelectStringDialogue).toHaveBeenCalledOnce();
+        expect(confirmed()).toEqual([[], paths]);
+    });
 });

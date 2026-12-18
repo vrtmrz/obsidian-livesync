@@ -202,7 +202,13 @@ describe("ObsidianLiveSyncSettingTab passphrase verification", () => {
 });
 
 describe("ObsidianLiveSyncSettingTab connection testing", () => {
-    it("uses and disposes the flow-specific connection probe without borrowing a Replicator", async () => {
+    it.each([
+        { override: {}, expected: { couchDB_USER: "saved-user", couchDB_PASSWORD: "saved-password" } },
+        {
+            override: { couchDB_USER: "", couchDB_PASSWORD: "", useJWT: false },
+            expected: { couchDB_USER: "", couchDB_PASSWORD: "", useJWT: false },
+        },
+    ])("uses and disposes the connection probe with the trial credentials (case %#)", async ({ override, expected }) => {
         const check = vi.fn(async () => ({ ok: true as const }));
         const getStatus = vi.fn(async () => ({ estimatedSize: 1024 }));
         const dispose = vi.fn(async () => undefined);
@@ -222,14 +228,16 @@ describe("ObsidianLiveSyncSettingTab connection testing", () => {
                 ...DEFAULT_SETTINGS,
                 remoteType: REMOTE_COUCHDB,
                 couchDB_DBNAME: "saved",
+                couchDB_USER: "saved-user",
+                couchDB_PASSWORD: "saved-password",
             },
         });
 
-        await expect(tab.testConnection({ couchDB_DBNAME: "trial" })).resolves.toBeUndefined();
+        await expect(tab.testConnection({ couchDB_DBNAME: "trial", ...override })).resolves.toBeUndefined();
 
         expect(createRemoteResource).toHaveBeenCalledWith(
             REMOTE_RESOURCE_KINDS.CONNECTION,
-            expect.objectContaining({ remoteType: REMOTE_COUCHDB, couchDB_DBNAME: "trial" })
+            expect.objectContaining({ remoteType: REMOTE_COUCHDB, couchDB_DBNAME: "trial", ...expected })
         );
         expect(check).toHaveBeenCalledWith({ createIfMissing: true, showResult: true });
         expect(getStatus).toHaveBeenCalledOnce();

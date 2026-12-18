@@ -397,9 +397,41 @@ describe("CLI database preparation", () => {
             await start(command, runner, 1, isReconstructionCommand(command));
 
             expect(runner).toHaveBeenCalledOnce();
-            expect(observed).toEqual([
-                [false, false, ignoreSuspending, continueOnFileFailure, { strictContentCheck: true }],
+            // The control service always gives the scan its receiver for the report of a stopped scan.
+            const scanOptions = { strictContentCheck: true, onOfflineDeletionLimitExceeded: expect.any(Function) };
+            expect(observed).toEqual([[false, false, ignoreSuspending, continueOnFileFailure, scanOptions]]);
+        }
+    );
+
+    it.each(["daemon", "mirror"] as const)(
+        "ignores the offline deletion limit in the %s startup scan policy only for the invocation given the option",
+        async (command) => {
+            const observeScanOptions = async (extraArgs: readonly string[]) => {
+                const observed: unknown[] = [];
+                const runner = vi.fn<CliCommandRunner>(async (_options, { core }) => {
+                    core.services.databaseEvents.initialiseDatabase.addHandler(
+                        async (_showingNotice, _reopenDatabase, _ignoreSuspending, _continue, scanOptions) => {
+                            observed.push(scanOptions);
+                            return true;
+                        },
+                        -100
+                    );
+                    await core.services.control.prepareDatabaseForStartup();
+                    return false;
+                });
+                await start(command, runner, 1, false, false, extraArgs);
+                expect(runner).toHaveBeenCalledOnce();
+                return observed;
+            };
+
+            // The control service always gives the scan its receiver for the report of a stopped scan.
+            const onOfflineDeletionLimitExceeded = expect.any(Function);
+            expect(await observeScanOptions(["--ignore-offline-deletion-limit"])).toEqual([
+                { strictContentCheck: true, ignoreOfflineDeletionLimit: true, onOfflineDeletionLimitExceeded },
             ]);
+            const [later] = await observeScanOptions([]);
+            expect(later).toEqual({ strictContentCheck: true, onOfflineDeletionLimitExceeded });
+            expect(later).not.toHaveProperty("ignoreOfflineDeletionLimit");
         }
     );
 
@@ -576,6 +608,63 @@ describe("CLI database preparation", () => {
         expect(runner).toHaveBeenCalledOnce();
         expect(enumerate).toHaveBeenCalledOnce();
         expect(watch).not.toHaveBeenCalled();
+    });
+
+    it("records many offline deletions only in the mirror run which is given the option", async () => {
+        const notes = Array.from({ length: 30 }, (_, index) => `notes/note-${String(index + 1).padStart(2, "0")}.md`);
+        const stored = ["notes/local.md", ...notes];
+        const missing = notes.slice(0, 17);
+        const kept = stored.filter((path) => !missing.includes(path));
+        for (const note of notes) await writeFile(join(vaultPath, note), `content of ${note}`);
+        const mirror = vi.fn<CliCommandRunner>(runCommand);
+        // Read the local database through a command which scans nothing.
+        const readEntries = async () => {
+            const live: string[] = [];
+            const deleted: string[] = [];
+            await start("ls", async (_options, { core }) => {
+                for await (const doc of core.services.database.localDatabase.findAllNormalDocs()) {
+                    (doc._deleted || doc.deleted ? deleted : live).push(doc.path);
+                }
+                return false;
+            });
+            return { live: live.sort(), deleted: deleted.sort() };
+        };
+
+        // The first run stores every note, and remembers that it saw each of them in the Vault.
+        await start("mirror", mirror, 0);
+        expect(mirror).toHaveBeenCalledOnce();
+        expect(await readEntries()).toEqual({ live: stored, deleted: [] });
+
+        // Seventeen notes go missing while the CLI is not running, which is more than the limit of ten. The run stops
+        // before its command, names every path, says which option allows the deletions, and records nothing. It
+        // asks nothing, because nobody could answer.
+        for (const note of missing) await rm(join(vaultPath, note));
+        standardIo.writeStderr.mockClear();
+        const headless = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        await start("mirror", mirror, 1, false, false, ["--verbose"]);
+        expect(mirror).toHaveBeenCalledOnce();
+        const log = standardIo.writeStderr.mock.calls.flat().join("");
+        expect(log).toContain("The scan stopped before reconciling any file. 17 files");
+        expect(missing.filter((note) => log.includes(`Offline deletion not recorded: ${note}\n`))).toEqual(missing);
+        expect(log).toContain(
+            "The CLI cannot ask whether these 17 deletions are intended; at most 10 are recorded without confirmation."
+        );
+        expect(log).toContain("run this command once with --ignore-offline-deletion-limit");
+        expect(headless).not.toHaveBeenCalled();
+        expect(await readEntries()).toEqual({ live: stored, deleted: [] });
+
+        // The option lets one run record exactly those deletions.
+        await start("mirror", mirror, 0, false, false, ["--ignore-offline-deletion-limit"]);
+        expect(mirror).toHaveBeenCalledTimes(2);
+        expect(await readEntries()).toEqual({ live: kept, deleted: missing });
+
+        // The option is not kept. A later run completes as usual, and stops again once eleven more notes are missing.
+        await start("mirror", mirror, 0);
+        expect(mirror).toHaveBeenCalledTimes(3);
+        for (const note of notes.slice(17, 28)) await rm(join(vaultPath, note));
+        await start("mirror", mirror, 1);
+        expect(mirror).toHaveBeenCalledTimes(3);
+        expect(await readEntries()).toEqual({ live: kept, deleted: missing });
     });
 
     it.each(["fetch", "fetch-fast"] as const)("persists the initial %s path identity", async (command) => {
