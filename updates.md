@@ -24,35 +24,26 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 - A completed or cancelled Rebuild no longer prompts us to repeat it after a restart. ([#1434](https://github.com/vrtmrz/obsidian-livesync/issues/1434))
     - When Obsidian's trash setting was `null`, the file that scheduled the Rebuild could remain in the Vault.
-    - The plug-in now checks that the Rebuild or Fetch flag file is gone.
-        - If it remains, the plug-in names the file and stops before announcing completion or restarting.
-
-- We can correct our CouchDB settings and try again if the server refuses access.
-    - For example, **Test connection and save** now keeps the connection form open after an HTTP 403 response.
+    - If a Rebuild or Fetch flag remains, the plug-in names the file and stops before announcing completion or restarting.
 
 ### Improved
 
 - We can now prevent accidental mass deletions when a Vault is only partly available. ([Commonlib #78](https://github.com/vrtmrz/livesync-commonlib/issues/78), [PR #1428](https://github.com/vrtmrz/obsidian-livesync/pull/1428))
     - If too many files are missing at start-up, the plug-in asks before recording them as deleted.
         - The limit is ten files or 10% of tracked files rounded up, whichever is greater. At or below the limit, the scan can still record deletions without asking.
-        - **Many files are missing from this Vault** shows the first ten paths. Expand the list to see up to 1,000.
     - If a backup is still being restored or a shared folder is unavailable, choose **Keep Self-hosted LiveSync stopped**.
-        - This is the default. Closing the dialogue has the same effect. Once the Vault folder is complete, restart Obsidian.
     - If we deleted, moved, or renamed the files on purpose, choose **Record the deletions this once**.
-        - **Confirmation covers all the missing files, including those not shown.**
-        - The plug-in scans the Vault again. If another file has gone missing and the count still exceeds the limit, it asks again.
+        - The list shows up to 1,000 paths. **Confirmation covers all missing files, including those not shown.**
 
-- We can review conflicting edits and keep the versions we need.
-    - Moving or deleting a note preserves edits from other devices that have reached the local database but have yet to appear in the Vault.
-    - In Document History, switch between **Current version** and **Conflict version**, then open **…** beside **Copy to clipboard**.
-        - **Save revision copy** suggests a name with a short revision ID, such as `draft.rev-12-abcdef.md`. If the name is excluded from sync, use **Copy to clipboard** instead.
-        - Choose **Restore this content** for an earlier revision or **Restore retained content** for a deleted revision that still holds the content. The restored note synchronises like any other edit, with automatic merging where enabled.
+- More robust handling of conflicting edits
+    - We can review each version in Document History and choose **Save revision copy** from the **…** menu before resolving the conflict.
+    - If a deleted revision still holds the note, **Restore retained content** brings it back. The note synchronises without an extra edit.
+    - Moving or deleting a note preserves edits received from other devices but not yet written to the Vault.
     - Hidden File Sync refreshes an open JSON comparison when we edit the same file locally.
 
 - We can now connect to CouchDB through an authenticating proxy without saving a username or password. ([#1416](https://github.com/vrtmrz/obsidian-livesync/issues/1416))
     - Leave both **Username** and **Password** blank and keep **Use JWT Authentication** off.
-        - Setup asks before connecting. Choosing **No** returns us to the form without sending a request.
-        - If we proceed, the plug-in still sends any custom `Authorization` header.
+    - Setup asks before connecting. The plug-in still sends any custom `Authorization` header.
 
 - More settings and recovery instructions are available in Simplified Chinese. ([PR #1421](https://github.com/vrtmrz/obsidian-livesync/pull/1421))
     - These include the Object Storage prefix check and the options for recovering missed changes.
@@ -62,15 +53,14 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 - If Self-hosted LiveSync finds a file in the original inline format, we should convert it manually.
     - Normal synchronisation now skips these files.
     - Choose **Convert old file format** in the notice, or run **Select an old-format file to convert** from the command palette.
-        - The original revision remains available after conversion.
 
 ### CLI
 
 - `daemon` and `mirror` now stop before recording a large number of deletions at start-up. ([Commonlib #78](https://github.com/vrtmrz/livesync-commonlib/issues/78), [PR #1428](https://github.com/vrtmrz/obsidian-livesync/pull/1428))
-    - Above the same limit as in Obsidian, the command exits with code `1` and lists the first ten paths on standard error.
-        - With `--verbose`, a stopped scan logs every affected path. Check the Vault folder before trying again. Even with `--verbose`, the next scan can record deletions if the count falls to the limit or below.
+    - Above the same limit as in Obsidian, the command exits with code `1` and lists the first ten paths on standard error. `--verbose` lists them all.
+        - Even with `--verbose`, a retry can record deletions if the count falls to the limit or below.
     - For intentional deletions, add `--ignore-offline-deletion-limit` for that run only.
-        - This also covers files that have gone missing since we checked. Please keep this option out of unattended scripts and services.
+        - This includes files that have gone missing since we checked. Keep the option out of unattended scripts and services.
 
 ### Acknowledgements
 
