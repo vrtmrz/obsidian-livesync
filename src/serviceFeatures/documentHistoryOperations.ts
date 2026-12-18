@@ -11,7 +11,7 @@ import type {
 import { readHistoryBranches } from "@/modules/features/DocumentHistory/documentHistoryBranches";
 import { hasHistoryContent, restoreDocumentHistoryRevision } from "./documentHistoryRestoration";
 import { applyHistoryLeaf, type HistorySelection } from "./documentHistoryState";
-import { saveHistoryCopy } from "./documentHistoryCopy";
+import { saveHistoryCopy, type ChooseCopyName } from "./documentHistoryCopy";
 
 type HistoryChanges = LiveSyncLocalDB["managers"]["changeManager"];
 
@@ -26,7 +26,7 @@ function subscribeToDocumentChanges(changes: HistoryChanges, id: DocumentID, onC
 }
 
 export type HistoryHost = NecessaryServices<
-    "database" | "path" | "UI",
+    "database" | "path" | "UI" | "vault",
     "databaseFileAccess" | "fileHandler" | "storageAccess"
 > & {
     serviceModules: { vaultAccess: FileAccessObsidian };
@@ -34,8 +34,7 @@ export type HistoryHost = NecessaryServices<
 
 /** Bind the dialogue actions to the original file identity and its local database services. */
 export function createDocumentHistoryOperations(host: HistoryHost, file: FilePathWithPrefix, id: DocumentID) {
-    const { services, serviceModules } = host;
-    const { vaultAccess } = serviceModules;
+    const { services } = host;
     return {
         branches: () => readHistoryBranches(services.database.localDatabase, id),
         read: async (rev: string) => {
@@ -45,7 +44,7 @@ export function createDocumentHistoryOperations(host: HistoryHost, file: FilePat
         readMeta: (rev: string) => services.database.localDatabase.getDBEntryMeta(file, { rev }, true),
         onFileChanged: (onChange: () => void) =>
             subscribeToDocumentChanges(services.database.localDatabase.managers.changeManager, id, onChange),
-        saveCopy: (doc: LoadedEntry) => saveHistoryCopy(doc, vaultAccess),
+        saveCopy: (doc: LoadedEntry, chooseName: ChooseCopyName) => saveHistoryCopy(doc, host, chooseName),
         confirm: (message: string) => services.UI.confirm.askYesNoDialog(message, { defaultOption: "No" }),
         applyLeaf: (selection: HistorySelection, confirm: (target: FilePath) => Promise<boolean>) =>
             applyHistoryLeaf(host, file, selection, confirm),

@@ -3259,6 +3259,15 @@ export const allMessages: Readonly<Record<string, Readonly<Record<string, string
     "History branch": {
         def: "History branch",
     },
+    "History.CopyFailed": {
+        def: "Could not save the copy with this filename. Try another name.",
+    },
+    "History.CopyFailedWithClipboard": {
+        def: "Could not save the copy with this filename. Choose ‘Copy to clipboard’, then paste the text into a new note.",
+    },
+    "History.FilenameWithoutExtension": {
+        def: "Filename (${EXTENSION} will be added)",
+    },
     "History.TargetIsFolder": {
         def: "Cannot apply this revision because ${FILE} is a folder.",
     },

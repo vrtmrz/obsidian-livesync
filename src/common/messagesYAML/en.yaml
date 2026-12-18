@@ -427,6 +427,9 @@ However, This should not be enabled if you want to increase your secrecy more.:
 "Current version": "Current version"
 "Conflict version": "Conflict version"
 "Save revision copy": "Save revision copy"
+History.FilenameWithoutExtension: Filename (${EXTENSION} will be added)
+History.CopyFailed: Could not save the copy with this filename. Try another name.
+History.CopyFailedWithClipboard: Could not save the copy with this filename. Choose ‘Copy to clipboard’, then paste the text into a new note.
 "Saved revision to ${FILE}": "Saved revision to ${FILE}"
 "Restore retained content": "Restore retained content"
 "Vault reflection did not complete for revision ${REVISION}.": "Vault reflection did not complete for revision ${REVISION}."

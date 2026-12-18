@@ -54,10 +54,15 @@ it("binds reads, revision copies, confirmation and writes to the selected file",
     };
     const askYesNoDialog = vi.fn(async () => "yes");
     const vaultCreate = vi.fn(async () => true);
+    const isTargetFile = vi.fn(async () => true);
     const fetchEntryMeta = vi.fn(async () => false);
     const fetchEntry = vi.fn(async () => false);
     const host = {
-        services: { database: { localDatabase: db }, UI: { confirm: { askYesNoDialog } } },
+        services: {
+            database: { localDatabase: db },
+            UI: { confirm: { askYesNoDialog } },
+            vault: { isValidPath: () => true, isTargetFile },
+        },
         serviceModules: { databaseFileAccess: { fetchEntry, fetchEntryMeta }, vaultAccess: { vaultCreate } },
     } as unknown as HistoryHost;
     const ops = createDocumentHistoryOperations(host, file, id);
@@ -69,7 +74,8 @@ it("binds reads, revision copies, confirmation and writes to the selected file",
     expect(db.getDBEntry).toHaveBeenCalledWith(file, { rev: revision }, false, false, true);
     expect(await ops.readMeta(revision)).toBe(doc);
     expect(db.getDBEntryMeta).toHaveBeenCalledWith(file, { rev: revision }, true);
-    expect(await ops.saveCopy(doc)).toBe("File.rev-3-content.md");
+    expect(await ops.saveCopy(doc, async (suggestion) => suggestion)).toBe("File.rev-3-conten.md");
+    expect(isTargetFile).toHaveBeenCalledExactlyOnceWith("File.rev-3-conten.md");
     expect(vaultCreate).toHaveBeenCalledOnce();
     await ops.confirm("Apply?");
     expect(askYesNoDialog).toHaveBeenCalledWith("Apply?", { defaultOption: "No" });

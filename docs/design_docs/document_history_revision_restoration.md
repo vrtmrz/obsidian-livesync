@@ -105,9 +105,9 @@ the Vault file. The database revision tree stays intact.
 The active-file command, file picker, Inspector and Vault history open the same
 dialogue. Vault history also supplies the selected revision. The dialogue
 receives operations bound to the document ID and file path. Copy uses the Vault
-writer supplied by the plug-in. History closes after a successful content
-write. If the write fails, the dialogue stays open so the user can check the
-file and retry.
+writer supplied by the plug-in. Restoring content to the original file
+closes History on success. If that write fails, History stays open so the
+user can check the file and retry.
 
 The branch selector appears only for unresolved conflicts. The slider, search
 and diff navigation use the available ancestry of the selected leaf. Diff
@@ -130,11 +130,28 @@ The Settings Inspector and the command palette offer conversion of live
 initial-format file revisions. History operates on current-format revisions.
 
 **Copy to clipboard** copies the complete text of the selected revision even
-when only differences are displayed. **Save revision copy** writes the reconstructed
-bytes directly to the same Vault folder. For example, revision `2-abc` of
-`notes/draft.md` is saved as `notes/draft.rev-2-abc.md`. The copy follows
-ordinary Vault synchronisation under its own identity. On narrow screens,
-the **…** button beside the branch selector opens the revision actions.
+when only differences are displayed. The **…** button beside it opens the
+actions for that revision on both desktop and mobile.
+
+**Save revision copy** prepares the selected bytes before asking for a name.
+The suggested name includes the generation and the first six characters of
+the revision hash. For example, revision `12-abcdef0123456789` of
+`notes/draft.md` puts `draft.rev-12-abcdef` in the input field. History adds
+the original extension and checks the complete Vault path before creating
+`notes/draft.rev-12-abcdef.md`. The folder and extension stay fixed. History
+rejects path separators, the original name, and names reserved for LiveSync
+flag files and logs at the Vault root. It reads the full revision ID.
+
+Choosing **OK** with a blank name cancels the save. Otherwise, History
+checks the completed path against the current sync settings. The platform
+and Obsidian determine which characters a new file can contain. If saving
+fails, the revision stays open. For text, we can choose **Copy to clipboard**
+and paste the content into a new note.
+
+Saving a copy creates a new file and closes Document History. The view that
+opened it stays open. The copy synchronises under its own identity. Cancelling
+the prompt or choosing an existing filename leaves the selected revision on
+screen and the Vault unchanged. Closing History dismisses a pending prompt.
 
 ## Ownership
 
@@ -154,11 +171,13 @@ automatic conflict resolution are outside the scope of this action.
 
 The Obsidian History restoration exercise uses a winner and two competing
 branches in an isolated Vault. It checks exact-revision application and
-provenance, the revision-based export filename and bytes, and external
-resolution of a conflict leaf. Applying a current logical deletion removes
-the Vault file and clears its provenance. For a past deletion, the desktop
-buttons and narrow-screen menu offer recovery of the retained content
-without an action to delete the file.
+provenance, clipboard contents, and external resolution of a conflict leaf.
+It checks cancellation, closing History during input, and returning to Vault
+history after saving. It compares copies saved under the suggested and
+custom names and verifies that a duplicate name leaves the first copy intact.
+Applying a current logical deletion removes the Vault file and clears its
+provenance. For a past deletion, the desktop and mobile menus offer recovery
+of the retained content without an action to delete the file.
 
 The real-Obsidian exercise also restores retained content without an extra
 save, verifies the non-deleted successor, and reopens History at that

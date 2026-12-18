@@ -20,6 +20,10 @@ process.env.E2E_OBSIDIAN_CORE_READY_TIMEOUT_MS ??= "60000";
 process.env.E2E_OBSIDIAN_LOCAL_DB_TIMEOUT_MS ??= "30000";
 
 const notePath = "E2E/document-history-soft-deleted.md";
+function suggestedName(revision: string) {
+    const [generation, hash] = revision.split("-");
+    return `document-history-soft-deleted.rev-${generation}-${hash.slice(0, 6)}.md`;
+}
 const contentMarker = "Recoverable content from the soft-deleted revision";
 const noteContent = [
     "# Document History recovery E2E",
@@ -210,6 +214,46 @@ async function openActiveFileHistory(cliBinary: string, env: NodeJS.ProcessEnv):
     );
 }
 
+async function checkHistoryFooter(page: Page) {
+    const row = page.locator(".livesync-document-history .history-actions");
+    const copy = row.getByRole("button", { name: "Copy to clipboard", exact: true });
+    const more = row.getByRole("button", { name: "More actions for " + notePath });
+    await copy.waitFor();
+    assertEqual(await more.innerText(), "…", "History did not show the text menu button.");
+    assertEqual(await row.getByRole("button").count(), 2, "History should have two footer buttons.");
+    const [left, right, container] = await Promise.all([copy.boundingBox(), more.boundingBox(), row.boundingBox()]);
+    if (!left || !right || !container) throw new Error("Missing History footer.");
+    assertTrue(Math.abs(left.y - right.y) < 1 && left.x + left.width < right.x, "History buttons did not share a row.");
+    assertEqual(right.width, 44, "The History menu button changed width.");
+    assertTrue(left.width >= container.width - right.width - 12, "Copy did not fill the remaining space.");
+}
+
+async function openHistoryActions(page: Page) {
+    await page.getByRole("button", { name: "More actions for " + notePath }).click();
+    const items = page.locator(".menu-item:visible");
+    await items.filter({ hasText: "Save revision copy" }).waitFor();
+    assertEqual(await items.filter({ hasText: /discard|clipboard/i }).count(), 0, "Unexpected History menu item.");
+    return items;
+}
+
+async function openCopyPrompt(page: Page, suggestion: string) {
+    await page.locator(".menu-item:visible").filter({ hasText: "Save revision copy" }).click();
+    const prompt = page.locator(".modal").filter({ hasText: "Save revision copy" });
+    const input = prompt.locator('input[type="text"]');
+    await input.waitFor();
+    assertTrue(await page.locator(".livesync-document-history").isVisible(), "The filename prompt closed History.");
+    await prompt.getByText("Filename (.md will be added)", { exact: true }).waitFor();
+    assertEqual(
+        (await input.inputValue()) + ".md",
+        suggestion,
+        "Only the name before the extension should be editable."
+    );
+    const proposed = prompt.getByText(suggestion, { exact: false });
+    await proposed.waitFor();
+    assertTrue(await proposed.evaluate((el) => el.scrollWidth <= el.clientWidth), "The suggested name was clipped.");
+    return input;
+}
+
 /** Exercise a real divergent tree in the disposable Vault, including its retained deletion. */
 async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSession, screenshotDir: string) {
     const path = JSON.stringify(notePath);
@@ -250,7 +294,9 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
             await run(page);
         });
     await setObsidianMobileTestMode(session.remoteDebuggingPort, true, 15000);
-    const copyName = "document-history-soft-deleted.rev-" + tree.head + ".md";
+    const suggestion = suggestedName(tree.head);
+    const copyStem = "Edited revision copy.v2";
+    const copyName = copyStem + ".md";
     await openActiveFileHistory(cli, session.cliEnv);
     await withHistoryPage(async (page) => {
         const modal = page.locator(".modal").filter({ has: page.getByRole("combobox", { name: "History branch" }) });
@@ -266,24 +312,12 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
                 await content.evaluate((el) => el.scrollWidth <= el.clientWidth),
                 `History overflowed at ${width}px.`
             );
+            await checkHistoryFooter(page);
         }
         await captureStep(page, screenshotDir, "05-selected-conflict-branch");
-        const more = modal.getByRole("button", { name: "More actions for " + notePath });
-        assertEqual(await more.innerText(), "…", "Mobile History did not show the text menu button.");
-        await more.click();
-        const save = page.locator(".menu-item").filter({ hasText: "Save revision copy" });
-        await save.waitFor();
-        assertEqual(
-            await page.locator(".menu-item").filter({ hasText: /discard/i }).count(),
-            0,
-            "Mobile History offered branch discard."
-        );
-        await captureStep(page, screenshotDir, "06-mobile-revision-actions");
-        await save.click();
         await modal.locator('button[title="Older revision"]').click();
         await modal.getByText("(At this revision, the file has been deleted)", { exact: false }).waitFor();
-        await more.click();
-        const items = page.locator(".menu-item");
+        const items = await openHistoryActions(page);
         await items.filter({ hasText: "Restore retained content" }).waitFor();
         assertEqual(
             await items.filter({ hasText: /deletion|apply this revision/i }).count(),
@@ -292,7 +326,19 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
         );
         await captureStep(page, screenshotDir, "07-mobile-historical-deletion");
         await page.keyboard.press("Escape");
-        await modal.locator(".modal-close-button").click();
+        await modal.locator('button[title="Newer revision"]').click();
+        await modal
+            .getByText("(At this revision, the file has been deleted)", { exact: false })
+            .waitFor({ state: "hidden" });
+        const actions = await openHistoryActions(page);
+        assertEqual(await actions.count(), 2, "Unexpected actions for a live revision.");
+        await captureStep(page, screenshotDir, "06-mobile-revision-actions");
+        const input = await openCopyPrompt(page, suggestion);
+        await captureStep(page, screenshotDir, "06a-mobile-filename");
+        await input.fill(copyStem);
+        await input.press("Enter");
+        await input.waitFor({ state: "hidden" });
+        await modal.waitFor({ state: "hidden", timeout: 5000 });
     });
     await setObsidianMobileTestMode(session.remoteDebuggingPort, false, 15000);
     const copyPath = "E2E/" + copyName;
@@ -302,24 +348,99 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
     await withHistoryPage(async (page) => {
         const selector = page.getByRole("combobox", { name: "History branch" });
         const modal = page.locator(".modal").filter({ has: selector });
+        await modal.getByText(contentMarker, { exact: false }).waitFor();
+        const recovery = page.getByText("Choose ‘Copy to clipboard’, then paste the text into a new note.", {
+            exact: false,
+        });
+        await openHistoryActions(page);
+        const blank = await openCopyPrompt(page, suggestedName(tree.winner));
+        await blank.fill("");
+        await page.getByRole("button", { name: "OK", exact: true }).click();
+        await blank.waitFor({ state: "hidden" });
+        await modal.locator("button.history-copy:enabled").waitFor();
+        assertEqual(await selector.inputValue(), tree.winner, "An empty name changed the selected revision.");
+        assertEqual(await recovery.count(), 0, "An empty name showed a failure notice.");
+
+        // The winner has different bytes. Saving it under the mobile copy's name must leave that copy intact.
+        await openHistoryActions(page);
+        const duplicate = await openCopyPrompt(page, suggestedName(tree.winner));
+        await duplicate.fill(copyStem);
+        await duplicate.press("Enter");
+        await duplicate.waitFor({ state: "hidden" });
+        await recovery.first().waitFor();
+        assertTrue(await modal.isVisible(), "A failed save closed History.");
         await selector.selectOption(tree.head);
         await modal.getByText("History conflict content", { exact: true }).waitFor();
+        await checkHistoryFooter(page);
+        await captureStep(page, screenshotDir, "06b-desktop-revision");
+
+        // Change the filter while the prompt is open. The final name must be checked on OK.
+        await recovery.first().waitFor({ state: "hidden" });
+        await openHistoryActions(page);
+        const excluded = await openCopyPrompt(page, suggestion);
+        await excluded.fill("Excluded copy");
+        await evaluate<boolean>(`
+            core.services.setting.currentSettings().syncIgnoreRegEx = "^E2E/Excluded copy[.]md$";
+            return JSON.stringify(true);
+        `);
+        await page.getByRole("button", { name: "OK", exact: true }).click();
+        await excluded.waitFor({ state: "hidden" });
+        await recovery.first().waitFor();
+        assertEqual(await selector.inputValue(), tree.head, "A rejected name changed the selected revision.");
         assertEqual(
-            await modal.getByRole("button", { name: "Restore this content" }).count(),
+            await evaluate<boolean>(`return JSON.stringify(await app.vault.adapter.exists("E2E/Excluded copy.md"));`),
+            false,
+            "History created a copy excluded by the sync settings."
+        );
+        await captureStep(page, screenshotDir, "06e-excluded-copy", true);
+        await modal.getByRole("button", { name: "Copy to clipboard" }).click();
+        await page.waitForFunction(async () => (await navigator.clipboard.readText()) === "History conflict content");
+        const items = await openHistoryActions(page);
+        assertEqual(
+            await items.filter({ hasText: "Restore this content" }).count(),
             0,
             "Historical restore must be hidden for a live, non-deleted conflict."
         );
-        await modal.getByRole("button", { name: "Apply this revision to Vault" }).click();
+        await captureStep(page, screenshotDir, "06c-desktop-revision-actions");
+        const input = await openCopyPrompt(page, suggestion);
+        await captureStep(page, screenshotDir, "06d-desktop-filename");
+        await input.press("Escape");
+        await input.waitFor({ state: "hidden" });
+        assertEqual(await selector.inputValue(), tree.head, "Escape changed the selected revision.");
+        await openHistoryActions(page);
+        const cancelled = await openCopyPrompt(page, suggestion);
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
+        await cancelled.waitFor({ state: "hidden" });
+        assertEqual(await selector.inputValue(), tree.head, "Cancel changed the selected revision.");
+        assertEqual(
+            await evaluate<boolean>(
+                `return JSON.stringify(await app.vault.adapter.exists("E2E/"+${JSON.stringify(suggestion)}));`
+            ),
+            false,
+            "Dismissing the prompt created a copy."
+        );
+        await openHistoryActions(page);
+        const defaultName = await openCopyPrompt(page, suggestion);
+        await page.getByRole("button", { name: "OK", exact: true }).click();
+        await defaultName.waitFor({ state: "hidden" });
+        await modal.waitFor({ state: "hidden", timeout: 5000 });
+        await openActiveFileHistory(cli, session.cliEnv);
+        await selector.selectOption(tree.head);
+        await modal.getByText("History conflict content", { exact: true }).waitFor();
+        const reopened = await openHistoryActions(page);
+        await reopened.filter({ hasText: "Apply this revision to Vault" }).click();
         await page.getByRole("button", { name: "Yes", exact: true }).click();
         await modal.waitFor({ state: "hidden" });
     });
     const applied = await evaluate<{ text: string; copy: string; provenance: boolean; winner: string }>(`
         const copy=await app.vault.adapter.read("E2E/"+${JSON.stringify(copyName)});
+        const originalNameCopy=await app.vault.adapter.read("E2E/"+${JSON.stringify(suggestion)});
+        if(copy!==originalNameCopy) throw new Error("Default and edited filenames produced different content");
         const record=await core.services.keyValueDB.openSimpleStore("file-reflection-provenance-v1").get(path);
         const provenance=record?.revision===${JSON.stringify(tree.head)};
         return JSON.stringify({text:await app.vault.adapter.read(path),copy,provenance,winner:(await db.getRaw(id))._rev});
     `);
-    assertEqual(applied.copy, "History conflict content", "Exported the wrong revision.");
+    assertEqual(applied.copy, "History conflict content", "The revision copy was incorrect or overwritten.");
     assertEqual(applied.text, applied.copy, "Live selection and exported content diverged.");
     assertEqual(applied.provenance, true, "Live conflict provenance was not recorded.");
     assertEqual(applied.winner, tree.winner, "Applying a live conflict created an unexpected revision.");
@@ -327,7 +448,9 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
     await openActiveFileHistory(cli, session.cliEnv);
     await withHistoryPage(async (page) => {
         await page.getByRole("combobox", { name: "History branch" }).selectOption(tree.extra);
-        await page.getByRole("button", { name: "Apply logical deletion to Vault" }).click();
+        await page.getByText("(At this revision, the file has been deleted)", { exact: false }).waitFor();
+        const items = await openHistoryActions(page);
+        await items.filter({ hasText: "Apply logical deletion to Vault" }).click();
         await page.getByRole("button", { name: "Yes", exact: true }).click();
         await page.getByRole("combobox", { name: "History branch" }).waitFor({ state: "hidden" });
     });
@@ -353,7 +476,6 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
         const selector = page.getByRole("combobox", { name: "History branch" });
         const modal = page.locator(".modal").filter({ has: selector });
         await selector.selectOption(tree.extra);
-        assertEqual(await modal.getByRole("button", { name: /discard/i }).count(), 0, "History offered branch discard.");
         // A dialogue left open must still receive the weakly registered database notification.
         const cdp = await page.context().newCDPSession(page);
         try {
@@ -394,19 +516,30 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
         await selector.selectOption(tree.head);
         await modal.getByText("History conflict content", { exact: true }).waitFor();
         await modal.locator('button[title="Older revision"]').click();
-        const restore = modal.getByRole("button", { name: "Restore retained content" });
+        await modal.getByText("(At this revision, the file has been deleted)", { exact: false }).waitFor();
+        const items = await openHistoryActions(page);
+        const restore = items.filter({ hasText: "Restore retained content" });
         await restore.waitFor();
-        assertTrue(await restore.isEnabled(), "The historical deletion lost its retained content.");
         assertEqual(
-            await modal.getByRole("button", { name: /deletion|apply this revision/i }).count(),
+            await restore.evaluate((item) => item.classList.contains("is-disabled")),
+            false,
+            "The historical deletion lost its retained content."
+        );
+        assertEqual(
+            await items.filter({ hasText: /deletion|apply this revision/i }).count(),
             0,
             "History offered to apply a historical deletion."
         );
         await captureStep(page, screenshotDir, "08-historical-deletion");
-        await page.keyboard.press("Escape");
+        const pending = await openCopyPrompt(page, suggestedName(tree.deletion));
+        await pending.fill("Cancelled copy");
+        // Simulate the host closing History while the filename prompt owns focus.
+        await modal.locator(".modal-close-button").evaluate((button: HTMLElement) => button.click());
+        await pending.waitFor({ state: "hidden", timeout: 5000 });
         await modal.waitFor({ state: "hidden" });
     });
     const previewed = await evaluate<{ winner: string; text: string; provenance: string; conflicts: string[] }>(`
+        if(await app.vault.adapter.exists("E2E/Cancelled copy.md")) throw new Error("Closing History saved a copy");
         await core.services.fileProcessing.commitPendingFileEvents();
         const doc=await db.getRaw(id,{conflicts:true});
         const store=core.services.keyValueDB.openSimpleStore("file-reflection-provenance-v1");
@@ -475,9 +608,8 @@ async function exerciseConflictHistory(cli: string, session: ObsidianLiveSyncSes
                 await modal.locator('input[type="range"]').press("Home");
             }
             await modal.getByText(retained ? "History conflict content" : contentMarker, { exact: false }).waitFor();
-            await modal
-                .getByRole("button", { name: retained ? "Restore retained content" : "Restore this content" })
-                .click();
+            const items = await openHistoryActions(page);
+            await items.filter({ hasText: retained ? "Restore retained content" : "Restore this content" }).click();
             await modal.waitFor({ state: "hidden", timeout: 10000 });
         });
     };
@@ -542,7 +674,7 @@ async function waitForHistoryEdit(cli: string, env: NodeJS.ProcessEnv, expected:
     );
 }
 
-async function captureStep(page: Page, screenshotDir: string, step: string): Promise<string> {
+async function captureStep(page: Page, screenshotDir: string, step: string, showNotices = false): Promise<string> {
     await mkdir(screenshotDir, { recursive: true });
     const path = join(screenshotDir, `${step}.png`);
     await page.screenshot({
@@ -550,7 +682,7 @@ async function captureStep(page: Page, screenshotDir: string, step: string): Pro
         fullPage: true,
         animations: "disabled",
         // Keep startup notices out of the capture without dismissing them in the running Vault.
-        style: ".notice-container { visibility: hidden !important; }",
+        style: showNotices ? undefined : ".notice-container { visibility: hidden !important; }",
     });
     console.log(`Screenshot: ${path}`);
     return path;
@@ -644,14 +776,12 @@ async function main(): Promise<void> {
                 timeout: 10000,
             });
             await modal.getByText(contentMarker, { exact: false }).waitFor({ state: "visible", timeout: 10000 });
-            const restoreButton = modal.getByRole("button", {
-                name: "Restore retained content",
-                exact: true,
-            });
-            await restoreButton.waitFor({ state: "visible", timeout: 10000 });
+            await checkHistoryFooter(page);
             screenshotPaths.push(await captureStep(page, screenshotDir, "02-readable-deleted-revision"));
-
-            await restoreButton.click();
+            const items = await openHistoryActions(page);
+            await items.filter({ hasText: "Apply logical deletion to Vault" }).waitFor();
+            screenshotPaths.push(await captureStep(page, screenshotDir, "02a-current-deletion-actions"));
+            await items.filter({ hasText: "Restore retained content" }).click();
             await modal.waitFor({ state: "hidden", timeout: 10000 });
             return screenshotPaths;
         });
@@ -717,7 +847,13 @@ async function main(): Promise<void> {
                 "Rev 2/3",
                 "Vault history did not open the selected revision."
             );
-            await page.keyboard.press("Escape");
+            await openHistoryActions(page);
+            const input = await openCopyPrompt(page, suggestedName(deletion.revision));
+            await input.fill("Vault history copy");
+            await input.press("Enter");
+            await modal.waitFor({ state: "hidden", timeout: 5000 });
+            assertTrue(await page.locator(".globalhistory").isVisible(), "Saving a copy closed Vault history.");
+            screenshots.push(await captureStep(page, screenshotDir, "04a-vault-history-after-copy"));
         });
 
         const branchHistory = await exerciseConflictHistory(cli.binary, session, screenshotDir);

@@ -22,6 +22,13 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 - **Moving or deleting a note preserves concurrent edits from other devices.**
     - If an edit has reached the local database but has yet to appear in the Vault, it remains available for conflict resolution. If the plug-in cannot confirm which version was in the Vault, it keeps the database copy.
 
+### Improved
+
+- We can now save a separate copy of a revision from Document History.
+    - Open **…** beside **Copy to clipboard** and choose **Save revision copy**.
+        - The suggested filename includes a short revision ID, as in `draft.rev-12-abcdef.md`. We can edit the name. The folder and extension stay the same.
+        - If our sync settings exclude the new name, we can use **Copy to clipboard** to recover the text in a new note.
+
 ## 1.0.56
 
 14th December, 2026

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("@vrtmrz/obsidian-plugin-kit", () => ({ promptText: vi.fn() }));
+
 vi.mock("@/deps.ts", () => ({
     Modal: class Modal {},
     TFile: class TFile {},

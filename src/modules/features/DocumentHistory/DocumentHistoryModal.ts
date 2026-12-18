@@ -1,4 +1,5 @@
 import { Modal, App, Menu, DIFF_DELETE, DIFF_INSERT, diff_match_patch } from "@/deps.ts";
+import { promptText } from "@vrtmrz/obsidian-plugin-kit";
 import { isValidPath } from "@/common/utils.ts";
 import { deletedRevisionNotice, isImage, readDocument, renderHistoryPreview } from "./documentHistoryPreview";
 import {
@@ -50,9 +51,8 @@ export class DocumentHistoryModal extends Modal {
     private hasNewData = false;
     private stopWatching?: () => void;
     private copyButton!: HTMLButtonElement;
-    private saveButton!: HTMLButtonElement;
-    private applyButton!: HTMLButtonElement;
-    private recoverButton!: HTMLButtonElement;
+    private moreButton!: HTMLButtonElement;
+    private copyPrompt?: AbortController;
     private actionsMenu?: Menu;
     currentDoc?: LoadedEntry;
     currentText = "";
@@ -162,6 +162,8 @@ export class DocumentHistoryModal extends Modal {
 
     private invalidateSelection() {
         ++this.viewRequest;
+        this.actionsMenu?.hide();
+        this.copyPrompt?.abort();
         this.selected = undefined;
         this.currentDoc = undefined;
         this.currentText = "";
@@ -446,13 +448,6 @@ export class DocumentHistoryModal extends Modal {
             if (branch) void this.selectBranch(branch);
         });
 
-        const more = branchRow.createEl("button", {
-            cls: "history-more-actions",
-            text: "…",
-            attr: { "aria-label": $msg("More actions for ${FILE}", { FILE: this.file }), "aria-haspopup": "menu" },
-        });
-        more.addEventListener("click", () => this.showActionsMenu(more));
-
         this.renderSearchRow(contentEl);
         this.renderRevisionNavigation(contentEl);
         this.renderDiffOptions(contentEl);
@@ -465,15 +460,16 @@ export class DocumentHistoryModal extends Modal {
         div.addClass("op-scrollable");
         div.addClass("op-pre");
         const buttons = contentEl.createDiv({ cls: "history-actions" });
-        this.copyButton = this.addAction(buttons, "Copy to clipboard", async () => {
-            await compatGlobal.navigator.clipboard.writeText(this.currentText);
-            Logger("Old content copied to clipboard", LOG_LEVEL_NOTICE);
+        this.copyButton = buttons.createEl("button", { cls: "history-copy", text: "Copy to clipboard" });
+        this.copyButton.addEventListener("click", () => {
+            fireAndForget(() => this.runSelectedAction(() => this.copyText()));
         });
-        this.saveButton = this.addAction(buttons, $msg("Save revision copy"), () => this.saveCopy());
-        this.applyButton = this.addAction(buttons, $msg("Apply this revision to Vault"), () =>
-            this.applySelectedLeaf()
-        );
-        this.recoverButton = this.addAction(buttons, $msg("Restore this content"), () => this.restoreContent());
+        this.moreButton = buttons.createEl("button", {
+            cls: "history-more-actions",
+            text: "…",
+            attr: { "aria-label": $msg("More actions for ${FILE}", { FILE: this.file }), "aria-haspopup": "menu" },
+        });
+        this.moreButton.addEventListener("click", () => this.showActionsMenu());
         this.updateActions();
         this.stopWatching = this.history.onFileChanged(() => this.markHistoryChanged());
         fireAndForget(() => this.loadFile(this.initialRev));
@@ -618,33 +614,41 @@ export class DocumentHistoryModal extends Modal {
         this.diffNavIndicator.addClass("diff-nav-indicator");
     }
 
-    private showActionsMenu(trigger: HTMLButtonElement) {
+    private showActionsMenu() {
+        const selected = this.selected;
+        if (!selected || this.acting) return;
         this.actionsMenu?.hide();
         const menu = new Menu();
         this.actionsMenu = menu;
-        for (const button of [this.copyButton, this.saveButton, this.applyButton, this.recoverButton]) {
-            if (button.hidden) continue;
+        const add = (title: string, disabled: boolean, action: () => Promise<void>) => {
             menu.addItem((item) => {
-                item.setTitle(button.textContent ?? "")
-                    .setDisabled(button.disabled)
-                    .onClick(() => button.click());
+                item.setTitle(title)
+                    .setDisabled(disabled)
+                    .onClick(() => {
+                        if (this.selected === selected) fireAndForget(() => this.runSelectedAction(action));
+                    });
             });
+        };
+        const doc = this.currentDoc;
+        const head = this.branches.some((branch) => branch.head === selected.revision);
+        add($msg("Save revision copy"), !doc || !!splitDocumentPath(parseDocumentPath(doc.path)).prefix, () =>
+            this.saveCopy()
+        );
+        if (head) {
+            const label = selected.deleted
+                ? $msg("Apply logical deletion to Vault")
+                : $msg("Apply this revision to Vault");
+            add(label, !selected.deleted && !doc, () => this.applySelectedLeaf());
+        }
+        if (!head || selected.deleted) {
+            const label = selected.deleted ? $msg("Restore retained content") : $msg("Restore this content");
+            add(label, !doc, () => this.restoreContent());
         }
         menu.onHide(() => {
-            if (this.actionsMenu !== menu) return;
-            this.actionsMenu = undefined;
+            if (this.actionsMenu === menu) this.actionsMenu = undefined;
         });
-        const { right, bottom } = trigger.getBoundingClientRect();
-        menu.showAtPosition({ x: right, y: bottom }, trigger.ownerDocument);
-    }
-
-    private addAction(container: HTMLElement, text: string, action: () => Promise<void>) {
-        const button = container.createEl("button", { text });
-        button.addEventListener("click", () => {
-            if (button.hidden || button.disabled) return;
-            fireAndForget(() => this.runSelectedAction(action));
-        });
-        return button;
+        const { right, bottom } = this.moreButton.getBoundingClientRect();
+        menu.showAtPosition({ x: right, y: bottom, left: true }, this.moreButton.ownerDocument);
     }
 
     private async runSelectedAction(action: () => Promise<void>) {
@@ -664,28 +668,47 @@ export class DocumentHistoryModal extends Modal {
     }
 
     private updateActions() {
-        if (!this.recoverButton) return;
-        const selected = this.selected;
-        const hasBody = !!this.currentDoc;
-        const head = selected && this.branches.some((branch) => branch.head === selected.revision);
-        this.copyButton.disabled = this.acting || !hasBody || isImage(this.file);
-        this.saveButton.disabled =
-            this.acting || !this.currentDoc || !!splitDocumentPath(parseDocumentPath(this.currentDoc.path)).prefix;
-        this.applyButton.hidden = !head;
-        this.applyButton.disabled = this.acting || !selected || (!selected.deleted && !hasBody);
-        this.applyButton.setText(
-            selected?.deleted ? $msg("Apply logical deletion to Vault") : $msg("Apply this revision to Vault")
-        );
-        this.recoverButton.hidden = !selected || (!!head && !selected.deleted);
-        this.recoverButton.disabled = this.acting || !hasBody;
-        this.recoverButton.setText(selected?.deleted ? $msg("Restore retained content") : $msg("Restore this content"));
+        if (!this.moreButton) return;
+        this.copyButton.disabled = this.acting || !this.currentDoc || isImage(this.file);
+        this.moreButton.disabled = this.acting || !this.selected;
+    }
+
+    private async copyText() {
+        await compatGlobal.navigator.clipboard.writeText(this.currentText);
+        Logger("Old content copied to clipboard", LOG_LEVEL_NOTICE);
     }
 
     private async saveCopy() {
         const doc = this.currentDoc;
         if (!doc?._rev) return;
-        const path = await this.history.saveCopy(doc);
-        Logger($msg("Saved revision to ${FILE}", { FILE: path }), LOG_LEVEL_NOTICE);
+        const controller = new AbortController();
+        this.copyPrompt = controller;
+        try {
+            const path = await this.history.saveCopy(doc, (suggestedBase, extension) =>
+                promptText(
+                    this.app,
+                    {
+                        title: $msg("Save revision copy"),
+                        label: extension
+                            ? $msg("History.FilenameWithoutExtension", { EXTENSION: extension })
+                            : $msg("Filename"),
+                        description: suggestedBase + extension,
+                        initialValue: suggestedBase,
+                        selectInitialValue: true,
+                    },
+                    { signal: controller.signal }
+                )
+            );
+            if (!path) return;
+            Logger($msg("Saved revision to ${FILE}", { FILE: path }), LOG_LEVEL_NOTICE);
+            this.close();
+        } catch (error) {
+            const message = isImage(this.file) ? $msg("History.CopyFailed") : $msg("History.CopyFailedWithClipboard");
+            Logger(message, LOG_LEVEL_NOTICE);
+            Logger(error, LOG_LEVEL_VERBOSE);
+        } finally {
+            this.copyPrompt = undefined;
+        }
     }
 
     private async applySelectedLeaf() {
@@ -789,7 +812,6 @@ export class DocumentHistoryModal extends Modal {
     override onClose() {
         const { contentEl } = this;
         ++this.treeRequest;
-        this.actionsMenu?.hide();
         this.stopWatching?.();
         this.stopWatching = undefined;
         this.invalidateSelection();
