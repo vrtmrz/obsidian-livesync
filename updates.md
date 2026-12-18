@@ -12,6 +12,10 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+## 1.0.57
+
+18th December, 2026
+
 ### Fixed
 
 - **Restoring content from Document History now works like editing the file in the Vault.**
