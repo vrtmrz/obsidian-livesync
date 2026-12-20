@@ -112,7 +112,9 @@ const IMPORTED_SUFFIX = ".imported";
 // Written in the transaction that imports the JSON file, so an import interrupted before the file was renamed is
 // finished by renaming it, without copying its values over newer ones.
 const IMPORT_RECEIPT_KEY = "node-kv-json-import-receipt";
-export const NODE_KV_SQLITE_FILE = /^keyvalue-db\.sqlite(-wal|-shm)?$/;
+// The files which hold a scope's key-value state: the SQLite database, and a JSON file which has not been imported
+// because that scope has not been opened since.
+export const NODE_KV_STATE_FILE = /^keyvalue-db\.(sqlite(-wal|-shm)?|json)$/;
 
 // The replication result queue (one row per queue item, or the single entry which held the whole queue before)
 // belongs to the database being replaced until its replacement succeeds.

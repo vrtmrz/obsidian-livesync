@@ -64,7 +64,7 @@ not from an error name, message, or cause inspection.
 |---|---|
 | Identify the failed content read | Authoritative retrieval and scanner results; carry the failed operation's `resources[]` and original error to the reflection owner |
 | Retain and deduplicate targets; execute recovery | [ReplicateResultProcessor](../../src/serviceModules/replication/ReplicateResultProcessor.ts), including its current document queue |
-| Persist unresolved work | The same processor's `replicationResultProcessorSnapshot` |
+| Persist unresolved work | The same processor's `replicationResultProcessorSnapshot`, or its [queue rows](cli_database_continuity.md#key-value-storage-and-the-replication-result-queue) in the CLI |
 | Decide when to retry | Recovery of every resource recorded for the target, followed by the existing guarded admission and saved allowance |
 | Apply current content safely | Existing [reflection paths](file_write_and_reflection_paths.md), locking, and [provenance and conflict policy](../specs_conflict_resolution.md) |
 | Present unresolved targets | Existing `onScanningStartupIssues`, actionable notice, dialogue, and Hatch inspection controls |

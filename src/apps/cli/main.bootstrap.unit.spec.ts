@@ -207,6 +207,36 @@ describe("CLI database preparation", () => {
         expect(retainedAfterFailure).toEqual(oldSnapshot);
     });
 
+    it("keeps another Vault scope's unconverted key-value file until the database replacement succeeds", async () => {
+        const oldSnapshot = { queued: [{ _id: "old", _rev: "1-old" }], processing: [] };
+        const otherScopeFiles = async (failReset: boolean) => {
+            let otherScope = "";
+            await start(
+                "fetch",
+                async (_options, { core }) => {
+                    const scopes = join(directory, ".livesync", "runtime", "scopes");
+                    const [database] = await readdir(scopes);
+                    otherScope = join(scopes, database, "other-scope");
+                    await mkdir(otherScope, { recursive: true });
+                    await writeFile(
+                        join(otherScope, "keyvalue-db.json"),
+                        JSON.stringify({ replicationResultProcessorSnapshot: oldSnapshot })
+                    );
+                    await writeFile(join(otherScope, "other-state.json"), "{}");
+                    if (failReset) core.services.databaseEvents.onResetDatabase.addHandler(async () => false);
+                    await core.services.database.resetDatabase().catch(() => false);
+                    return false;
+                },
+                1,
+                true
+            );
+            return await readdir(otherScope);
+        };
+
+        expect(await otherScopeFiles(true)).toEqual(["keyvalue-db.json"]);
+        expect(await otherScopeFiles(false)).toEqual([]);
+    });
+
     it("neither replays nor rewrites the stored result queue for a read command after an interrupted fetch", async () => {
         const snapshotKey = "replicationResultProcessorSnapshot";
         const oldSnapshot = { queued: [{ _id: "old", _rev: "1-old" }], processing: [] };

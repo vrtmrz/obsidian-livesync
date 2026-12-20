@@ -26,7 +26,7 @@ import { getVaultSyncMode } from "@/apps/cli/commands/vaultSyncModes";
 import type { OfflineDeletionLimitReport } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/offlineScanner";
 import { LOG_LEVEL_NOTICE } from "@vrtmrz/livesync-commonlib/compat/common/logger";
 import { HeadlessAPIService } from "@vrtmrz/livesync-commonlib/compat/services/implements/headless/HeadlessAPIService";
-import { NODE_KV_SQLITE_FILE, NodeKeyValueDBService } from "./NodeKeyValueDBService";
+import { NODE_KV_STATE_FILE, NodeKeyValueDBService } from "./NodeKeyValueDBService";
 import { createNodeLocalStorage } from "./NodeLocalStorage";
 import { isStorageCaseInsensitive } from "./storageCaseSensitivity";
 import { DatabaseService } from "@vrtmrz/livesync-commonlib/compat/services/base/DatabaseService";
@@ -212,11 +212,11 @@ export class NodeServiceHub<T extends NodeServiceContext> extends InjectableServ
         const test = new InjectableTestService(context);
         const databaseEvents = new InjectableDatabaseEventService(context);
         // The runtime state of every Vault scope of the selected database goes when its reset starts, except the
-        // key-value databases: each holds a replication result queue, which belongs to the old database until its
-        // replacement has succeeded.
+        // key-value state: each scope's database, or its JSON file which has not been imported yet, holds a
+        // replication result queue, which belongs to the old database until its replacement has succeeded.
         databaseEvents.onResetDatabase.addHandler(async () => {
             removeRuntimeDatabaseState(runtimeDatabaseDirectory(basePath, vault.getVaultName()), (scope) =>
-                fs.readdirSync(scope).filter((name) => !NODE_KV_SQLITE_FILE.test(name))
+                fs.readdirSync(scope).filter((name) => !NODE_KV_STATE_FILE.test(name))
             );
             return true;
         });
