@@ -1,4 +1,4 @@
-import { type App } from "@/deps";
+import type { App, TFile } from "@/deps";
 import type { FilePath } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import {
     FileAccessBase,
@@ -11,9 +11,21 @@ import { ObsidianFileSystemAdapter } from "./FileSystemAdapters/ObsidianFileSyst
  * Uses ObsidianFileSystemAdapter for platform-specific operations
  */
 export class FileAccessObsidian extends FileAccessBase<ObsidianFileSystemAdapter> {
+    // On iOS, DataAdapter.read strips the leading UTF-8 BOM. LiveSync preserves it as part of
+    // the file content so that rescanning an unchanged file does not create a conflict.
+    private readonly shouldReadTextAsBinary: boolean;
+
     constructor(app: App, dependencies: FileAccessBaseDependencies) {
         const adapter = new ObsidianFileSystemAdapter(app);
         super(adapter, dependencies);
+        this.shouldReadTextAsBinary = this.APIService.getPlatform() === "ios";
+    }
+
+    protected override async readTextContent(file: TFile): Promise<string | Blob> {
+        if (!this.shouldReadTextAsBinary) return super.readTextContent(file);
+
+        const bytes = await this.adapter.vault.readBinary(file);
+        return new Blob([bytes], { type: "text/plain" });
     }
 
     /**
