@@ -62,6 +62,15 @@ on that device. This checks older keys outside the usual one-hour overlap.
 Both actions keep transfer history. Check the affected file contents and
 history on the receiving device before replacing any local copy.
 
+## Object Storage drops characters from a note
+
+Earlier versions could read `\frac` as `rac` at a Chunk boundary. A message such as `Writing prevented` means the size check stopped that write to the Vault. The local database may already contain the shortened text. Updating the plug-in or rescanning Journals alone can leave that copy in place.
+
+1. Pause synchronisation and back up the affected Vaults, including any unsynchronised edits. Keep a separate copy of the original note and, where possible, the bucket.
+2. Update all participating clients to a version with the [#1439 fix](https://github.com/vrtmrz/obsidian-livesync/issues/1439). Confirm that the remote history is the intended recovery source. If unsure, try a Fetch into a separate empty Vault first and compare the result with the original.
+3. On the affected device, [reset synchronisation with Fetch](recovery.md#reset-synchronisation-on-this-device). Fetch replaces the local database. Overwriting the server from the affected device could discard the recovery source.
+4. Compare the recovered text and any conflicts with the backup before resuming synchronisation. If the text still differs, keep the backups and synchronisation paused. Some older records have two possible readings and the receiving device may lack the original Chunk key.
+
 ## Object Storage stops at a Journal receive failure
 
 The receiver stops when a Journal cannot be processed or its records cannot be

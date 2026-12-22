@@ -12,6 +12,11 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Fixed
+
+- Object Storage sync now preserves a literal `\f` at the start of a Chunk, for example in the LaTeX command `\frac`. ([#1439](https://github.com/vrtmrz/obsidian-livesync/issues/1439))
+    - Updating does not repair Chunks already stored incorrectly on a device. If a note was affected, please back up all copies and follow the [Fetch recovery steps](docs/troubleshooting.md#object-storage-drops-characters-from-a-note). Some older records remain ambiguous when Chunk IDs cannot be verified.
+
 ## 1.0.57
 
 18th December, 2026
