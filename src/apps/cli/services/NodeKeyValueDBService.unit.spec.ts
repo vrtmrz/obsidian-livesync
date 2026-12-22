@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSqliteFileValueStore } from "@vrtmrz/value-store/node-sqlite";
 import { fs, os, path } from "@vrtmrz/livesync-commonlib/node";
 import { createServiceContext } from "@vrtmrz/livesync-commonlib/compat/services/base/ServiceBase";
 import type { NodeKeyValueDBDependencies } from "./NodeKeyValueDBService";
@@ -249,6 +250,67 @@ describe("NodeKeyValueDBService persistence", () => {
 
         expect(await second.service.kvDB.get("plain")).toBe("current");
         expect(fs.existsSync(filePath)).toBe(true);
+    });
+
+    it.each(["del", "clear"])("keeps an ignored JSON file out after %s empties SQLite", async (operation) => {
+        const filePath = path.join(directory, "keyvalue-db.json");
+        const first = compose(filePath);
+        await first.handlers.load();
+        await first.service.kvDB.set("plain", "current");
+        await first.handlers.appUnload();
+        const stale = JSON.stringify({ plain: "old" });
+        fs.writeFileSync(filePath, stale);
+
+        const second = compose(filePath);
+        expect(await second.handlers.load()).toBe(true);
+        expect(await second.service.kvDB.get("plain")).toBe("current");
+        if (operation === "del") {
+            await second.service.kvDB.del("plain");
+        } else {
+            await second.service.kvDB.clear();
+        }
+        expect(await second.service.kvDB.keys()).toEqual([]);
+        await second.handlers.appUnload();
+
+        const reopened = compose(filePath);
+        expect(await reopened.handlers.load()).toBe(true);
+        expect(await reopened.service.kvDB.get("plain")).toBeUndefined();
+        expect(fs.readFileSync(filePath, "utf8")).toBe(stale);
+    });
+
+    it("remembers a skipped import for an existing SQLite database without a receipt", async () => {
+        const filePath = path.join(directory, "keyvalue-db.json");
+        const existing = createSqliteFileValueStore({
+            filePath: path.join(directory, "keyvalue-db.sqlite"),
+            namespace: "keyvalue-db",
+            prefix: "",
+        });
+        await existing.setValue("plain", JSON.stringify("current"));
+        await existing.dispose();
+        fs.writeFileSync(filePath, JSON.stringify({ plain: "old" }));
+
+        const first = compose(filePath);
+        expect(await first.handlers.load()).toBe(true);
+        expect(await first.service.kvDB.get("plain")).toBe("current");
+        await first.service.kvDB.del("plain");
+        await first.handlers.appUnload();
+
+        const reopened = compose(filePath);
+        expect(await reopened.handlers.load()).toBe(true);
+        expect(await reopened.service.kvDB.get("plain")).toBeUndefined();
+    });
+
+    it("counts only visible keys when listing a page after JSON import", async () => {
+        const filePath = path.join(directory, "keyvalue-db.json");
+        fs.writeFileSync(filePath, JSON.stringify({ z: 1, zz: 2 }));
+        const { service, handlers } = compose(filePath);
+        expect(await handlers.load()).toBe(true);
+        const db = service.kvDB;
+        expect(await db.keys()).toEqual(["z", "zz"]);
+        expect(await db.keys(undefined, 1)).toEqual(["z"]);
+        expect(await db.keys(undefined, 0)).toEqual([]);
+        expect(await db.keys({ lower: "z" } as IDBKeyRange, 1)).toEqual(["z"]);
+        expect(await db.keys("node-kv-json-import-receipt")).toEqual([]);
     });
 
     it("applies operations in call order, and stores undefined as a deletion", async () => {

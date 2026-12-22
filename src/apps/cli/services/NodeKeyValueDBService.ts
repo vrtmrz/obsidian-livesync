@@ -112,15 +112,11 @@ const IMPORTED_SUFFIX = ".imported";
 // Written in the transaction that imports the JSON file, so an import interrupted before the file was renamed is
 // finished by renaming it, without copying its values over newer ones.
 const IMPORT_RECEIPT_KEY = "node-kv-json-import-receipt";
+// Distinct from a SHA-256 receipt. An empty SQLite store may have been emptied deliberately.
+const INITIALISED_WITHOUT_IMPORT = "no-import";
 // The files which hold a scope's key-value state: the SQLite database, and a JSON file which has not been imported
 // because that scope has not been opened since.
 export const NODE_KV_STATE_FILE = /^keyvalue-db\.(sqlite(-wal|-shm)?|json)$/;
-
-// The replication result queue (one row per queue item, or the single entry which held the whole queue before)
-// belongs to the database being replaced until its replacement succeeds.
-function isKeptThroughReset(key: string): boolean {
-    return key === IMPORT_RECEIPT_KEY || isReplicationResultQueueKey(key);
-}
 
 function sha256Hex(value: string): string {
     const hash = new Sha256();
@@ -174,26 +170,33 @@ class NodeSqliteKeyValueDatabase implements KeyValueDatabase {
     // store's operations; the next open checks the receipt again.
     private async importLegacyJson(): Promise<void> {
         const contents = readOptionalFile(this.jsonPath);
-        if (contents === undefined) return;
-        const receipt = sha256Hex(contents);
         const imported = await this.store.getValue(IMPORT_RECEIPT_KEY);
-        if (imported !== receipt) {
-            // A JSON file beside a database which already holds entries, or which imported a different file, has
-            // unknown ownership (an older version may have run since). It is neither imported over newer state nor
-            // removed.
-            if (imported !== null || (await this.store.listKeys({ limit: 1 })).length > 0) return;
-            const loaded: unknown = JSON.parse(contents);
-            if (!isRecord(loaded) || Array.isArray(loaded)) throw new Error("Invalid Node key-value database");
-            // The file already holds encoded values, so they are stored as they are.
-            const operations: ValueBatchOperation[] = [];
-            for (const [key, value] of Object.entries(loaded)) {
-                const encoded = JSON.stringify(value) as string | undefined;
-                if (encoded !== undefined) operations.push({ type: "setValue", key, value: encoded });
-            }
-            operations.push({ type: "setValue", key: IMPORT_RECEIPT_KEY, value: receipt });
-            await this.store.writeBatch(operations);
+        if (imported !== null) {
+            // Only finish a previously committed import of these exact contents.
+            if (contents === undefined || imported !== sha256Hex(contents)) return;
+        } else if (contents === undefined || (await this.store.listKeys({ limit: 1 })).length > 0) {
+            // Remember the decision even after the last ordinary key is deleted.
+            await this.store.writeBatch([
+                { type: "setValue", key: IMPORT_RECEIPT_KEY, value: INITIALISED_WITHOUT_IMPORT, ifAbsent: true },
+            ]);
+            return;
+        } else {
+            await this.commitLegacyJson(contents);
         }
         nodeFs.renameSync(this.jsonPath, this.jsonPath + IMPORTED_SUFFIX);
+    }
+
+    private async commitLegacyJson(contents: string): Promise<void> {
+        const loaded: unknown = JSON.parse(contents);
+        if (!isRecord(loaded) || Array.isArray(loaded)) throw new Error("Invalid Node key-value database");
+        // The file already holds encoded values, so they are stored as they are.
+        const operations: ValueBatchOperation[] = [];
+        for (const [key, value] of Object.entries(loaded)) {
+            const encoded = JSON.stringify(value) as string | undefined;
+            if (encoded !== undefined) operations.push({ type: "setValue", key, value: encoded });
+        }
+        operations.push({ type: "setValue", key: IMPORT_RECEIPT_KEY, value: sha256Hex(contents) });
+        await this.store.writeBatch(operations);
     }
 
     // Resolves once an existing JSON file has been imported; rejects, leaving that file untouched, when it can't be.
@@ -228,26 +231,45 @@ class NodeSqliteKeyValueDatabase implements KeyValueDatabase {
     }
 
     async clear(): Promise<void> {
-        return this.run(() => this.store.clear());
+        return this.run(() => this.clearEntries(false));
+    }
+
+    private async clearEntries(keepQueue: boolean): Promise<void> {
+        const keys = await this.store.listKeys();
+        await this.store.writeBatch(
+            keys
+                .filter((key) => key !== IMPORT_RECEIPT_KEY && !(keepQueue && isReplicationResultQueueKey(key)))
+                .map((key) => ({ type: "delete", key }))
+        );
     }
 
     private isIDBKeyRangeLike(value: unknown): value is { lower?: IDBValidKey; upper?: IDBValidKey } {
         return typeof value === "object" && value !== null && ("lower" in value || "upper" in value);
     }
 
+    private keyBounds(query?: IDBValidKey | IDBKeyRange) {
+        if (query === undefined) return {};
+        if (!this.isIDBKeyRangeLike(query)) {
+            const exactValue: unknown = query;
+            const exact = String(exactValue);
+            return { lower: exact, upper: exact };
+        }
+        return {
+            ...(query.lower !== undefined ? { lower: String(query.lower) } : {}),
+            ...(query.upper !== undefined ? { upper: String(query.upper) } : {}),
+        };
+    }
+
     async keys(query?: IDBValidKey | IDBKeyRange, count?: number): Promise<IDBValidKey[]> {
         return this.run(async () => {
-            if (typeof query !== "undefined" && !this.isIDBKeyRangeLike(query)) {
-                const exactValue: unknown = query;
-                const exact = String(exactValue);
-                return (await this.store.getValue(exact)) === null || count === 0 ? [] : [exact];
-            }
+            // At most one internal key can occupy a place in this page.
+            const limit = count !== undefined && count > 0 && count < Number.MAX_SAFE_INTEGER ? count + 1 : count;
             const keys = await this.store.listKeys({
-                ...(query?.lower !== undefined ? { lower: String(query.lower) } : {}),
-                ...(query?.upper !== undefined ? { upper: String(query.upper) } : {}),
-                ...(typeof count === "number" ? { limit: count } : {}),
+                ...this.keyBounds(query),
+                ...(limit === undefined ? {} : { limit }),
             });
-            return keys.filter((key) => key !== IMPORT_RECEIPT_KEY);
+            const visible = keys.filter((key) => key !== IMPORT_RECEIPT_KEY);
+            return count === undefined ? visible : visible.slice(0, count);
         });
     }
 
@@ -286,10 +308,7 @@ class NodeSqliteKeyValueDatabase implements KeyValueDatabase {
     // still there for the database which remains. A JSON file which was not imported goes too.
     async clearExceptReplicationResults(): Promise<void> {
         return this.run(async () => {
-            const keys = await this.store.listKeys();
-            await this.store.writeBatch(
-                keys.filter((key) => !isKeptThroughReset(key)).map((key) => ({ type: "delete", key }))
-            );
+            await this.clearEntries(true);
             nodeFs.rmSync(this.jsonPath, { force: true });
         });
     }
