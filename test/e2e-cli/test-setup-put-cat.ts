@@ -21,9 +21,7 @@ import { generateSetupUriFromSettings, initSettingsFile } from "./helpers/settin
 const REMOTE_PATH = process.env["REMOTE_PATH"] ?? "test/setup-put-cat.txt";
 const SETUP_PASSPHRASE = process.env["SETUP_PASSPHRASE"] ?? "setup-passphrase";
 
-test("CLI file operations: push / cat / ls / info / rm / resolve / cat-rev / pull-rev", async (t) => {
-    await using workDir = await TempDir.create("livesync-cli-setup-put-cat");
-
+async function setupVault(workDir: TempDir) {
     const settingsFile = workDir.join("data.json");
     const vaultDir = workDir.join("vault");
     await mkdir(join(vaultDir, "test"), { recursive: true });
@@ -33,6 +31,7 @@ test("CLI file operations: push / cat / ls / info / rm / resolve / cat-rev / pul
     const setupUri = await generateSetupUriFromSettings(settingsFile, SETUP_PASSPHRASE);
     const setupResult = await runCliWithInput(
         `${SETUP_PASSPHRASE}\n`,
+        "--verbose",
         vaultDir,
         "--settings",
         settingsFile,
@@ -52,6 +51,20 @@ test("CLI file operations: push / cat / ls / info / rm / resolve / cat-rev / pul
         "setup did not persist the encrypted connection settings"
     );
 
+    return { settingsFile, vaultDir };
+}
+
+// Keep the original smoke-test path as well. The scoped SQLite path includes two directory hashes.
+test("CLI setup can initialise and reopen a Vault under a short temporary directory name", async () => {
+    await using workDir = await TempDir.create("ls");
+    const { settingsFile, vaultDir } = await setupVault(workDir);
+    await runCliOrFail(vaultDir, "--settings", settingsFile, "ls");
+});
+
+test("CLI file operations: push / cat / ls / info / rm / resolve / cat-rev / pull-rev", async (t) => {
+    await using workDir = await TempDir.create("livesync-cli-setup-put-cat");
+
+    const { settingsFile, vaultDir } = await setupVault(workDir);
     const run = (...args: string[]) => runCliOrFail(vaultDir, "--settings", settingsFile, ...args);
 
     // ------------------------------------------------------------------

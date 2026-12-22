@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { createSqliteFileValueStore } from "@vrtmrz/value-store/node-sqlite";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import assert from "node:assert/strict";
@@ -9,6 +8,7 @@ import { runCli, runCliOrFail, sanitiseCatStdout } from "./helpers/cli.ts";
 import { startMinio, stopMinio } from "./helpers/docker.ts";
 import { TempDir } from "./helpers/temp.ts";
 import { applyRemoteSyncSettings, initSettingsFile } from "./helpers/settings.ts";
+import { readJournalCheckpoint } from "./helpers/journalCheckpoint.ts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -25,10 +25,6 @@ function createJournalReceiveBucketName(baseBucket: string, suffix: string): str
     const maxBaseLength = 63 - bucketSuffix.length - 1;
     const truncatedBase = baseBucket.slice(0, maxBaseLength).replace(/-+$/, "");
     return truncatedBase ? `${truncatedBase}-${bucketSuffix}` : bucketSuffix;
-}
-
-function isJsonObject(value: unknown): value is JsonObject {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 async function listJournalKeys(client: S3Client, bucket: string): Promise<string[]> {
@@ -87,30 +83,7 @@ async function withCorruptedJournals(
 }
 
 async function readReceivedJournalKeys(databasePath: string): Promise<Set<string>> {
-    const scopeRoot = join(databasePath, ".livesync", "runtime", "scopes");
-    const files = await readdir(scopeRoot, { recursive: true });
-    for (const relativePath of files.filter((file) => file.endsWith("keyvalue-db.sqlite"))) {
-        const store = createSqliteFileValueStore({
-            filePath: join(scopeRoot, relativePath),
-            prefix: "",
-            namespace: "keyvalue-db",
-        });
-        try {
-            const key = (await store.listKeys()).find((candidate) => candidate.includes("bucketsync-checkpoint-"));
-            const encoded = key === undefined ? null : await store.getValue(key);
-            if (encoded === null) continue;
-            const checkpoint: unknown = JSON.parse(encoded);
-            if (!isJsonObject(checkpoint)) continue;
-            const receivedFiles = checkpoint["receivedFiles"];
-            if (!isJsonObject(receivedFiles)) continue;
-            const values = receivedFiles["values"];
-            if (receivedFiles["__nodeKvType"] !== "Set" || !Array.isArray(values)) continue;
-            return new Set(values.filter((value): value is string => typeof value === "string"));
-        } finally {
-            await store.dispose();
-        }
-    }
-    throw new Error(`Journal receive checkpoint was not found under ${scopeRoot}`);
+    return (await readJournalCheckpoint(databasePath)).receivedFiles;
 }
 
 async function runScenario(encrypt: boolean): Promise<void> {
