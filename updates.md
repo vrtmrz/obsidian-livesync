@@ -12,6 +12,10 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+## 1.0.58
+
+23rd December, 2026
+
 ### Fixed
 
 - A manual sync no longer interrupts continuous CouchDB synchronisation as it starts. ([#1401](https://github.com/vrtmrz/obsidian-livesync/issues/1401))
