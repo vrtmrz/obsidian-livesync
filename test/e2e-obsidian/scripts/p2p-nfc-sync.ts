@@ -203,6 +203,16 @@ async function startSession(
         vault,
         startupGraceMs: Number(process.env.E2E_OBSIDIAN_STARTUP_GRACE_MS ?? 1000),
         env: sessionEnvironment(port),
+        lifecycle: {
+            // The Compose environment has no system trash, so use the Vault-local trash.
+            beforeLaunch: async () => {
+                const appJsonPath = join(vault.path, ".obsidian", "app.json");
+                const appJson = JSON.parse(await readFile(appJsonPath, "utf8")) as Record<string, unknown>;
+                if (appJson.trashOption === "local") return;
+                appJson.trashOption = "local";
+                await writeFile(appJsonPath, JSON.stringify(appJson));
+            },
+        },
     });
     context.activeSessions.add(session);
     return session;
