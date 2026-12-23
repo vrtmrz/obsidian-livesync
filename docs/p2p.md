@@ -6,11 +6,11 @@ For the procedure for the first and additional devices, see [Set up peer-to-peer
 
 ## Updating a P2P group
 
-The Trystero 0.26.0 transport uses a data format which is
-incompatible with the previous transport. Update every device in the P2P
-group, including CLI and WebPeer clients, before resuming P2P synchronisation.
+Trystero 0.27.0 uses a transport which is incompatible with Trystero 0.26.x
+and earlier. Update every device in the P2P group to a matching version,
+including CLI and WebPeer clients, before resuming P2P synchronisation.
 Keeping the same Group ID, passphrase, and relay settings does not make mixed
-transport versions compatible.
+versions compatible.
 
 ## Connection model
 

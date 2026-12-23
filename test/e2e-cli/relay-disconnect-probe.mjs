@@ -7,7 +7,7 @@ const requireFromProbe = createRequire(import.meta.url);
 const commonlibEntry = requireFromProbe.resolve("@vrtmrz/livesync-commonlib/context");
 const requireFromCommonlib = createRequire(commonlibEntry);
 const nostrEntry = requireFromCommonlib.resolve("@trystero-p2p/nostr");
-const { getRelaySockets, joinRoom, pauseRelayReconnection } = await import(pathToFileURL(nostrEntry).href);
+const { getRelaySockets, joinRoom } = await import(pathToFileURL(nostrEntry).href);
 
 const relayUrl = process.env.RELAY ?? "ws://nostr-relay:7777/";
 const timeoutMs = Number(process.env.RELAY_TIMEOUT_MS ?? 15_000);
@@ -67,19 +67,28 @@ async function waitForSocketOpen(socket, description) {
     });
 }
 
+const replicator = new TrysteroReplicator(
+    {},
+    {
+        close: async () => undefined,
+        dispatchConnectionStatus: async () => undefined,
+    }
+);
+
 const room = joinRoom(
     {
         appId: `livesync-relay-disconnect-probe-${Date.now()}`,
+        identity: "none",
         password: "local-test-only",
         relayConfig: {
             urls: [relayUrl],
-            manualReconnection: true,
         },
         rtcPolyfill: RTCPeerConnection,
     },
     "disconnect-probe"
 );
 
+let probeFailure;
 try {
     await waitFor("the relay WebSocket to be registered", () => Object.values(getRelaySockets()).length > 0);
     const originalSockets = Object.values(getRelaySockets());
@@ -87,13 +96,6 @@ try {
         originalSockets.map((socket, index) => waitForSocketOpen(socket, `relay WebSocket ${index + 1} to open`))
     );
 
-    const replicator = new TrysteroReplicator(
-        {},
-        {
-            close: async () => undefined,
-            dispatchConnectionStatus: async () => undefined,
-        }
-    );
     replicator.disconnectFromServer();
 
     await waitFor("all relay WebSockets to close", () =>
@@ -102,6 +104,9 @@ try {
     await delay(4_000);
     if (!originalSockets.every((socket) => socket.readyState === WebSocket.CLOSED)) {
         throw new Error("A relay WebSocket reconnected while reconnection was paused");
+    }
+    if (Object.values(getRelaySockets()).some((socket) => !originalSockets.includes(socket))) {
+        throw new Error("A replacement relay WebSocket appeared while reconnection was paused");
     }
 
     replicator.allowReconnection();
@@ -122,8 +127,19 @@ try {
             reconnectedAfterResume: true,
         })
     );
+} catch (error) {
+    probeFailure = error;
 } finally {
-    await room.leave();
-    pauseRelayReconnection();
-    for (const socket of Object.values(getRelaySockets())) socket.close();
+    // Cleanup must never mask an earlier probe failure.
+    try {
+        await room.leave();
+    } catch (error) {
+        probeFailure ??= error;
+    }
+    try {
+        replicator.disconnectFromServer();
+    } catch (error) {
+        probeFailure ??= error;
+    }
+    if (probeFailure) throw probeFailure;
 }
