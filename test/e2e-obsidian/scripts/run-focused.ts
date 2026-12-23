@@ -19,6 +19,8 @@ const focusedScenarios = new Set([
     "settings-ui",
     "configuration-encryption",
     "configuration-encryption-sync",
+    "bom-rescan",
+    "remote-feature-change",
     "review-harness",
     "database-probe",
     "database-recovery",

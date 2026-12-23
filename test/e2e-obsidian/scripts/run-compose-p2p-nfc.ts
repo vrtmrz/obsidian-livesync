@@ -41,9 +41,17 @@ async function main(): Promise<void> {
     const containerBinary = "/opt/obsidian/" + pathInside(appDirectory, binary);
     const containerCli = "/opt/obsidian/" + pathInside(appDirectory, cliBinary);
 
-    const build = await run(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build"]);
-    if (build.code !== 0) {
-        throw new Error("The host plug-in build failed with exit code " + build.code + ".");
+    const releaseRoot = process.env.E2E_OBSIDIAN_ARTIFACT_ROOT?.trim();
+    const mounts: string[] = [];
+    if (releaseRoot) {
+        for (const file of ["main.js", "manifest.json", "styles.css"]) {
+            const source = await realpath(resolve(releaseRoot, file));
+            if (!(await stat(source)).isFile()) throw new Error("Expected a release file: " + source);
+            mounts.push("--volume", source + ":/workspace/" + file + ":ro");
+        }
+    } else {
+        const build = await run(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build"]);
+        if (build.code !== 0) throw new Error("The host plug-in build failed with exit code " + build.code + ".");
     }
 
     const artifactsDirectory = await mkdtemp(join(tmpdir(), "livesync-e2e-p2p-nfc-"));
@@ -63,7 +71,7 @@ async function main(): Promise<void> {
     try {
         const result = await run(
             "docker",
-            [...composeArgs, "run", "--rm", "--build", "p2p-nfc", ...process.argv.slice(2)],
+            [...composeArgs, "run", "--rm", "--build", ...mounts, "p2p-nfc", ...process.argv.slice(2)],
             composeEnvironment
         );
         exitCode = result.code;
