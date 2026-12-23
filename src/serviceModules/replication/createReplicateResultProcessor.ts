@@ -3,6 +3,7 @@ import { EVENT_LEGACY_INLINE_SKIPPED, legacyInlineTarget } from "@/serviceFeatur
 import { EVENT_VAULT_REFLECTION_FAILED } from "@/common/events";
 import { ReplicateResultProcessor } from "./ReplicateResultProcessor";
 import { inspectReflection, reconcileScannedDocument } from "./replicateResultContext";
+import type { ReplicationResultQueue } from "./replicationResultQueueRows";
 
 type ProcessorHost = NecessaryServices<
     | "API"
@@ -17,6 +18,13 @@ type ProcessorHost = NecessaryServices<
     | "vault",
     "fileHandler" | "storageAccess"
 >;
+
+type ReplicationResultQueueOwner = { readonly replicationResultQueue: ReplicationResultQueue };
+
+/** A key-value service which can commit several keys atomically offers a row store for the result queue. */
+function ownsReplicationResultQueue(value: object): value is ReplicationResultQueueOwner {
+    return "replicationResultQueue" in value;
+}
 
 /** Compose one processor per host. Only Obsidian tracks local activity while applying changes. */
 export function createReplicateResultProcessor(
@@ -49,8 +57,11 @@ export function createReplicateResultProcessor(
         services: { API, context, keyValueDB, path, setting, vault },
         serviceModules: { fileHandler, storageAccess },
     };
+    // The Node.js CLI saves the result queue as one row per item. Other hosts keep the single key-value entry.
+    const resultQueueOwner = ownsReplicationResultQueue(keyValueDB) ? keyValueDB : undefined;
     return new ReplicateResultProcessor(
         {
+            ...(resultQueueOwner ? { getReplicationResultQueue: () => resultQueueOwner.replicationResultQueue } : {}),
             services: { appLifecycle, database, keyValueDB, path, replication, replicator, setting, vault },
             inspectReflection: (entry, source) => inspectReflection(inspection, entry, source),
             reconcileScannedDocument: (entry, operation) => reconcileScannedDocument(scan, entry, operation),

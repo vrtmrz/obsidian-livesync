@@ -156,6 +156,11 @@ export class ReconstructionState {
         }
     }
 
+    /** Whether a fetch or rebuild has started and not completed, including one this command has just started. */
+    get isIncomplete(): boolean {
+        return this.marker?.phase === "running";
+    }
+
     complete(settingsText: string): void {
         if (!this.marker || this.marker.phase !== "running") throw new Error("Reconstruction was not started.");
         this.marker = { ...this.marker, phase: "completed", settingsText };

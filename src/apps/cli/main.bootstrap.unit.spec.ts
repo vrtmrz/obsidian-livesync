@@ -130,13 +130,26 @@ describe("CLI database preparation", () => {
             const snapshotKey = "replicationResultProcessorSnapshot";
             const oldSnapshot = { queued: [{ _id: "old", _rev: "1-old" }], processing: [] };
             let retainedBeforeReset: unknown;
+            let retainedWhileResetting: unknown;
             let retainedAfterReset: unknown;
+            let rowsAfterReset: unknown;
             let reset: boolean | undefined;
             const runner = vi.fn<CliCommandRunner>(async (_options, { core }) => {
-                await core.services.keyValueDB.kvDB.set(snapshotKey, oldSnapshot);
-                retainedBeforeReset = await core.services.keyValueDB.kvDB.get(snapshotKey);
+                const { kvDB } = core.services.keyValueDB;
+                await kvDB.set(snapshotKey, oldSnapshot);
+                await kvDB.set("file-reflection-provenance-v1-old", "provenance");
+                retainedBeforeReset = await kvDB.get(snapshotKey);
+                // The queue belongs to the old database until its replacement has succeeded.
+                core.services.databaseEvents.onResetDatabase.addHandler(async () => {
+                    retainedWhileResetting = [
+                        await kvDB.get(snapshotKey),
+                        await kvDB.get("file-reflection-provenance-v1-old"),
+                    ];
+                    return true;
+                });
                 reset = await core.services.database.resetDatabase();
-                retainedAfterReset = await core.services.keyValueDB.kvDB.get(snapshotKey);
+                retainedAfterReset = await kvDB.get(snapshotKey);
+                rowsAfterReset = await kvDB.keys();
                 return false;
             });
 
@@ -145,10 +158,108 @@ describe("CLI database preparation", () => {
             expect(runner).toHaveBeenCalledOnce();
             expect(reset).toBe(true);
             expect(retainedBeforeReset).toEqual(oldSnapshot);
-            expect(retainedAfterReset).toEqual({ queued: [], processing: [] });
+            expect(retainedWhileResetting).toEqual([oldSnapshot, undefined]);
+            expect(retainedAfterReset).toBeUndefined();
+            expect(rowsAfterReset).toEqual([]);
             expect(await readFile(join(vaultPath, "notes/local.md"), "utf8")).toBe("local content");
         }
     );
+
+    it("resets a database whose key-value database has not been written yet", async () => {
+        let reset: boolean | undefined;
+        let stored: unknown;
+        await start(
+            "fetch",
+            async (_options, { core }) => {
+                reset = await core.services.database.resetDatabase();
+                await core.services.keyValueDB.kvDB.set("after-reset", "stored");
+                stored = await core.services.keyValueDB.kvDB.get("after-reset");
+                return false;
+            },
+            1,
+            true
+        );
+
+        expect(reset).toBe(true);
+        expect(stored).toBe("stored");
+    });
+
+    it("keeps the old result queue when the database replacement fails after its reset started", async () => {
+        const snapshotKey = "replicationResultProcessorSnapshot";
+        const oldSnapshot = { queued: [{ _id: "old", _rev: "1-old" }], processing: [] };
+        let reset: boolean | undefined;
+        let retainedAfterFailure: unknown;
+        await start(
+            "fetch",
+            async (_options, { core }) => {
+                const { kvDB } = core.services.keyValueDB;
+                await kvDB.set(snapshotKey, oldSnapshot);
+                core.services.databaseEvents.onResetDatabase.addHandler(async () => false);
+                reset = await core.services.database.resetDatabase().catch(() => false);
+                retainedAfterFailure = await kvDB.get(snapshotKey);
+                return false;
+            },
+            1,
+            true
+        );
+
+        expect(reset).toBe(false);
+        expect(retainedAfterFailure).toEqual(oldSnapshot);
+    });
+
+    it("keeps another Vault scope's unconverted key-value file until the database replacement succeeds", async () => {
+        const oldSnapshot = { queued: [{ _id: "old", _rev: "1-old" }], processing: [] };
+        const otherScopeFiles = async (failReset: boolean) => {
+            let otherScope = "";
+            await start(
+                "fetch",
+                async (_options, { core }) => {
+                    const scopes = join(directory, ".livesync", "runtime", "scopes");
+                    const [database] = await readdir(scopes);
+                    otherScope = join(scopes, database, "other-scope");
+                    await mkdir(otherScope, { recursive: true });
+                    await writeFile(
+                        join(otherScope, "keyvalue-db.json"),
+                        JSON.stringify({ replicationResultProcessorSnapshot: oldSnapshot })
+                    );
+                    await writeFile(join(otherScope, "other-state.json"), "{}");
+                    if (failReset) core.services.databaseEvents.onResetDatabase.addHandler(async () => false);
+                    await core.services.database.resetDatabase().catch(() => false);
+                    return false;
+                },
+                1,
+                true
+            );
+            return await readdir(otherScope);
+        };
+
+        expect(await otherScopeFiles(true)).toEqual(["keyvalue-db.json"]);
+        expect(await otherScopeFiles(false)).toEqual([]);
+    });
+
+    it("neither replays nor rewrites the stored result queue for a read command after an interrupted fetch", async () => {
+        const snapshotKey = "replicationResultProcessorSnapshot";
+        const oldSnapshot = { queued: [{ _id: "old", _rev: "1-old" }], processing: [] };
+        await start(
+            "fetch",
+            async (_options, { core }) => {
+                await core.services.keyValueDB.kvDB.set(snapshotKey, oldSnapshot);
+                return false;
+            },
+            1,
+            true
+        );
+        const restore = vi.spyOn(ReplicateResultProcessor.prototype, "restoreFromSnapshot");
+        let retained: unknown;
+
+        await start("ls", async (_options, { core }) => {
+            retained = await core.services.keyValueDB.kvDB.get(snapshotKey);
+            return false;
+        });
+
+        expect(restore).not.toHaveBeenCalled();
+        expect(retained).toEqual(oldSnapshot);
+    });
 
     it.each([
         { handleFilenameCaseSensitive: true, pathNormalizationVersion: 0 as const },

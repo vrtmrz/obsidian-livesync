@@ -26,7 +26,7 @@ import { getVaultSyncMode } from "@/apps/cli/commands/vaultSyncModes";
 import type { OfflineDeletionLimitReport } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/offlineScanner";
 import { LOG_LEVEL_NOTICE } from "@vrtmrz/livesync-commonlib/compat/common/logger";
 import { HeadlessAPIService } from "@vrtmrz/livesync-commonlib/compat/services/implements/headless/HeadlessAPIService";
-import { NodeKeyValueDBService } from "./NodeKeyValueDBService";
+import { NODE_KV_STATE_FILE, NodeKeyValueDBService } from "./NodeKeyValueDBService";
 import { createNodeLocalStorage } from "./NodeLocalStorage";
 import { isStorageCaseInsensitive } from "./storageCaseSensitivity";
 import { DatabaseService } from "@vrtmrz/livesync-commonlib/compat/services/base/DatabaseService";
@@ -72,7 +72,11 @@ class NodeControlService<T extends NodeServiceContext> extends ControlService<T>
 
 /** Node replication with immutable reconstruction intent for deferred snapshots. */
 class NodeReplicationService<T extends NodeServiceContext> extends InjectableReplicationService<T> {
+    // After an interrupted fetch or rebuild, the stored replication result queue still belongs to the database which
+    // was being replaced. No command replays or rewrites it; the retried reconstruction discards it once the
+    // replacement succeeds.
     override readonly defersSnapshotRestoration =
+        this.context.reconstructionIncomplete ||
         getVaultSyncMode(this.context.command)?.startupDatabaseOptions.discardReplicationResultSnapshotOnReset === true;
 }
 
@@ -145,6 +149,30 @@ class NodeSettingService<T extends NodeServiceContext> extends InjectableSetting
     }
 }
 
+/**
+ * Remove the runtime state of the selected database: the chosen entries of each Vault scope directory, and the
+ * files beside those directories. A scope directory itself stays, because an open key-value database depends on it.
+ */
+function removeRuntimeDatabaseState(databaseDirectory: string, entriesToRemove: (scopeDirectory: string) => string[]) {
+    let entries;
+    try {
+        entries = fs.readdirSync(databaseDirectory, { withFileTypes: true });
+    } catch (error) {
+        if ((error as { code?: string }).code === "ENOENT") return;
+        throw error;
+    }
+    for (const entry of entries) {
+        const entryPath = nodePath.join(databaseDirectory, entry.name);
+        if (!entry.isDirectory()) {
+            fs.rmSync(entryPath, { force: true });
+            continue;
+        }
+        for (const name of entriesToRemove(entryPath)) {
+            fs.rmSync(nodePath.join(entryPath, name), { force: true, recursive: true });
+        }
+    }
+}
+
 export class NodeServiceHub<T extends NodeServiceContext> extends InjectableServiceHub<T> {
     constructor(basePath: string, context: T) {
         const runtimeDir = nodePath.join(basePath, ".livesync", "runtime");
@@ -183,8 +211,13 @@ export class NodeServiceHub<T extends NodeServiceContext> extends InjectableServ
         const scopeDirectory = () => runtimeScopeDirectory(basePath, vault.getVaultName(), context.runtimeVaultPath);
         const test = new InjectableTestService(context);
         const databaseEvents = new InjectableDatabaseEventService(context);
+        // The runtime state of every Vault scope of the selected database goes when its reset starts, except the
+        // key-value state: each scope's database, or its JSON file which has not been imported yet, holds a
+        // replication result queue, which belongs to the old database until its replacement has succeeded.
         databaseEvents.onResetDatabase.addHandler(async () => {
-            fs.rmSync(runtimeDatabaseDirectory(basePath, vault.getVaultName()), { force: true, recursive: true });
+            removeRuntimeDatabaseState(runtimeDatabaseDirectory(basePath, vault.getVaultName()), (scope) =>
+                fs.readdirSync(scope).filter((name) => !NODE_KV_STATE_FILE.test(name))
+            );
             return true;
         });
         const path = new PathServiceCompat(context, {
@@ -207,6 +240,17 @@ export class NodeServiceHub<T extends NodeServiceContext> extends InjectableServ
             setting,
             databaseEvents,
             replicator,
+        });
+
+        // Once the replacement has succeeded, the other Vault scopes' queues are retired with the rest of their
+        // state. The selected scope's database stays open: the reset emptied it, and the result processor discards
+        // its queue.
+        database.onDatabaseReset.addHandler(async () => {
+            const selected = scopeDirectory();
+            removeRuntimeDatabaseState(runtimeDatabaseDirectory(basePath, vault.getVaultName()), (scope) =>
+                scope === selected ? [] : fs.readdirSync(scope)
+            );
+            return true;
         });
 
         const replication = new NodeReplicationService(context, {
