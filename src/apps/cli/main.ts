@@ -127,6 +127,7 @@ Commands:
                             Lock remote database
     remote-status [remote-id]
                             Show remote database status
+    device-name [name]      Show or set the name listed for this device under Joined devices ("" removes it)
 
 Options:
   --vault <path>, -V <path>  (daemon/mirror/sync/Journal commands/rebuild/fetch/fetch-fast/resolve) Select the Vault path
@@ -172,6 +173,7 @@ Examples:
     livesync-cli ./my-database unlock-remote remote-abc123
     livesync-cli ./my-database lock-remote remote-abc123
     livesync-cli ./my-database remote-status remote-abc123
+    livesync-cli ./my-database device-name "Home server"
     livesync-cli init-settings ./data.json
     livesync-cli ./my-database --verbose
         `
@@ -414,7 +416,8 @@ export async function main(
         options.command === "mark-resolved" ||
         options.command === "unlock-remote" ||
         options.command === "lock-remote" ||
-        options.command === "remote-status";
+        options.command === "remote-status" ||
+        options.command === "device-name";
     const infoLog = (...values: readonly unknown[]) => {
         const writeLine = avoidStdoutNoise ? writeStderrLine : writeStdoutLine;
         writeLine(standardIo, ...values);

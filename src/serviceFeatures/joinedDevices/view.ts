@@ -35,6 +35,12 @@ export function comparePluginVersions(left: string, right: string): number | und
     return 0;
 }
 
+/**
+ * Combine the remote snapshot with current local information.
+ *
+ * Omit `self.name` when the local name could not be read, so that the recorded
+ * name remains visible. Pass `undefined` when no name is set.
+ */
 export function joinedDevicesView(
     snapshot: JoinedDevicesSnapshot,
     self: Omit<JoinedDevice, "accepted">,
@@ -42,11 +48,13 @@ export function joinedDevicesView(
 ): JoinedDevicesView {
     const ownRecord = snapshot.devices.find((device) => device.id === self.id);
     const ownDevice: JoinedDevice = { ...ownRecord, ...self, accepted: ownRecord?.accepted ?? false };
+    const namePending = ownRecord?.name !== ownDevice.name;
     return {
         ...snapshot,
         devices: [ownDevice, ...snapshot.devices.filter((device) => device.id !== self.id)].map((device) => ({
             ...device,
             self: device.id === self.id,
+            namePending: device.id === self.id && namePending,
             versionNoticesHidden: hiddenVersionNoticeDeviceIds.includes(device.id),
             lockedOut: snapshot.locked && !device.accepted,
         })),

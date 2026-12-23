@@ -9,6 +9,7 @@ import {
     REMOTE_COUCHDB,
     REMOTE_MINIO,
     REMOTE_P2P,
+    SETTING_KEY_JOINED_DEVICE_NAME,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { runCommand } from "./runCommand";
@@ -584,6 +585,24 @@ describe("runCommand abnormal cases", () => {
         expect(rebuilder.clearFastFetchCheckpoint).toHaveBeenCalledBefore(rebuilder.$fetchLocalDBFast);
         expect(rebuilder.$fetchLocalDBFast).toHaveBeenCalledExactlyOnceWith(true);
         expect(rebuilder.$fetchLocal).not.toHaveBeenCalled();
+    });
+
+    it("keeps the device name when Fast Fetch selects the reconstruction suffix", async () => {
+        const core = createCoreMock();
+        const values = new Map([["old", "Home server"]]);
+        let suffix = "old";
+        Object.assign(core.services.setting, {
+            applyPartial: vi.fn(async (partial: { additionalSuffixOfDatabaseName?: string }) => {
+                suffix = partial.additionalSuffixOfDatabaseName ?? suffix;
+            }),
+            config: {
+                getValue: vi.fn(async () => values.get(suffix) ?? ""),
+                setValue: vi.fn(async (_key: string, value: string) => void values.set(suffix, value)),
+            },
+        });
+        const options = { ...makeOptions("fetch-fast", []), force: true };
+        await expect(runCommand(options, { ...context, core })).resolves.toBe(true);
+        expect(values.get("test-app")).toBe("Home server");
     });
 
     it("stops before Fast Fetch if discarding previous progress fails", async () => {
@@ -1224,6 +1243,53 @@ describe("runCommand abnormal cases", () => {
         expect(result).toBe(true);
         expect(settings.activeConfigurationId).toBe("r2");
         expect(core.services.control.applySettings).toHaveBeenCalledTimes(1);
+    });
+
+    describe("device-name", () => {
+        function createNamedCore(initial?: string) {
+            const core = createCoreMock();
+            const values = new Map<string, string>();
+            if (initial !== undefined) values.set(SETTING_KEY_JOINED_DEVICE_NAME, initial);
+            const config = {
+                getValue: vi.fn(async (key: string, fallback: string) => values.get(key) ?? fallback),
+                setValue: vi.fn(async (key: string, value: string) => void values.set(key, value)),
+                delete: vi.fn(async (key: string) => void values.delete(key)),
+            };
+            Object.assign(core.services, { config });
+            return { core, config, values };
+        }
+
+        it("saves a normalised name and prints the stored value", async () => {
+            const { core, values } = createNamedCore();
+            await expect(
+                runCommand(makeOptions("device-name", [" Home  server "]), { ...context, core })
+            ).resolves.toBe(true);
+            expect(values.get(SETTING_KEY_JOINED_DEVICE_NAME)).toBe("Home server");
+            expect(core.services.context.standardIo.writeStdout).toHaveBeenCalledWith("Home server\n");
+        });
+
+        it("shows the current name without changing it", async () => {
+            const { core, config } = createNamedCore("Server");
+            await runCommand(makeOptions("device-name", []), { ...context, core });
+            expect(core.services.context.standardIo.writeStdout).toHaveBeenCalledWith("Server\n");
+            expect(config.setValue).not.toHaveBeenCalled();
+            expect(config.delete).not.toHaveBeenCalled();
+        });
+
+        it("removes the name for an empty argument", async () => {
+            const { core, values } = createNamedCore("Server");
+            await runCommand(makeOptions("device-name", [""]), { ...context, core });
+            expect(values.has(SETTING_KEY_JOINED_DEVICE_NAME)).toBe(false);
+            expect(core.services.context.standardIo.writeStdout).not.toHaveBeenCalled();
+        });
+
+        it("rejects an unquoted name which contains spaces", async () => {
+            const { core, config } = createNamedCore();
+            await expect(
+                runCommand(makeOptions("device-name", ["Home", "server"]), { ...context, core })
+            ).rejects.toThrow("Quote a name");
+            expect(config.setValue).not.toHaveBeenCalled();
+        });
     });
 
     it("remote-rm removes active remote and promotes first remaining", async () => {

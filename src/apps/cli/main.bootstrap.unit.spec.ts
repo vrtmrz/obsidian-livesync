@@ -12,6 +12,7 @@ import {
     AutoAccepting,
     REMOTE_COUCHDB,
     REMOTE_P2P,
+    SETTING_KEY_JOINED_DEVICE_NAME,
     type FilePathWithPrefix,
     type ObsidianLiveSyncSettings,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
@@ -348,6 +349,42 @@ describe("CLI database preparation", () => {
         expect(Object.prototype.hasOwnProperty.call(stored, "__proto__")).toBe(true);
         expect(stored["__proto__"]).toBe("legacy value");
         expect(Object.values(stored)).toContain("config value");
+    });
+
+    it("shares the device name between Vault paths which use the same database", async () => {
+        const probeKey = "vault-scoped-probe";
+        await start("ls", async (_options, { core }) => {
+            await core.services.config.setValue(SETTING_KEY_JOINED_DEVICE_NAME, "Home server");
+            await core.services.config.setValue(probeKey, "first Vault");
+            return false;
+        });
+
+        const values: Record<string, string | null> = {};
+        const read =
+            (label: string): CliCommandRunner =>
+            async (_options, { core }) => {
+                values[label] = await core.services.config.getValue(SETTING_KEY_JOINED_DEVICE_NAME);
+                values[`${label} probe`] = await core.services.config.getValue(probeKey);
+                return false;
+            };
+        // The last --vault option wins, so this selects another Vault path for the same database.
+        await start("ls", read("other Vault"), 1, false, false, ["--vault", directory]);
+        await writeFile(
+            settingsPath,
+            JSON.stringify({
+                ...createDefaultCliSettings(),
+                isConfigured: true,
+                additionalSuffixOfDatabaseName: "other-database",
+            })
+        );
+        await start("ls", read("other database"));
+
+        expect(values).toEqual({
+            "other Vault": "Home server",
+            "other Vault probe": null,
+            "other database": null,
+            "other database probe": null,
+        });
     });
 
     it.each([REMOTE_P2P, REMOTE_COUCHDB])(

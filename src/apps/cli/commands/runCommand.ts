@@ -2,6 +2,7 @@ import { decodeSettingsFromSetupURI } from "@vrtmrz/livesync-commonlib/compat/AP
 import { configURIBase } from "@vrtmrz/livesync-commonlib/compat/common/models/shared.const";
 import {
     DEFAULT_SETTINGS,
+    SETTING_KEY_JOINED_DEVICE_NAME,
     type FilePathWithPrefix,
     type ObsidianLiveSyncSettings,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
@@ -23,6 +24,7 @@ import {
     CENTRAL_COMPATIBILITY_REJECTION_REASONS,
     isReplicationCompleted,
     NO_INTERACTION,
+    normaliseJoinedDeviceName,
     REPLICATION_PROGRESS_PRESENTATIONS,
     REMOTE_RESOURCE_KINDS,
     USER_INITIATED_REPLICATION_AUTHORITY,
@@ -699,6 +701,30 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
 
     if (isCentralRemoteAdministrationCommand(options.command)) {
         return await runCentralRemoteAdministrationCommand(options, context, options.command);
+    }
+
+    if (options.command === "device-name") {
+        if (options.commandArgs.length > 1) {
+            throw new Error("device-name accepts one argument: [name]. Quote a name which contains spaces.");
+        }
+        const { config } = core.services;
+        const requested = options.commandArgs[0];
+        if (requested !== undefined) {
+            const name = normaliseJoinedDeviceName(requested);
+            if (name === "") {
+                await config.delete(SETTING_KEY_JOINED_DEVICE_NAME);
+            } else {
+                await config.setValue(SETTING_KEY_JOINED_DEVICE_NAME, name);
+            }
+            writeStderrLine(standardIo, "[Command] device-name: the remote is updated the next time synchronisation starts");
+        }
+        const current = normaliseJoinedDeviceName(await config.getValue(SETTING_KEY_JOINED_DEVICE_NAME, ""));
+        if (current === "") {
+            writeStderrLine(standardIo, "[Info] This device has no name.");
+        } else {
+            writeStdoutLine(standardIo, current);
+        }
+        return true;
     }
 
     if (options.command === "remote-status") {

@@ -81,6 +81,7 @@ export type CLICommand =
     | "unlock-remote"
     | "lock-remote"
     | "remote-status"
+    | "device-name"
     | "init-settings";
 
 export function isFetchCommand(command: CLICommand): command is FetchCommand {
@@ -175,6 +176,7 @@ export const VALID_COMMANDS = new Set([
     "unlock-remote",
     "lock-remote",
     "remote-status",
+    "device-name",
     "init-settings",
 ] as const);
 

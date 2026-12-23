@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { UICommandRegistry } from "@vrtmrz/livesync-commonlib/ui-commands";
 import { createNewVaultSettings } from "@vrtmrz/livesync-commonlib/settings";
-import { REMOTE_COUCHDB } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import { REMOTE_COUCHDB, SETTING_KEY_JOINED_DEVICE_NAME } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import type { JoinedDevicesSnapshot } from "@vrtmrz/livesync-commonlib/replication";
 import type { JoinedDevicesDialogOptions } from "./joinedDevices/types";
 vi.mock("@/serviceFeatures/joinedDevices/JoinedDevicesDialog.svelte", () => ({ default: {} }));
@@ -48,6 +48,13 @@ function fixture(preferences = new Map<string, unknown>()) {
         getObject: vi.fn(async (key: string) => preferences.get(key)),
         setObject: vi.fn(async (key: string, value: unknown) => {
             preferences.set(key, value);
+        }),
+        getValue: vi.fn(async (key: string, fallback?: string) => preferences.get(key) ?? fallback),
+        setValue: vi.fn(async (key: string, value: string) => {
+            preferences.set(key, value);
+        }),
+        delete: vi.fn(async (key: string) => {
+            preferences.delete(key);
         }),
     };
     const host = {
@@ -119,6 +126,49 @@ describe("joined devices service feature", () => {
             data.close();
             await pending;
         }
+    });
+
+    it("saves, shows, and removes the name of this device", async () => {
+        const data = fixture();
+        const { options, pending } = await open(data);
+        await options.setOwnName("  Home\nlaptop ");
+        expect(data.preferences.get(SETTING_KEY_JOINED_DEVICE_NAME)).toBe("Home laptop");
+        expect((await options.refresh()).devices[0]).toMatchObject({
+            id: "self",
+            name: "Home laptop",
+            namePending: true,
+        });
+
+        await options.setOwnName("  ");
+        expect(data.preferences.has(SETTING_KEY_JOINED_DEVICE_NAME)).toBe(false);
+        expect((await options.refresh()).devices[0].name).toBeUndefined();
+        data.close();
+        await pending;
+    });
+
+    it("keeps the device list available when the local name cannot be read", async () => {
+        const data = fixture();
+        data.config.getValue.mockRejectedValue(new Error("storage unavailable"));
+        data.read.mockResolvedValue({
+            milestonePresent: true,
+            locked: false,
+            cleaned: false,
+            devices: [{ id: "self", accepted: true, name: "Recorded" }],
+        });
+        const { options, pending } = await open(data);
+        expect((await options.refresh()).devices[0]).toMatchObject({ name: "Recorded", namePending: false });
+        data.close();
+        await pending;
+    });
+
+    it("does not save a name after the active remote changes", async () => {
+        const data = fixture();
+        const { options, pending } = await open(data);
+        data.settings.couchDB_DBNAME = "another-vault";
+        await expect(options.setOwnName("Laptop")).rejects.toThrow();
+        expect(data.config.setValue).not.toHaveBeenCalled();
+        data.close();
+        await pending;
     });
 
     it("shows version Notices by default and leaves each device unchecked", async () => {
