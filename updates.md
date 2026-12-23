@@ -12,6 +12,11 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Changed
+
+- Update every P2P peer to a matching version, including CLI and WebPeer, before resuming P2P synchronisation.
+    - Trystero 0.27.0 replaces the earlier transport and is incompatible with 0.26.x and earlier versions.
+
 ### Fixed
 
 - Object Storage sync now preserves a literal `\f` at the start of a Chunk, for example in the LaTeX command `\frac`. ([#1439](https://github.com/vrtmrz/obsidian-livesync/issues/1439))

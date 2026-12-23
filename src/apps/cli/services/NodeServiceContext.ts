@@ -11,7 +11,12 @@ export class NodeServiceContext extends ServiceContext {
         readonly runtimeVaultPath: string = databasePath,
         readonly command?: CLICommand,
         /** True when this invocation was given `--ignore-offline-deletion-limit` for its start-up scan. */
-        readonly ignoreOfflineDeletionLimit: boolean = false
+        readonly ignoreOfflineDeletionLimit: boolean = false,
+        /**
+         * True while a fetch or rebuild of this database has started and not completed, including one this
+         * invocation has just started.
+         */
+        readonly reconstructionIncomplete: boolean = false
     ) {
         super({ events: eventHub, translate: translateLiveSyncMessage });
     }

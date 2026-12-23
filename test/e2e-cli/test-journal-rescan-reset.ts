@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
     CreateBucketCommand,
@@ -15,18 +15,7 @@ import { runCli, runCliOrFail, sanitiseCatStdout } from "./helpers/cli.ts";
 import { startIsolatedMinio, type IsolatedMinioFixture } from "./helpers/docker.ts";
 import { applyRemoteSyncSettings, initSettingsFile } from "./helpers/settings.ts";
 import { TempDir } from "./helpers/temp.ts";
-
-type JsonObject = Record<string, unknown>;
-
-type JournalCheckpoint = {
-    lastLocalSeq: unknown;
-    lastListingStartedAt: unknown;
-    journalEpoch: unknown;
-    sentIDs: Set<string>;
-    sentFiles: Set<string>;
-    knownIDs: Set<string>;
-    receivedFiles: Set<string>;
-};
+import { readJournalCheckpoint } from "./helpers/journalCheckpoint.ts";
 
 type CliClient = {
     database: string;
@@ -34,44 +23,6 @@ type CliClient = {
     settings: string;
     args: string[];
 };
-
-function isJsonObject(value: unknown): value is JsonObject {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readSet(value: unknown, field: string): Set<string> {
-    assert.ok(isJsonObject(value), `Journal checkpoint field ${field} must be a typed Set`);
-    assert.equal(value["__nodeKvType"], "Set", `Journal checkpoint field ${field} must be a typed Set`);
-    const values = value["values"];
-    assert.ok(Array.isArray(values), `Journal checkpoint field ${field} must contain Set values`);
-    assert.ok(
-        values.every((entry) => typeof entry === "string"),
-        `Journal checkpoint field ${field} must contain strings`
-    );
-    return new Set(values as string[]);
-}
-
-async function readJournalCheckpoint(database: string): Promise<JournalCheckpoint> {
-    const scopeRoot = join(database, ".livesync", "runtime", "scopes");
-    const files = await readdir(scopeRoot, { recursive: true });
-    for (const relativePath of files.filter((file) => file.endsWith("keyvalue-db.json"))) {
-        const stored: unknown = JSON.parse(await readFile(join(scopeRoot, relativePath), "utf8"));
-        if (!isJsonObject(stored)) continue;
-        const checkpointEntry = Object.entries(stored).find(([key]) => key.includes("bucketsync-checkpoint-"));
-        if (!checkpointEntry || !isJsonObject(checkpointEntry[1])) continue;
-        const checkpoint = checkpointEntry[1];
-        return {
-            lastLocalSeq: checkpoint["lastLocalSeq"],
-            lastListingStartedAt: checkpoint["lastListingStartedAt"],
-            journalEpoch: checkpoint["journalEpoch"],
-            sentIDs: readSet(checkpoint["sentIDs"], "sentIDs"),
-            sentFiles: readSet(checkpoint["sentFiles"], "sentFiles"),
-            knownIDs: readSet(checkpoint["knownIDs"], "knownIDs"),
-            receivedFiles: readSet(checkpoint["receivedFiles"], "receivedFiles"),
-        };
-    }
-    throw new Error(`Journal checkpoint was not found under ${scopeRoot}`);
-}
 
 async function listJournalKeys(client: S3Client, bucket: string): Promise<string[]> {
     const result = await client.send(new ListObjectsV2Command({ Bucket: bucket }));

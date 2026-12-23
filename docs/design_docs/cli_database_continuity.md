@@ -11,7 +11,11 @@ Publication note: the correction for #1304 is implemented and locally validated,
 but has not been released. The reviewed baseline is Self-hosted LiveSync `0e458e5e` with
 Commonlib `0.2.2`. The [CLI guide](../../src/apps/cli/README.md) describes the
 command interface; the [test procedure](../../test/README.md#cli-fetch-database-continuity)
-describes the Object Storage reproduction.
+describes the Object Storage reproduction. The move of the scoped key-value
+state to SQLite, described under
+[Key-value storage and the replication result queue](#key-value-storage-and-the-replication-result-queue),
+is implemented on Self-hosted LiveSync 1.0.57 with Commonlib `0.11.0` and has
+not been released (#1381).
 
 ## Required behaviour
 
@@ -46,9 +50,47 @@ database, because each scope refers to the same discarded revision history.
 Other local database suffixes retain their state. PouchDB database names and
 Commonlib's reconstruction contract remain unchanged.
 
-KV writes replace the file atomically. Invalid persisted data must fail
-initialisation instead of becoming an empty checkpoint history. Closing a KV
-handle must not overwrite the file from an old in-memory snapshot.
+Invalid persisted data must fail initialisation instead of becoming an empty
+checkpoint history. Closing a KV handle must not overwrite newer stored state
+from an old in-memory copy.
+
+## Key-value storage and the replication result queue
+
+Each Vault scope keeps its key-value state in `keyvalue-db.sqlite`, with one
+row per key, so that a change writes that entry instead of the whole store.
+The scoped `keyvalue-db.json` which preceded it held every key in one file and
+was rewritten on each change (#1381).
+
+The first open of a scope imports its `keyvalue-db.json` in one transaction,
+together with a receipt, and then renames the file to
+`keyvalue-db.json.imported`. If the process stops between the transaction and
+the rename, the next open finds the receipt and finishes the rename without
+copying the old values over newer ones. A file which cannot be imported fails
+the open and stays in place.
+
+The replication result queue is saved as one row per queue item through
+Commonlib's queue store. Each save commits only the rows which changed since
+the previous save. A queue saved as a single entry by an earlier version is
+converted to rows when it is first read.
+
+The queue belongs to the database being replaced until the replacement has
+succeeded:
+
+- When a reset starts, the CLI removes the other runtime state of every Vault
+  scope of that database, and keeps each scope's key-value state. In the
+  selected scope it empties the open store except for the queue rows and the
+  import receipt.
+- A scope which has not been opened since the move to SQLite still has its
+  queue in an unconverted `keyvalue-db.json`. That file is key-value state and
+  is kept in the same way. Its other keys stay with it until the replacement
+  succeeds, because the file is not opened during another scope's reset.
+- When the replacement succeeds, the result processor discards the selected
+  scope's queue without replaying it, and the CLI removes the remaining state
+  of the other scopes.
+- When the replacement fails or is interrupted, the queues remain. The
+  interrupted reconstruction still blocks ordinary mutation, and no command
+  replays or rewrites a stored queue until the retried reconstruction has
+  succeeded.
 
 ## Legacy state
 
