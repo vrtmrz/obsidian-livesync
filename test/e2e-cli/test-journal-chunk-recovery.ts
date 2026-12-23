@@ -77,6 +77,10 @@ async function runScenario(encrypt: boolean): Promise<void> {
     ]);
     await mkdir(dirname(sourceFile), { recursive: true });
     await writeFile(sourceFile, expectedBytes);
+    // #1439. The second Rabin-Karp Chunk starts with a literal marker and has no final newline.
+    const markerPath = "e2e/literal-marker.md";
+    const markerNote = "a".repeat(128) + "41 $\\frac{1}{2}$";
+    await writeFile(join(sourceVault, markerPath), markerNote);
 
     try {
         await startMinio(minioEndpoint, minioAccessKey, minioSecretKey, minioBucket);
@@ -130,6 +134,7 @@ async function runScenario(encrypt: boolean): Promise<void> {
             initialFetch,
             "Initial fetch did not reproduce the rebuild source in the receiver Vault"
         );
+        assert.equal(await readFile(join(receiverVault, markerPath), "utf8"), markerNote);
         const fetchedContent = sanitiseCatStdout(
             await runCliOrFail(receiverDatabase, "--settings", receiverSettings, "cat", targetPath)
         );
