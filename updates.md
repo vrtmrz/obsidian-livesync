@@ -12,15 +12,34 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
-### Changed
-
-- Update every P2P peer to a matching version, including CLI and WebPeer, before resuming P2P synchronisation.
-    - Trystero 0.27.0 replaces the earlier transport and is incompatible with 0.26.x and earlier versions.
-
 ### Fixed
 
+- A manual sync no longer interrupts continuous CouchDB synchronisation as it starts. ([#1401](https://github.com/vrtmrz/obsidian-livesync/issues/1401))
+    - If we request a sync between the initial pull and the start of live replication, LiveSync skips the manual request and keeps continuous sync running.
+
+- Reopening a P2P room now waits for the previous session to close.
+    - The previous session can no longer remove the new session’s subscriptions after we reconnect.
+
+- On iOS, LiveSync now preserves the UTF-8 byte order mark (BOM) when importing and rescanning text files. ([#1056](https://github.com/vrtmrz/obsidian-livesync/issues/1056))
+
 - Object Storage sync now preserves a literal `\f` at the start of a Chunk, for example in the LaTeX command `\frac`. ([#1439](https://github.com/vrtmrz/obsidian-livesync/issues/1439))
-    - Updating does not repair Chunks already stored incorrectly on a device. If a note was affected, please back up all copies and follow the [Fetch recovery steps](docs/troubleshooting.md#object-storage-drops-characters-from-a-note). Some older records remain ambiguous when Chunk IDs cannot be verified.
+    - Updating does not repair Chunks already stored incorrectly on a device. If a note was affected, please pause synchronisation, back up all copies, and follow the [Fetch recovery steps](docs/troubleshooting.md#object-storage-drops-characters-from-a-note).
+    - Some older records remain ambiguous when LiveSync cannot verify the Chunk ID.
+
+### CLI
+
+- The CLI reduces disk writes during synchronisation by saving only changed key-value pairs and queue entries. ([PR #1381](https://github.com/vrtmrz/obsidian-livesync/pull/1381))
+    - When we first open each Vault with the updated CLI, it imports any existing `keyvalue-db.json` into `keyvalue-db.sqlite` and renames the original file to `keyvalue-db.json.imported`.
+
+### Acknowledgements
+
+- Thank you, @ndbroadbent, for helping reduce disk writes in the CLI. ([PR #1381](https://github.com/vrtmrz/obsidian-livesync/pull/1381))
+
+### A note on P2P compatibility
+
+As many of us know, P2P synchronisation is designed for devices running the same version of Self-hosted LiveSync. In practice, different versions usually work together. This is the first time in a while that we need to make sure they all match.
+
+Before we resume P2P synchronisation, please update Self-hosted LiveSync to the same version on all devices, including any CLI and WebPeer clients we use.
 
 ## 1.0.57
 

@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { readFile, readdir } from "node:fs/promises";
@@ -11,6 +12,7 @@ import {
     configureObjectStorage,
     createE2eObjectStoragePluginData,
     createE2eObsidianDeviceLocalState,
+    initialiseTemporaryDatabase,
     prepareRemote,
     pushLocalChanges,
     waitForLiveSyncCoreReady,
@@ -45,6 +47,11 @@ const conflictPathNfc = conflictPathNfd.normalize("NFC");
 const controlNameNfd = "ordinary-e\u0301.md";
 const controlPathNfd = `${relativeFolder}/${folderNfd}/${controlNameNfd}`;
 const controlContent = "# NFC control\n\nThis ordinary, non-conflicted note keeps one NFC-equivalent path.\n";
+const markerPath = `${relativeFolder}/literal-marker.md`;
+// #1439: these bytes put a literal backslash and f at the second Rabin–Karp Chunk boundary.
+const markerChunks = ["a".repeat(128) + "41 $", "\\frac{1}{2}$"];
+const markerNote = markerChunks.join("");
+const markerBytes = Buffer.from(markerNote, "utf8");
 const baseContent = [
     "# Journal resend conflict fixture",
     "",
@@ -248,14 +255,16 @@ async function startSession(
         vault,
         startupGraceMs: Number(process.env.E2E_OBSIDIAN_STARTUP_GRACE_MS ?? 1000),
         env: { E2E_OBSIDIAN_REMOTE_DEBUGGING_PORT: String(port) },
+        artifactRoot: process.env.E2E_OBSIDIAN_ARTIFACT_ROOT,
         ...(configure
             ? {
-                  pluginData: createE2eObjectStoragePluginData(storage, { pathNormalizationVersion: 1 }),
+                  pluginData: createE2eObjectStoragePluginData(storage, { pathNormalizationVersion: 1, isConfigured: false }),
                   localStorageEntries: createE2eObsidianDeviceLocalState(vault.name),
               }
             : {}),
     });
     try {
+        if (configure) await initialiseTemporaryDatabase(cliBinary, session.cliEnv, vault.name);
         await waitForLiveSyncCoreReady(cliBinary, session.cliEnv, timeoutMs);
         if (configure) {
             const configured = await configureObjectStorage(cliBinary, session.cliEnv, storage, overrides);
@@ -487,6 +496,44 @@ async function storeCompetingLeaf(
         ].join(""),
         env,
         timeoutMs
+    );
+}
+
+async function assertMarkerChunkBoundary(cliBinary: string, env: NodeJS.ProcessEnv): Promise<void> {
+    const entry = await waitForLocalDatabaseEntry(cliBinary, env, markerPath, { timeoutMs });
+    assert.equal(entry.children.length, markerChunks.length, "Unexpected literal marker Chunk count.");
+    const pieces = await evalObsidianJson<string[]>(
+        cliBinary,
+        `(async()=>{
+            const db=app.plugins.plugins["obsidian-livesync"].core.localDatabase;
+            const entry=await db.getDBEntry(${JSON.stringify(markerPath)},{rev:${JSON.stringify(entry.rev)}},false,true,true);
+            return JSON.stringify(entry.data);
+        })()`,
+        env,
+        timeoutMs
+    );
+    assert.deepEqual(pieces, markerChunks, "The literal marker must start the second Chunk and survive Fetch.");
+}
+
+async function waitForMarkerVaultBytes(vaultPath: string, stage: string): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    let lastError: unknown;
+    while (Date.now() < deadline) {
+        try {
+            const actual = await readFile(join(vaultPath, markerPath));
+            assertEqual(
+                actual.equals(markerBytes),
+                true,
+                `${stage}: the literal marker Vault bytes differ (expected ${markerBytes.length} bytes, actual ${actual.length} bytes).`
+            );
+            return;
+        } catch (error) {
+            lastError = error;
+            await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+    }
+    throw new Error(
+        `Timed out waiting for the literal marker Vault bytes: ${lastError instanceof Error ? lastError.message : String(lastError)}`
     );
 }
 
@@ -808,6 +855,8 @@ async function runCase(
         await createVaultNote(cliBinary, sourceSession.cliEnv, conflictPathNfd, baseContent);
         await createVaultNote(cliBinary, sourceSession.cliEnv, controlPathNfd, controlContent);
         await assertSinglePhysicalUnicodeFile(sourceVault.path, controlPathNfd, controlContent);
+        await createVaultNote(cliBinary, sourceSession.cliEnv, markerPath, markerNote);
+        await assertMarkerChunkBoundary(cliBinary, sourceSession.cliEnv);
 
         const initialEntry: LocalDatabaseEntry = await waitForLocalDatabaseEntry(
             cliBinary,
@@ -908,6 +957,8 @@ async function runCase(
         await postponeConflictIfOpen(receiverSession);
         assertSameConflictTree(receivedTree, sourceTree, "Fresh receiver after Standard Fetch");
         await waitForSinglePhysicalUnicodeFile(receiverVault.path, controlPathNfd, controlContent);
+        await waitForMarkerVaultBytes(receiverVault.path, "Fresh receiver after Standard Fetch");
+        await assertMarkerChunkBoundary(cliBinary, receiverSession.cliEnv);
 
         await receiverSession.app.stop();
         receiverSession = undefined;
@@ -931,6 +982,7 @@ async function runCase(
             "Restart changed the common ancestor body's availability."
         );
         await waitForSinglePhysicalUnicodeFile(receiverVault.path, controlPathNfd, controlContent);
+        await waitForMarkerVaultBytes(receiverVault.path, "Receiver after full Obsidian restart");
 
         const validJournalKey = rebuiltKeys.find((key) => key.endsWith("-docs.jsonl.gz"));
         if (!validJournalKey) throw new Error("A valid Journal fixture is required for recovery testing.");

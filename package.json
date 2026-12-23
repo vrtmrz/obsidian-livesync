@@ -70,6 +70,7 @@
         "test:e2e:obsidian:settings-ui": "tsx test/e2e-obsidian/scripts/settings-ui.ts",
         "test:e2e:obsidian:configuration-encryption": "tsx test/e2e-obsidian/scripts/configuration-encryption.ts",
         "test:e2e:obsidian:configuration-encryption-sync": "tsx test/e2e-obsidian/scripts/configuration-encryption-sync.ts",
+        "test:e2e:obsidian:bom-rescan": "tsx test/e2e-obsidian/scripts/bom-rescan.ts",
         "test:e2e:obsidian:review-harness": "tsx test/e2e-obsidian/scripts/review-harness.ts",
         "test:e2e:obsidian:database-probe": "node --import tsx test/e2e-obsidian/scripts/database-probe.ts",
         "test:e2e:obsidian:database-recovery": "node --import tsx test/e2e-obsidian/scripts/database-recovery.ts",

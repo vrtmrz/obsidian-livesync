@@ -203,6 +203,16 @@ async function startSession(
         vault,
         startupGraceMs: Number(process.env.E2E_OBSIDIAN_STARTUP_GRACE_MS ?? 1000),
         env: sessionEnvironment(port),
+        lifecycle: {
+            // The Compose environment has no system trash, so use the Vault-local trash.
+            beforeLaunch: async () => {
+                const appJsonPath = join(vault.path, ".obsidian", "app.json");
+                const appJson = JSON.parse(await readFile(appJsonPath, "utf8")) as Record<string, unknown>;
+                if (appJson.trashOption === "local") return;
+                appJson.trashOption = "local";
+                await writeFile(appJsonPath, JSON.stringify(appJson));
+            },
+        },
     });
     context.activeSessions.add(session);
     return session;
@@ -454,7 +464,8 @@ async function waitForDetectedPeer(port: number): Promise<void> {
         );
         await pane.getByRole("button", { name: "Refresh", exact: true }).click({ timeout: uiTimeoutMs });
         const peer = pane.locator(".peer-item").first();
-        await peer.waitFor({ state: "visible", timeout: uiTimeoutMs });
+        // Relay discovery can span a full Trystero announcement interval (60 s).
+        await peer.waitFor({ state: "visible", timeout: syncTimeoutMs });
         const allow = peer.getByRole("button", { name: "Allow in session", exact: true });
         if (await allow.isVisible()) await allow.click({ timeout: uiTimeoutMs });
         await pane.getByRole("button", { name: "Replicate now" }).first().waitFor({
@@ -673,6 +684,22 @@ async function waitForVaultAbsence(vaultPath: string, path: string): Promise<voi
     throw new Error("The retired path is still present: " + path);
 }
 
+async function readDeletionState(cliBinary: string, session: ObsidianLiveSyncSession, id: string) {
+    return await evalObsidianJson<{ deleted: boolean; revision?: string; conflicts: string[] }>(
+        cliBinary,
+        `(async()=>{
+            const db=app.plugins.plugins["obsidian-livesync"].core.localDatabase;
+            const {rows:[row]}=await db.allDocsRaw({keys:[${JSON.stringify(id)}],include_docs:true,conflicts:true});
+            return JSON.stringify({
+                deleted:!!(row?.value?.deleted || row?.doc?._deleted || row?.doc?.deleted),
+                revision:row?.value?.rev,
+                conflicts:row?.doc?._conflicts??[]
+            });
+        })()`,
+        session.cliEnv
+    );
+}
+
 async function verifyRenameAndDeletion(
     context: RunnerContext,
     sessionA: ObsidianLiveSyncSession,
@@ -706,19 +733,46 @@ async function verifyRenameAndDeletion(
     assertEqual(renamedAtSource.id, renamed.id, "The renamed note has different peer IDs.");
     await waitForVaultAbsence(vaultA.path, oldPath);
     await waitForVaultAbsence(vaultB.path, oldPath);
+    const recordedRevision = await evalObsidianJson<string | null>(
+        context.cliBinary,
+        `(async()=>{
+            const core=app.plugins.plugins["obsidian-livesync"].core;
+            const store=core.services.keyValueDB.openSimpleStore("file-reflection-provenance-v1");
+            return JSON.stringify((await store.get(${JSON.stringify(newPath)}))?.revision ?? null);
+        })()`,
+        sessionB.cliEnv
+    );
+    console.log("P2P NFC rename before deletion:", { revision: renamed.rev, recordedRevision });
     await evalObsidianJson<boolean>(
         context.cliBinary,
-        `(async()=>{const file=app.vault.getFiles().find(file=>file.path.normalize('NFC')===${JSON.stringify(newPath)});if(!file)throw new Error('Missing deletion source');await app.vault.delete(file);return JSON.stringify(true);})()`,
+        `(async()=>{const file=app.vault.getFiles().find(file=>file.path.normalize('NFC')===${JSON.stringify(newPath)});if(!file)throw new Error('Missing deletion source');await app.vault.delete(file);await app.plugins.plugins['obsidian-livesync'].core.services.fileProcessing.commitPendingFileEvents();return JSON.stringify(true);})()`,
         sessionA.cliEnv
     );
+    // A manual pull cannot transfer a deletion until the source has persisted it.
+    const localDeadline = Date.now() + syncTimeoutMs;
+    let source = await readDeletionState(context.cliBinary, sessionA, renamed.id);
+    while (!source.deleted && Date.now() < localDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        source = await readDeletionState(context.cliBinary, sessionA, renamed.id);
+    }
+    if (!source.deleted || !source.revision || source.conflicts.length) {
+        throw new Error("The source did not record an unambiguous deletion: " + JSON.stringify(source));
+    }
+    console.log("P2P NFC source deletion recorded:", source.revision);
     let finished = false;
     const acceptor = acceptConnectionRequests([portA, portB], () => finished);
     try {
         const deadline = Date.now() + syncTimeoutMs;
-        while ((await readVaultFileState(vaultB.path, newPath)).found && Date.now() < deadline) {
+        let receiver = await readDeletionState(context.cliBinary, sessionB, renamed.id);
+        while (!receiver.deleted && Date.now() < deadline) {
             await replicateFromStatusPane(portB);
             await new Promise((resolve) => setTimeout(resolve, 500));
+            receiver = await readDeletionState(context.cliBinary, sessionB, renamed.id);
         }
+        if (!receiver.deleted || receiver.revision !== source.revision || receiver.conflicts.length) {
+            throw new Error("The receiver did not retain the source deletion: " + JSON.stringify({ source, receiver }));
+        }
+        console.log("P2P NFC receiver deletion verified:", receiver.revision);
         await waitForVaultAbsence(vaultA.path, newPath);
         await waitForVaultAbsence(vaultB.path, newPath);
     } finally {

@@ -10,6 +10,7 @@ import {
     loadCouchDbConfig,
     makeUniqueDatabaseName,
     putCouchDbDocument,
+    waitForCouchDbDocs,
 } from "../runner/couchdb.ts";
 import { discoverObsidianCli, requireObsidianBinary } from "../runner/environment.ts";
 import {
@@ -17,6 +18,7 @@ import {
     configureCouchDb,
     createE2eCouchDbPluginData,
     createE2eObsidianDeviceLocalState,
+    initialiseTemporaryDatabase,
     prepareRemote,
     pushLocalChanges,
     waitForLiveSyncCoreReady,
@@ -106,9 +108,11 @@ async function main(): Promise<void> {
             cliBinary: cli.binary,
             vault,
             startupGraceMs: Number(process.env.E2E_OBSIDIAN_STARTUP_GRACE_MS ?? 1000),
-            pluginData: createE2eCouchDbPluginData(couchDbSettings, settings),
+            artifactRoot: process.env.E2E_OBSIDIAN_ARTIFACT_ROOT,
+            pluginData: createE2eCouchDbPluginData(couchDbSettings, { ...settings, isConfigured: false }),
             localStorageEntries: createE2eObsidianDeviceLocalState(vault.name),
         });
+        await initialiseTemporaryDatabase(cli.binary, session.cliEnv, vault.name);
         await waitForLiveSyncCoreReady(cli.binary, session.cliEnv);
         await assertE2eCompatibilityMarker(cli.binary, session.cliEnv);
         await configureCouchDb(cli.binary, session.cliEnv, couchDbSettings, settings);
@@ -127,27 +131,63 @@ async function main(): Promise<void> {
             );
         }
 
-        const start = await evalObsidianJson<{ status: string }>(
+        // #1401: request a manual sync between catch-up and the live connection.
+        // Keep the real provider and CouchDB transfer on both sides of this boundary.
+        const start = await evalObsidianJson<{ status: string; manual?: { status: string; reason?: string } }>(
             cli.binary,
-            [
-                "(async()=>{",
-                "const core=app.plugins.plugins['obsidian-livesync'].core;",
-                "await core.services.setting.applyExternalSettings({liveSync:true},true);",
-                "await core.services.control.applySettings();",
-                "const result=await core.services.replication.startContinuous({trigger:'daemon',interaction:{kind:'forbidden'}});",
-                "return JSON.stringify(result);",
-                "})()",
-            ].join(""),
-            session.cliEnv
+            `(async()=>{
+                const core=app.plugins.plugins['obsidian-livesync'].core;
+                await core.services.setting.applyExternalSettings({liveSync:true},true);
+                await core.services.control.applySettings();
+                const replicator=core.services.replicator.getActiveReplicator();
+                const open=replicator.openReplicationConnection;
+                let manual;
+                const entered=Promise.withResolvers();
+                replicator.openReplicationConnection=async function(...args){
+                    if(args[1] && !manual){
+                        if(this.controller) throw new Error("Live transfer already started");
+                        manual=core.services.replication.replicateUserInitiated();
+                        entered.resolve(manual);
+                        await manual;
+                    }
+                    return open.apply(this,args);
+                };
+                let timer;
+                try {
+                    const timeout=new Promise((_,reject)=>{
+                        timer=setTimeout(()=>reject(new Error("Manual sync did not settle during live connection setup")),15000);
+                    });
+                    const start=core.services.replication.startContinuous({trigger:'daemon',interaction:{kind:'forbidden'}});
+                    const [result,outcome]=await Promise.race([Promise.all([start,entered.promise]),timeout]);
+                    return JSON.stringify({status:result.status,manual:outcome});
+                } finally {
+                    clearTimeout(timer);
+                    replicator.openReplicationConnection=open;
+                }
+            })()`,
+            session.cliEnv,
+            25000
         );
-        if (start.status !== "completed")
-            throw new Error(`Continuous replication did not start: ${JSON.stringify(start)}`);
+        if (
+            start.status !== "completed" ||
+            start.manual?.status !== "blocked" ||
+            start.manual.reason !== "replication-in-progress"
+        )
+            throw new Error(`Unexpected continuous and manual sync results: ${JSON.stringify(start)}`);
         await waitForState(
             cli.binary,
             session.cliEnv,
             (state) => state.hasActiveReplicator && state.continuousTaskActive && state.syncStatus === "PAUSED",
             "a caught-up continuous Replicator"
         );
+
+        const livePath = "E2E/remote-feature/after-manual-sync.md";
+        await writeFile(join(vault.path, livePath), "Still synchronising after the manual request.\n");
+        const liveEntry = await waitForLocalDatabaseEntry(cli.binary, session.cliEnv, livePath);
+        await waitForCouchDbDocs(couchDb, dbName, (docs) =>
+            docs.some((doc) => doc._id === liveEntry.id && doc._rev === liveEntry.rev)
+        );
+        console.log("Manual sync was blocked during live setup and continuous replication uploaded the next edit.");
 
         await putCouchDbDocument(couchDb, dbName, {
             ...initialVersion,
@@ -173,7 +213,12 @@ async function main(): Promise<void> {
 
         await session.app.stop();
         session = undefined;
-        session = await startObsidianLiveSyncSession({ binary, cliBinary: cli.binary, vault });
+        session = await startObsidianLiveSyncSession({
+            binary,
+            cliBinary: cli.binary,
+            vault,
+            artifactRoot: process.env.E2E_OBSIDIAN_ARTIFACT_ROOT,
+        });
         await waitForLiveSyncCoreReady(cli.binary, session.cliEnv);
         const afterRestart = await waitForState(
             cli.binary,
