@@ -56,4 +56,33 @@ describe("Check server requirements", () => {
         expect(messages).not.toContain($msg("obsidianLiveSyncSettingTab.warnNoAdmin"));
         expect(messages).not.toContain($msg("obsidianLiveSyncSettingTab.okAdminPrivileges"));
     });
+
+    it.each([
+        "app://obsidian.md, capacitor://localhost, http://localhost",
+        "app://obsidian.md \t\v\f, \t\v\fcapacitor://localhost,http://localhost",
+        "https://example.com, *",
+    ])("accepts %j as the CORS origins", async (origins) => {
+        requestUrl.mockReturnValue({ json: { cors: { origins } }, headers: {} });
+
+        const messages = (await checkConfig(settings)).map(({ message }) => message);
+
+        expect(messages).toContain($msg("obsidianLiveSyncSettingTab.okCorsOrigins"));
+    });
+
+    it.each([
+        [
+            "https://example.com, app://obsidian.md",
+            "https://example.com,app://obsidian.md,capacitor://localhost,http://localhost",
+        ],
+        [
+            "app://obsidian.md,\u00a0capacitor://localhost,\u00a0http://localhost",
+            "app://obsidian.md,capacitor://localhost,http://localhost",
+        ],
+    ])("reports %j as the CORS origins and proposes %j", async (origins, expectedValue) => {
+        requestUrl.mockReturnValue({ json: { cors: { origins } }, headers: {} });
+
+        expect(await checkConfig(settings)).toContainEqual(
+            expect.objectContaining({ result: "error", settingKey: "cors/origins", expectedValue })
+        );
+    });
 });
