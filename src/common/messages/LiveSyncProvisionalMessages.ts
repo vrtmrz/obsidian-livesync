@@ -96,6 +96,15 @@ export const liveSyncProvisionalEnglishMessages = {
         "(RegExp) Skip changes to matching normal and hidden files, locally and remotely.",
     "Mute version notices": "Mute version notices",
     "Unmute version notices": "Unmute version notices",
+    "Device name": "Device name",
+    "Name this device": "Name this device",
+    "Rename this device": "Rename this device",
+    "Save name": "Save name",
+    "Every device using this remote can see this name. It is stored there as plain text, even when end-to-end encryption is enabled. Leave it empty to remove the name.":
+        "Every device using this remote can see this name. It is stored there as plain text, even when end-to-end encryption is enabled. Leave it empty to remove the name.",
+    "This name change has not reached the remote yet. It is sent the next time synchronisation starts.":
+        "This name change has not reached the remote yet. It is sent the next time synchronisation starts.",
+    "The device name could not be saved. Try again.": "The device name could not be saved. Try again.",
     "Forget device record…": "Forget device record…",
     "Forget device record": "Forget device record",
     "Version notice choices are saved only for this Vault on this device. Compatibility checks remain enabled.":

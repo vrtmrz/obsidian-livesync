@@ -30,6 +30,12 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
     - Updating does not repair Chunks already stored incorrectly on a device. If a note was affected, please pause synchronisation, back up all copies, and follow the [Fetch recovery steps](docs/troubleshooting.md#object-storage-drops-characters-from-a-note).
     - Some older records remain ambiguous when LiveSync cannot verify the Chunk ID.
 
+### Improved
+
+- We can now recognise devices by name in **Joined devices**. ([#1411](https://github.com/vrtmrz/obsidian-livesync/issues/1411))
+    - Choose **Name this device** on each device, or use the CLI command `device-name`. The name appears on the other devices after the named device next starts synchronisation.
+    - Names are optional and do not change device IDs. They are stored on the remote as plain text, even when end-to-end encryption is enabled.
+
 ### CLI
 
 - The CLI reduces disk writes during synchronisation by saving only changed key-value pairs and queue entries. ([PR #1381](https://github.com/vrtmrz/obsidian-livesync/pull/1381))

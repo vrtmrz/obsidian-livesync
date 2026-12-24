@@ -3,10 +3,15 @@ import {
     NODEINFO_DOCID,
     REMOTE_COUCHDB,
     REMOTE_MINIO,
+    SETTING_KEY_JOINED_DEVICE_NAME,
     type EntryNodeInfo,
     type RemoteDBSettings,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { REMOTE_RESOURCE_KINDS, type JoinedDevicesSnapshot } from "@vrtmrz/livesync-commonlib/replication";
+import {
+    normaliseJoinedDeviceName,
+    REMOTE_RESOURCE_KINDS,
+    type JoinedDevicesSnapshot,
+} from "@vrtmrz/livesync-commonlib/replication";
 import type { ObsidianNoticeGroups } from "@/modules/services/ObsidianNoticeGroups";
 import JoinedDevicesDialog from "./joinedDevices/JoinedDevicesDialog.svelte";
 import { withOwnedRemoteResource } from "@/common/core/replication/ownedRemoteResource";
@@ -52,6 +57,15 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
     const getHiddenVersionNoticeDeviceIds = async (): Promise<string[]> => {
         const stored = await services.config.getObject(hiddenVersionNoticeDeviceIdsKey);
         return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
+    };
+
+    /** Read this device's name, or return `undefined` when device-local storage is unavailable. */
+    const getOwnName = async (): Promise<string | undefined> => {
+        try {
+            return normaliseJoinedDeviceName(await services.config.getValue(SETTING_KEY_JOINED_DEVICE_NAME, ""));
+        } catch {
+            return undefined;
+        }
     };
 
     const notify = (
@@ -124,6 +138,16 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
             return info.nodeid;
         };
         return {
+            setOwnName: async (name) => {
+                assertCurrent();
+                const normalised = normaliseJoinedDeviceName(name);
+                if (normalised === "") {
+                    await services.config.delete(SETTING_KEY_JOINED_DEVICE_NAME);
+                } else {
+                    await services.config.setValue(SETTING_KEY_JOINED_DEVICE_NAME, normalised);
+                }
+                assertCurrent();
+            },
             setVersionNoticesHidden: async (id, hidden) => {
                 if (id === (await ownId())) {
                     throw new Error("Version Notices cannot be hidden for this device");
@@ -151,6 +175,7 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
                     assertCurrent();
                     const snapshot = await ownedResource.read();
                     const hiddenIds = await getHiddenVersionNoticeDeviceIds().catch((): string[] => []);
+                    const ownName = await getOwnName();
                     assertCurrent();
                     notify(snapshot, id, identity!, hiddenIds);
                     return joinedDevicesView(
@@ -160,6 +185,7 @@ export function useJoinedDevicesFeature(host: JoinedDevicesHost, notices: Obsidi
                             platform: services.API.getPlatform(),
                             pluginVersion: services.API.getPluginVersion(),
                             appVersion: services.API.getAppVersion(),
+                            ...(ownName === undefined ? {} : { name: ownName || undefined }),
                         },
                         hiddenIds
                     );

@@ -29,7 +29,10 @@ import {
     configureObjectStorage,
     createE2eCouchDbPluginData,
     createE2eObjectStoragePluginData,
+    createE2eObsidianDeviceLocalState,
+    initialiseTemporaryDatabase,
     prepareRemote,
+    pushLocalChanges,
     waitForLiveSyncCoreReady,
 } from "../runner/liveSyncWorkflow.ts";
 import {
@@ -48,6 +51,8 @@ const uiTimeoutMs = Number(process.env.E2E_OBSIDIAN_JOINED_DEVICES_TIMEOUT_MS ??
 const commandId = "obsidian-livesync:joined-devices";
 const targetId = "joined-devices-target";
 const retainedId = "joined-devices-retained";
+const selfName = "E2E study laptop";
+const targetName = "E2E tablet";
 const initialPlatform = "E2E Android tablet";
 const refreshedPlatform = "E2E refreshed platform";
 const connectedAt = Date.UTC(2026, 0, 12, 9, 30, 0);
@@ -67,6 +72,7 @@ type DeviceInfo = {
     platform: string;
     progress: string;
     last_connected: number;
+    display_name?: string;
 };
 
 type JoinedDevicesMilestone = CouchDbDocument & {
@@ -206,6 +212,7 @@ function createFixture(self: SelfDeviceInfo): DeviceFixture {
                 platform: initialPlatform,
                 progress: "ready",
                 last_connected: connectedAt,
+                display_name: targetName,
             },
             [retainedId]: {
                 device_name: "E2E retained device",
@@ -233,15 +240,48 @@ function createFixture(self: SelfDeviceInfo): DeviceFixture {
     return { milestone, preferredTweaks };
 }
 
-async function openFromRemoteSettings(page: Page): Promise<Locator> {
+async function openFromRemoteSettings(page: Page, expectedId = targetId): Promise<Locator> {
     const settings = await openLiveSyncSettings(page, uiTimeoutMs);
     const remoteConfiguration = await settings.openPage("Remote Configuration");
     await remoteConfiguration
         .getByRole("button", { name: "Review devices", exact: true })
         .click({ timeout: uiTimeoutMs });
     const dialogue = await waitForVisibleObsidianDialogue(page, "Joined devices", uiTimeoutMs);
-    await dialogue.getByText(targetId, { exact: true }).waitFor({ state: "visible", timeout: uiTimeoutMs });
+    await dialogue.getByText(expectedId, { exact: true }).waitFor({ state: "visible", timeout: uiTimeoutMs });
     return dialogue;
+}
+
+function moreActionsLabel(id: string): string {
+    return `More actions for ${id === targetId ? `${targetName} (${targetId})` : id}`;
+}
+
+async function assertDeviceName(card: Locator, name: string): Promise<void> {
+    assertEqual((await card.locator(".device-name").innerText()).trim(), name, "The device name did not match.");
+}
+
+/** Name this device through the dialogue, then synchronise so that the remote records it. */
+async function nameThisDevice(page: Page, self: SelfDeviceInfo): Promise<void> {
+    const dialogue = await openFromRemoteSettings(page, self.id);
+    const card = deviceCard(dialogue, self.id);
+    const input = card.getByRole("textbox", { name: "Device name", exact: true });
+
+    await card.getByRole("button", { name: "Name this device", exact: true }).click({ timeout: uiTimeoutMs });
+    await input.fill("Discarded name");
+    await card.getByRole("button", { name: "Cancel", exact: true }).click({ timeout: uiTimeoutMs });
+    assertEqual(await card.locator(".device-name").count(), 0, "Cancelling saved the device name.");
+
+    await card.getByRole("button", { name: "Name this device", exact: true }).click({ timeout: uiTimeoutMs });
+    await input.fill(`  ${selfName}  `);
+    await input.press("Enter");
+    await card.locator(".device-name").waitFor({ state: "visible", timeout: uiTimeoutMs });
+    await assertDeviceName(card, selfName);
+    await card
+        .getByText("This name change has not reached the remote yet.", { exact: false })
+        .waitFor({ state: "visible", timeout: uiTimeoutMs });
+
+    await dialogue.getByRole("button", { name: "Close", exact: true }).click({ timeout: uiTimeoutMs });
+    const settings = await openLiveSyncSettings(page, uiTimeoutMs);
+    await settings.close();
 }
 
 async function assertInitialDialogue(dialogue: Locator, self: SelfDeviceInfo, page: Page): Promise<void> {
@@ -258,6 +298,7 @@ async function assertInitialDialogue(dialogue: Locator, self: SelfDeviceInfo, pa
         self.id,
         "The current device was not listed first."
     );
+    await assertDeviceName(selfCard, selfName);
     await selfCard.getByText("This device", { exact: true }).waitFor({ state: "visible", timeout: uiTimeoutMs });
     await selfCard.getByText("Locked out", { exact: true }).waitFor({ state: "visible", timeout: uiTimeoutMs });
     await selfCard.getByText("Not accepted", { exact: true }).waitFor({ state: "visible", timeout: uiTimeoutMs });
@@ -268,12 +309,13 @@ async function assertInitialDialogue(dialogue: Locator, self: SelfDeviceInfo, pa
     await assertDetail(selfCard, "Plug-in version", self.pluginVersion);
     await assertDetail(selfCard, "App version", self.appVersion);
     assertEqual(
-        await selfCard.getByRole("button", { name: `More actions for ${self.id}`, exact: true }).count(),
+        await selfCard.getByRole("button", { name: /^More actions for/u }).count(),
         0,
         "The current device exposed a forget control."
     );
 
     const targetCard = deviceCard(dialogue, targetId);
+    await assertDeviceName(targetCard, targetName);
     await assertDetail(targetCard, "Platform", initialPlatform);
     await assertDetail(targetCard, "Plug-in version", "999.0.0");
     await assertDetail(targetCard, "App version", "1.99.0-test");
@@ -282,6 +324,7 @@ async function assertInitialDialogue(dialogue: Locator, self: SelfDeviceInfo, pa
     await targetCard.getByText("Accepted", { exact: true }).waitFor({ state: "visible", timeout: uiTimeoutMs });
 
     const retainedCard = deviceCard(dialogue, retainedId);
+    assertEqual(await retainedCard.locator(".device-name").count(), 0, "An unnamed device showed another name.");
     await assertDetail(retainedCard, "Platform", "E2E Linux desktop");
     await assertDetail(retainedCard, "Plug-in version", "0.1.0");
     await assertDetail(retainedCard, "App version", "1.88.0-test");
@@ -325,7 +368,7 @@ async function refreshRemotePlatform(page: Page, remote: JoinedDevicesRemote): P
 
 async function openDeviceActions(dialogue: Locator, id: string): Promise<Locator> {
     await deviceCard(dialogue, id)
-        .getByRole("button", { name: `More actions for ${id}`, exact: true })
+        .getByRole("button", { name: moreActionsLabel(id), exact: true })
         .click({ timeout: uiTimeoutMs });
     const menu = dialogue.page().locator(".menu:visible").last();
     await menu.getByText("Forget device record…", { exact: true }).waitFor({ state: "visible", timeout: uiTimeoutMs });
@@ -510,8 +553,10 @@ async function main(): Promise<void> {
             cliBinary: cli.binary,
             vault,
             startupGraceMs: Number(process.env.E2E_OBSIDIAN_STARTUP_GRACE_MS ?? 1000),
-            pluginData: remote.pluginData,
+            pluginData: { ...remote.pluginData, isConfigured: false },
+            localStorageEntries: createE2eObsidianDeviceLocalState(vault.name),
         });
+        await initialiseTemporaryDatabase(cli.binary, session.cliEnv, vault.name);
         await waitForLiveSyncCoreReady(cli.binary, session.cliEnv);
         await assertE2eCompatibilityUnpaused(cli.binary, session.cliEnv, session.remoteDebuggingPort);
         await remote.configure(cli.binary, session.cliEnv);
@@ -519,6 +564,12 @@ async function main(): Promise<void> {
         await prepareRemote(cli.binary, session.cliEnv);
 
         const self = await readSelfDeviceInfo(cli.binary, session.cliEnv);
+        await withObsidianPage(session.remoteDebuggingPort, (page) => nameThisDevice(page, self));
+        await pushLocalChanges(cli.binary, session.cliEnv);
+        const registered = (await remote.read()).node_info[self.id];
+        assertEqual(registered?.display_name, selfName, "Synchronising did not record the name of this device.");
+        assert(registered.device_name !== selfName, "Naming this device changed its legacy Vault-based name.");
+
         const fixture = createFixture(self);
         const preparedMilestone = await remote.read();
         await remote.write({
@@ -774,6 +825,7 @@ async function main(): Promise<void> {
                 await deviceCard(dialogue, retainedId)
                     .locator("button.version-notice-action:enabled")
                     .waitFor({ state: "visible", timeout: uiTimeoutMs });
+                await assertDeviceName(deviceCard(dialogue, self.id), selfName);
                 assertEqual(
                     await deviceCard(dialogue, retainedId)
                         .getByRole("button", { name: "Unmute version notices", exact: true })

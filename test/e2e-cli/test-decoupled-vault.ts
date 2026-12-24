@@ -1,8 +1,8 @@
 /**
  * Node.js port of test-decoupled-vault-linux.sh
  *
- * Tests push, pull, and mirror command behaviour when the vault directory is
- * decoupled (separated) from the database directory.
+ * Tests push, pull, mirror, and device-name command behaviour when the vault
+ * directory is decoupled (separated) from the database directory.
  *
  * Run:
  *   node --test test-decoupled-vault.ts
@@ -14,11 +14,28 @@ import { mkdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 
 import { join } from "node:path";
 import { TempDir } from "./helpers/temp.ts";
-import { runCliOrFail } from "./helpers/cli.ts";
+import { startCliInBackground } from "./helpers/backgroundCli.ts";
+import { runCli, runCliOrFail } from "./helpers/cli.ts";
 import { applyCouchdbSettings, initSettingsFile, markSettingsConfigured } from "./helpers/settings.ts";
 import { startCouchdb, stopCouchdb } from "./helpers/docker.ts";
 
 const REMOTE_PATH = process.env["REMOTE_PATH"] ?? "test/push-pull-decoupled.txt";
+
+/** Read the device names recorded in the remote milestone document. */
+async function readRecordedDeviceNames(
+    uri: string,
+    user: string,
+    password: string,
+    dbname: string
+): Promise<(string | undefined)[]> {
+    const response = await fetch(`${uri.replace(/\/$/, "")}/${dbname}/_local/obsydian_livesync_milestone`, {
+        headers: { Authorization: `Basic ${btoa(`${user}:${password}`)}` },
+    });
+    if (response.status === 404) return [];
+    assert.ok(response.ok, `Could not read the milestone document: ${response.status}`);
+    const { node_info } = (await response.json()) as { node_info?: Record<string, { display_name?: string }> };
+    return Object.values(node_info ?? {}).map((info) => info.display_name);
+}
 
 test("decoupled database and vault", async () => {
     await using workDir = await TempDir.create("livesync-cli-decoupled");
@@ -82,6 +99,40 @@ test("decoupled database and vault", async () => {
         const restored = await readFile(restoredFile, "utf8");
         assert.deepStrictEqual(restored, content, "mirror with decoupled vault content mismatch");
         console.log("[PASS] mirror with decoupled vault matched");
+
+        // 5. A name set without --vault must reach the remote from a daemon which selects the decoupled vault
+        console.log("[INFO] device-name without --vault, then daemon with decoupled vault");
+        await runCliOrFail(dbDir, "--settings", settingsFile, "device-name", "Decoupled server");
+        const daemon = startCliInBackground(dbDir, "--vault", vaultDir, "--settings", settingsFile, "daemon");
+        try {
+            const deadline = Date.now() + 20000;
+            let names: (string | undefined)[] = [];
+            while (Date.now() < deadline && !names.includes("Decoupled server")) {
+                await new Promise((resolve) => setTimeout(resolve, 250));
+                names = await readRecordedDeviceNames(uri, user, password, dbname);
+            }
+            assert.deepStrictEqual(names, ["Decoupled server"], `device name was not recorded\n${daemon.combined}`);
+
+            // The daemon owns the local database, so a concurrent rename must fail instead of reporting success
+            const concurrent = await runCli(dbDir, "--settings", settingsFile, "device-name", "Ignored name");
+            assert.notStrictEqual(concurrent.code, 0, "device-name succeeded while the daemon was running");
+            assert.ok(concurrent.combined.includes("Failed to initialize LiveSync"), concurrent.combined);
+        } finally {
+            await daemon.stop();
+        }
+        const retained = await runCliOrFail(dbDir, "--settings", settingsFile, "device-name");
+        assert.ok(retained.includes("Decoupled server"), "the refused command changed the device name");
+        console.log("[PASS] device name with decoupled vault recorded");
+
+        // 6. Fast Fetch selects another local database, and the same device must keep its name there
+        await runCliOrFail(dbDir, "--vault", vaultDir, "--settings", settingsFile, "--force", "fetch-fast");
+        const { additionalSuffixOfDatabaseName } = JSON.parse(await readFile(settingsFile, "utf8")) as {
+            additionalSuffixOfDatabaseName?: string;
+        };
+        assert.ok(additionalSuffixOfDatabaseName, "Fast Fetch did not select another local database");
+        const fetched = await runCliOrFail(dbDir, "--settings", settingsFile, "device-name");
+        assert.ok(fetched.includes("Decoupled server"), "Fast Fetch lost the device name");
+        console.log("[PASS] device name retained after Fast Fetch");
     } finally {
         if (shouldStartDocker && !keepDocker) {
             await stopCouchdb().catch(() => {});

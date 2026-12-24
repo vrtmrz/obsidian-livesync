@@ -5,6 +5,7 @@
     import { Menu } from "@/deps";
     import InfoNote from "@/modules/services/LiveSyncUI/components/InfoNote.svelte";
     import { $msg as translate } from "@/common/translation";
+    import { JOINED_DEVICE_NAME_MAX_LENGTH } from "@vrtmrz/livesync-commonlib/replication";
     import type {
         JoinedDeviceRow,
         JoinedDevicesDialogOptions,
@@ -21,9 +22,15 @@
     let errorMessage = $state("");
     let savingPreferenceId = $state<string>();
     let preferenceError = $state("");
+    let editingName = $state(false);
+    let savingName = $state(false);
+    let nameDraft = $state("");
+    let nameError = $state("");
     let deviceMenu: Menu | undefined;
     let disposed = false;
-    const busy = $derived(isRefreshing || forgettingId !== undefined || savingPreferenceId !== undefined);
+    const busy = $derived(
+        isRefreshing || forgettingId !== undefined || savingPreferenceId !== undefined || savingName
+    );
     const title = translate("Joined devices");
 
     onMount(() => {
@@ -66,6 +73,42 @@
             if (!disposed) {
                 savingPreferenceId = undefined;
             }
+        }
+    }
+
+    function describeDevice(device: JoinedDeviceRow) {
+        return device.name ? `${device.name} (${device.id})` : device.id;
+    }
+
+    function startNameEdit(device: JoinedDeviceRow) {
+        if (disposed || busy || !device.self) return;
+        nameDraft = device.name ?? "";
+        nameError = "";
+        editingName = true;
+    }
+
+    function focusNameInput(input: HTMLInputElement) {
+        input.focus();
+        input.select();
+    }
+
+    async function saveOwnName(event: SubmitEvent) {
+        event.preventDefault();
+        const dialogOptions = options;
+        if (!dialogOptions || disposed || busy) return;
+        savingName = true;
+        nameError = "";
+        try {
+            await dialogOptions.setOwnName(nameDraft);
+            if (disposed) return;
+            editingName = false;
+            await refreshView();
+        } catch {
+            if (!disposed) {
+                nameError = translate("The device name could not be saved. Try again.");
+            }
+        } finally {
+            if (!disposed) savingName = false;
         }
     }
 
@@ -222,6 +265,9 @@
                                 {#if device.self}
                                     <span class="device-badge">{translate("This device")}</span>
                                 {/if}
+                                {#if device.name}
+                                    <strong class="device-name">{device.name}</strong>
+                                {/if}
                                 <code class="device-id">{device.id}</code>
                             </div>
                             <div class="device-badges">
@@ -261,7 +307,53 @@
                             </div>
                         </dl>
 
-                        {#if !device.self}
+                        {#if device.self}
+                            {#if editingName}
+                                <form class="device-name-form" onsubmit={(event) => void saveOwnName(event)}>
+                                    <label for="joined-device-name">{translate("Device name")}</label>
+                                    <input
+                                        id="joined-device-name"
+                                        type="text"
+                                        maxlength={JOINED_DEVICE_NAME_MAX_LENGTH}
+                                        aria-describedby="joined-device-name-description"
+                                        disabled={busy}
+                                        bind:value={nameDraft}
+                                        use:focusNameInput
+                                    />
+                                    <p id="joined-device-name-description" class="preference-description">
+                                        {translate(
+                                            "Every device using this remote can see this name. It is stored there as plain text, even when end-to-end encryption is enabled. Leave it empty to remove the name."
+                                        )}
+                                    </p>
+                                    {#if nameError}
+                                        <p class="error-message" role="alert">{nameError}</p>
+                                    {/if}
+                                    <div class="device-actions">
+                                        <button type="button" disabled={busy} onclick={() => (editingName = false)}>
+                                            {translate("Cancel")}
+                                        </button>
+                                        <button type="submit" class="mod-cta" disabled={busy}>
+                                            {translate("Save name")}
+                                        </button>
+                                    </div>
+                                </form>
+                            {:else}
+                                {#if device.namePending}
+                                    <p class="preference-description" role="status">
+                                        {translate(
+                                            "This name change has not reached the remote yet. It is sent the next time synchronisation starts."
+                                        )}
+                                    </p>
+                                {/if}
+                                <div class="device-actions">
+                                    <button disabled={busy} onclick={() => startNameEdit(device)}>
+                                        {device.name
+                                            ? translate("Rename this device")
+                                            : translate("Name this device")}
+                                    </button>
+                                </div>
+                            {/if}
+                        {:else}
                             {#if confirmingId === device.id}
                                 <div class="forget-confirmation">
                                     <p><strong>{translate("Forget this device record?")}</strong></p>
@@ -309,8 +401,12 @@
                                     </button>
                                     <button
                                         class="device-more-actions"
-                                        aria-label={translate("More actions for ${DEVICE}", { DEVICE: device.id })}
-                                        title={translate("More actions for ${DEVICE}", { DEVICE: device.id })}
+                                        aria-label={translate("More actions for ${DEVICE}", {
+                                            DEVICE: describeDevice(device),
+                                        })}
+                                        title={translate("More actions for ${DEVICE}", {
+                                            DEVICE: describeDevice(device),
+                                        })}
                                         aria-haspopup="menu"
                                         disabled={busy}
                                         onclick={(event) => openDeviceMenu(event, device)}
@@ -459,6 +555,17 @@
         overflow-wrap: anywhere;
     }
 
+    .device-name {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .device-name-form input {
+        width: 100%;
+        min-height: 44px;
+    }
+
+    .device-name-form,
     .forget-confirmation {
         display: flex;
         flex-direction: column;
