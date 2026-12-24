@@ -80,6 +80,7 @@ async function runScenario(encrypt: boolean): Promise<void> {
     // #1439. The second Rabin-Karp Chunk starts with a literal marker and has no final newline.
     const markerPath = "e2e/literal-marker.md";
     const markerNote = "a".repeat(128) + "41 $\\frac{1}{2}$";
+    const receiverMarkerFile = join(receiverVault, markerPath);
     await writeFile(join(sourceVault, markerPath), markerNote);
 
     try {
@@ -134,7 +135,11 @@ async function runScenario(encrypt: boolean): Promise<void> {
             initialFetch,
             "Initial fetch did not reproduce the rebuild source in the receiver Vault"
         );
-        assert.equal(await readFile(join(receiverVault, markerPath), "utf8"), markerNote);
+        assert.equal(await readFile(receiverMarkerFile, "utf8"), markerNote);
+        const fetchedMarker = sanitiseCatStdout(
+            await runCliOrFail(receiverDatabase, "--settings", receiverSettings, "cat", markerPath)
+        );
+        assert.equal(fetchedMarker, markerNote, "A fresh CLI process should read the exact fetched marker content");
         const fetchedContent = sanitiseCatStdout(
             await runCliOrFail(receiverDatabase, "--settings", receiverSettings, "cat", targetPath)
         );
@@ -187,6 +192,7 @@ async function runScenario(encrypt: boolean): Promise<void> {
             "Fetch should retain both the intact remote and differing local contents without inferring their ancestry"
         );
         await rename(receiverFile, workDir.join("damaged-vault-backup.md"));
+        await rename(receiverMarkerFile, workDir.join("marker-vault-backup.md"));
         const restoreFetch = await runCli(
             receiverDatabase,
             "--settings",
@@ -208,6 +214,15 @@ async function runScenario(encrypt: boolean): Promise<void> {
             await runCliOrFail(receiverDatabase, "--settings", receiverSettings, "cat", targetPath)
         );
         assert.equal(restoredContent, fileContent, "A repeated fetch should retain the remote file content");
+        assert.deepEqual(
+            await readFile(receiverMarkerFile),
+            Buffer.from(markerNote, "utf8"),
+            "The final fetch should restore the exact marker bytes without a final newline"
+        );
+        const restoredMarker = sanitiseCatStdout(
+            await runCliOrFail(receiverDatabase, "--settings", receiverSettings, "cat", markerPath)
+        );
+        assert.equal(restoredMarker, markerNote, "A fresh CLI process should read the exact restored marker content");
         assert.deepEqual(
             await readFile(sourceFile),
             expectedBytes,
