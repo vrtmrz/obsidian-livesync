@@ -49,8 +49,35 @@ import {
 } from "./StatusBarDisplay.ts";
 import { createFastForwardCheckedChangesDisplay, projectReplicationStatusLabel } from "./ReplicationStatusLabel.ts";
 import { createP2PProgressDisplay, selectReplicationStatus } from "./P2PStatusLabel.ts";
-import { createStatusBarRenderer, type StatusBarPart, type StatusBarRenderer } from "./StatusBarRenderer.ts";
+import {
+    createStatusBarRenderer,
+    createStatusLineRenderer,
+    type StatusBarPart,
+    type StatusBarRenderer,
+} from "./StatusBarRenderer.ts";
+import {
+    CONFLICT_PRESENT_ICON,
+    FILE_BATCHED_ICON,
+    FILE_COMPATIBILITY_WARNING_ICON,
+    FILE_EXCLUDED_ICON,
+    FILE_PENDING_ICON,
+    FILE_PROCESSING_ICON,
+    MESSAGE_WARNING_ICON,
+    NETWORK_ERROR_ICON,
+    QUEUE_CHUNK_INITIAL_ICON,
+    QUEUE_CHUNK_RETRYING_ICON,
+    QUEUE_CONFLICT_PROCESSING_ICON,
+    QUEUE_DATABASE_ICON,
+    QUEUE_HIDDEN_FILES_ICON,
+    QUEUE_PLUGIN_SCAN_ICON,
+    QUEUE_REPLICATION_ICON,
+    QUEUE_STORAGE_ICON,
+    FILE_PLATFORM_WINDOWS_ICON,
+    FILE_PLATFORM_DARWIN_ICON,
+    FILE_PLATFORM_ANDROID_ICON,
+} from "./statusIcons.ts";
 import { projectSyncModeLabel } from "./syncModeLabel.ts";
+import { projectOutgoingStatusPart } from "./outgoingStatusLabel.ts";
 import type { LiveSyncCore } from "@/main.ts";
 import { LiveSyncError } from "@vrtmrz/livesync-commonlib/compat/common/LSError";
 import { isValidPath } from "@/common/utils.ts";
@@ -137,9 +164,7 @@ function redactLog(log: string) {
 const showDebugLog = false;
 export const MARK_DONE = "\u{2009}\u{2009}";
 
-type ActiveFileStatus =
-    | { kind: "none"; message: "" }
-    | { kind: "excluded" | "warning"; message: string };
+type ActiveFileStatus = { kind: "none"; message: "" } | { kind: "excluded" | "warning"; message: string };
 
 export class ModuleLog extends AbstractObsidianModule {
     /** The host releases log display subscriptions after the complete asynchronous unload. */
@@ -180,21 +205,25 @@ export class ModuleLog extends AbstractObsidianModule {
             return display;
         };
         const labelReplication = registerDisplay(
-            createPaddedCounterLabel(this.services.replication.replicationResultCount, `📥`)
+            createPaddedCounterLabel(this.services.replication.replicationResultCount, QUEUE_REPLICATION_ICON)
         );
         const labelDBCount = registerDisplay(
-            createPaddedCounterLabel(this.services.replication.databaseQueueCount, `📄`)
+            createPaddedCounterLabel(this.services.replication.databaseQueueCount, QUEUE_DATABASE_ICON)
         );
         const labelStorageCount = registerDisplay(
-            createPaddedCounterLabel(this.services.replication.storageApplyingCount, `💾`)
+            createPaddedCounterLabel(this.services.replication.storageApplyingCount, QUEUE_STORAGE_ICON)
         );
         const labelChunkCount = registerDisplay(createChunkFetchCounterLabel(chunkFetchCounts));
-        const labelPluginScanCount = registerDisplay(createPaddedCounterLabel(pluginScanningCount, `🔌`));
+        const labelPluginScanCount = registerDisplay(
+            createPaddedCounterLabel(pluginScanningCount, QUEUE_PLUGIN_SCAN_ICON)
+        );
         const labelConflictProcessCount = registerDisplay(
-            createPaddedCounterLabel(this.services.conflict.conflictProcessQueueCount, `🔩`)
+            createPaddedCounterLabel(this.services.conflict.conflictProcessQueueCount, QUEUE_CONFLICT_PROCESSING_ICON)
         );
         const hiddenFilesCount = reactive(() => hiddenFilesEventCount.value - hiddenFilesProcessingCount.value);
-        const labelHiddenFilesCount = registerDisplay(createPaddedCounterLabel(hiddenFilesCount, `⚙️`));
+        const labelHiddenFilesCount = registerDisplay(
+            createPaddedCounterLabel(hiddenFilesCount, QUEUE_HIDDEN_FILES_ICON)
+        );
         const queueCountLabelX = reactive(() => {
             return `${labelReplication.value}${labelDBCount.value}${labelStorageCount.value}${labelChunkCount.value}${labelPluginScanCount.value}${labelHiddenFilesCount.value}${labelConflictProcessCount.value}`;
         });
@@ -238,14 +267,21 @@ export class ModuleLog extends AbstractObsidianModule {
                 fastForwardCount.value
             )
         );
-        const labelProc = registerDisplay(createPaddedCounterLabel(this.services.fileProcessing.processing, `⏳`));
-        const labelPend = registerDisplay(createPaddedCounterLabel(this.services.fileProcessing.totalQueued, `🛫`));
-        const labelInBatchDelay = registerDisplay(createPaddedCounterLabel(this.services.fileProcessing.batched, `📬`));
+        const labelProc = registerDisplay(
+            createPaddedCounterLabel(this.services.fileProcessing.processing, FILE_PROCESSING_ICON)
+        );
+        const labelPend = registerDisplay(
+            createPaddedCounterLabel(this.services.fileProcessing.pendingFiles, FILE_PENDING_ICON)
+        );
+        const labelInBatchDelay = registerDisplay(
+            createPaddedCounterLabel(this.services.fileProcessing.batched, FILE_BATCHED_ICON)
+        );
         const waitingLabel = computed(() => {
             return `${labelProc.value}${labelPend.value}${labelInBatchDelay.value}`;
         });
         const counterPart = (key: string, mark: string, value: number | undefined): StatusBarPart[] =>
             value === undefined ? [] : [{ key, text: " " + mark, value }];
+        const unresolvedConflicts = this.services.conflict.unresolvedConflictCount;
         const statusLineLabel = computed(() => {
             const { primary: replication, auxiliary: p2p } = selectReplicationStatus(
                 replicationStatLabel(),
@@ -255,24 +291,48 @@ export class ModuleLog extends AbstractObsidianModule {
             const queued = queueCountLabel();
             const waiting = waitingLabel();
             const syncMode = syncModeLabel.value;
+            const outgoing = projectOutgoingStatusPart({
+                hasSyncModeBadge: syncMode !== undefined,
+                state: this.services.replicator.outgoingStatus.value,
+                processing: this.services.fileProcessing.processing.value,
+                totalQueued: this.services.fileProcessing.totalQueued.value,
+                batched: this.services.fileProcessing.batched.value,
+            });
+            const conflictCount = unresolvedConflicts.value;
+            const conflicts =
+                conflictCount !== undefined && conflictCount > 0
+                    ? {
+                          key: "conflicts",
+                          text: CONFLICT_PRESENT_ICON,
+                          value: conflictCount,
+                      }
+                    : undefined;
             const firstLineParts = [
                 ...(syncMode ? [syncMode] : []),
+                ...(outgoing ? [outgoing] : []),
+                ...(conflicts ? [conflicts] : []),
                 ...replication.parts,
-                ...counterPart("file-processing", "⏳", labelProc.count.value),
-                ...counterPart("file-pending", "🛫", labelPend.count.value),
-                ...counterPart("file-batched", "📬", labelInBatchDelay.count.value),
-                ...counterPart("queue-replication", "📥", labelReplication.count.value),
-                ...counterPart("queue-database", "📄", labelDBCount.count.value),
-                ...counterPart("queue-storage", "💾", labelStorageCount.count.value),
-                ...counterPart("queue-chunk-initial", "🛄", labelChunkCount.initialCount.value),
-                ...counterPart("queue-chunk-retrying", "🔁", labelChunkCount.retryingCount.value),
-                ...counterPart("queue-plugin-scan", "🔌", labelPluginScanCount.count.value),
-                ...counterPart("queue-hidden-files", "⚙️", labelHiddenFilesCount.count.value),
-                ...counterPart("queue-conflicts", "🔩", labelConflictProcessCount.count.value),
+                ...counterPart("file-processing", FILE_PROCESSING_ICON, labelProc.count.value),
+                ...counterPart("file-pending", FILE_PENDING_ICON, labelPend.count.value),
+                ...counterPart("file-batched", FILE_BATCHED_ICON, labelInBatchDelay.count.value),
+                ...counterPart("queue-replication", QUEUE_REPLICATION_ICON, labelReplication.count.value),
+                ...counterPart("queue-database", QUEUE_DATABASE_ICON, labelDBCount.count.value),
+                ...counterPart("queue-storage", QUEUE_STORAGE_ICON, labelStorageCount.count.value),
+                ...counterPart("queue-chunk-initial", QUEUE_CHUNK_INITIAL_ICON, labelChunkCount.initialCount.value),
+                ...counterPart("queue-chunk-retrying", QUEUE_CHUNK_RETRYING_ICON, labelChunkCount.retryingCount.value),
+                ...counterPart("queue-plugin-scan", QUEUE_PLUGIN_SCAN_ICON, labelPluginScanCount.count.value),
+                ...counterPart("queue-hidden-files", QUEUE_HIDDEN_FILES_ICON, labelHiddenFilesCount.count.value),
+                ...counterPart(
+                    "queue-conflicts",
+                    QUEUE_CONFLICT_PROCESSING_ICON,
+                    labelConflictProcessCount.count.value
+                ),
             ];
             return {
                 message:
                     (syncMode ? syncMode.text + " " : "") +
+                    (outgoing ? outgoing.text + " " : "") +
+                    (conflicts ? `${CONFLICT_PRESENT_ICON} ${conflictCount} ` : "") +
                     replication.message +
                     waiting +
                     queued +
@@ -293,7 +353,7 @@ export class ModuleLog extends AbstractObsidianModule {
             const status = scheduleMessage + this.statusLog.value;
             let fileStatusIcon = "";
             if (fileStatus.kind !== "none" && hideFileWarningNotice) {
-                fileStatusIcon = fileStatus.kind === "excluded" ? "📄⛔" : "📄⚠️";
+                fileStatusIcon = fileStatus.kind === "excluded" ? FILE_EXCLUDED_ICON : FILE_COMPATIBILITY_WARNING_ICON;
             }
             const skipPart = fileStatusIcon === "" ? [] : [{ key: "file-skip", text: fileStatusIcon }];
             return {
@@ -344,9 +404,9 @@ export class ModuleLog extends AbstractObsidianModule {
             const validOnDarwin = isValidFilenameInDarwin(thisFile.name);
             const validOnAndroid = isValidFilenameInAndroid(thisFile.name);
             const labels = [];
-            if (!validOnWindows) labels.push("🪟");
-            if (!validOnDarwin) labels.push("🍎");
-            if (!validOnAndroid) labels.push("🤖");
+            if (!validOnWindows) labels.push(FILE_PLATFORM_WINDOWS_ICON);
+            if (!validOnDarwin) labels.push(FILE_PLATFORM_DARWIN_ICON);
+            if (!validOnAndroid) labels.push(FILE_PLATFORM_ANDROID_ICON);
             if (labels.length > 0) {
                 reasonWarn.push("Some platforms may be unable to process this file correctly: " + labels.join(" "));
             }
@@ -400,7 +460,8 @@ export class ModuleLog extends AbstractObsidianModule {
 
         const messageLines = [];
         const fileStatus = this.activeFileStatus.value;
-        if (fileStatus.kind !== "none" && !this.hideFileWarningNoticeSetting.value) messageLines.push(fileStatus.message);
+        if (fileStatus.kind !== "none" && !this.hideFileWarningNoticeSetting.value)
+            messageLines.push(fileStatus.message);
         const messages = (await this.services.appLifecycle.getUnresolvedMessages()).flat().filter((e) => e);
         const stringMessages = messages.filter((m): m is string => typeof m === "string"); // for 'startsWith'
         const networkMessages = stringMessages.filter((m) => m.startsWith(MARK_LOG_NETWORK_ERROR));
@@ -414,9 +475,9 @@ export class ModuleLog extends AbstractObsidianModule {
         ) {
             messageLines.push(...networkMessages);
         } else if (this.settings.networkWarningStyle === NetworkWarningStyles.ICON) {
-            if (networkMessages.length > 0) messageLines.push("🔗❌");
+            if (networkMessages.length > 0) messageLines.push(NETWORK_ERROR_ICON);
         }
-        this.messageArea.innerText = messageLines.map((e) => `⚠️ ${e}`).join("\n");
+        this.messageArea.innerText = messageLines.map((e) => `${MESSAGE_WARNING_ICON} ${e}`).join("\n");
     }
 
     onActiveLeafChange() {
@@ -556,7 +617,7 @@ ${stringifyYaml(info)}
             this.statusBar?.addClass("syncstatusbar");
         }
         if (this.statusLine) {
-            const renderer = createStatusBarRenderer(this.statusLine);
+            const renderer = createStatusLineRenderer(this.statusLine);
             this.statusLineRenderer = renderer;
             this.services.API.registerCleanup(() => renderer.dispose());
         }

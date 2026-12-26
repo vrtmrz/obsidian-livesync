@@ -44,6 +44,10 @@ export const useConflictResolutionFeature = createServiceFeature((host: Conflict
         signal: lifetime.signal,
     });
 
+    services.database.onDatabaseReset.addHandler(() => {
+        services.conflict.resetConflictStatus();
+        return Promise.resolve(true);
+    });
     services.conflict.queueCheckForIfOpen.setHandler(checking.queueCheckForIfOpen);
     services.conflict.queueCheckFor.setHandler(checking.queueCheckFor);
     services.conflict.ensureAllProcessed.setHandler(checking.ensureAllProcessed);

@@ -1,3 +1,4 @@
+import type { Page } from "playwright";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DoctorRegulation } from "@vrtmrz/livesync-commonlib/compat/common/configForDoc";
@@ -18,6 +19,7 @@ import {
 import { verifyFilenameCaseSelection } from "./conflict-filename-case-selection.ts";
 import {
     createE2eObsidianDeviceLocalState,
+    initialiseTemporaryDatabase,
     waitForLiveSyncCoreReady,
     waitForLocalDatabaseEntry,
 } from "../runner/liveSyncWorkflow.ts";
@@ -40,6 +42,7 @@ const unloadWaitingPath = "conflict-dialog-unload-waiting.md";
 type ObservedConflictService = {
     ensureAllProcessed(): Promise<boolean>;
     conflictProcessQueueCount: { value: number };
+    unresolvedConflictCount: { value: number | undefined };
 };
 
 type ObsidianTestApp = {
@@ -71,6 +74,17 @@ type ObsidianTestGlobal = typeof globalThis & {
     __livesyncObservedConflict?: ObservedConflictService;
 };
 
+async function waitForUnresolvedPaths(page: Page, expected: number) {
+    await page.waitForFunction(
+        (count) => {
+            const plugin = (globalThis as ObsidianTestGlobal).app?.plugins?.plugins?.["obsidian-livesync"];
+            return plugin?.core?.services?.conflict?.unresolvedConflictCount.value === count;
+        },
+        expected,
+        { timeout: uiTimeoutMs }
+    );
+}
+
 async function recordConflictDiagnostics(port: number, label: string) {
     const state = await withObsidianPage(
         port,
@@ -82,6 +96,7 @@ async function recordConflictDiagnostics(port: number, label: string) {
                 return {
                     pluginLoaded: plugin !== undefined,
                     queueCount: conflict?.conflictProcessQueueCount.value,
+                    unresolved: conflict?.unresolvedConflictCount.value,
                     checksCompleted: host.__livesyncConflictChecksCompleted,
                     checksResult: host.__livesyncConflictChecksResult,
                     waitingCompleted: host.__livesyncWaitingConflictCompleted,
@@ -399,7 +414,7 @@ async function main(): Promise<void> {
             startupGraceMs: Number(process.env.E2E_OBSIDIAN_STARTUP_GRACE_MS ?? 1000),
             pluginData: {
                 doctorProcessedVersion: DoctorRegulation.version,
-                isConfigured: true,
+                isConfigured: false,
                 liveSync: false,
                 remoteType: "",
                 couchDB_URI: "http://127.0.0.1:5984",
@@ -419,6 +434,7 @@ async function main(): Promise<void> {
             },
             localStorageEntries: createE2eObsidianDeviceLocalState(vault.name),
         });
+        await initialiseTemporaryDatabase(cliBinary, session.cliEnv, vault.name);
         await waitForLiveSyncCoreReady(cliBinary, session.cliEnv);
         await verifyFilenameCaseSelection(cliBinary, session, vault.path);
         await verifyFilenameCaseSelection(cliBinary, session, vault.path, "concat-winner");
@@ -502,6 +518,7 @@ async function main(): Promise<void> {
         await withObsidianPage(session.remoteDebuggingPort, async (page) => {
             const modal = conflictDialogue(page);
             await modal.waitFor({ state: "visible", timeout: uiTimeoutMs });
+            await waitForUnresolvedPaths(page, 1);
             const warning = page.locator(".livesync-status-messagearea").filter({
                 hasText: "This file has unresolved conflicts.",
             });
@@ -540,12 +557,14 @@ async function main(): Promise<void> {
                 .locator(".livesync-status-messagearea")
                 .filter({ hasText: "This file has unresolved conflicts." })
                 .waitFor({ state: "visible", timeout: uiTimeoutMs });
+            await waitForUnresolvedPaths(page, 1);
             await applyReplicatedConflictResolution(
                 cliBinary,
                 restartedSession.cliEnv,
                 remainingAfterRestart.conflicts[0]
             );
             await modal.waitFor({ state: "hidden", timeout: uiTimeoutMs });
+            await waitForUnresolvedPaths(page, 0);
             await page
                 .locator(".livesync-status-messagearea")
                 .filter({ hasText: "This file has unresolved conflicts." })
@@ -833,6 +852,26 @@ async function main(): Promise<void> {
         await setObsidianMobileTestMode(session.remoteDebuggingPort, true, uiTimeoutMs);
         await verifyFilenameCaseSelection(cliBinary, session, vault.path, "keep", true);
         await verifyFilenameCaseSelection(cliBinary, session, vault.path, "concat-other", true);
+
+        // Exercise the actual Service Hub wiring after the preservation checks in this disposable Vault.
+        await evalObsidianJson<boolean>(
+            cliBinary,
+            [
+                "(async()=>{",
+                `if (app.vault.getName() !== ${JSON.stringify(vault.name)}) throw new Error('Unexpected Vault');`,
+                "const {database, conflict} = app.plugins.plugins['obsidian-livesync'].core.services;",
+                "const count = conflict.unresolvedConflictCount;",
+                "const before = count.value;",
+                "if (!(before > 0)) throw new Error('Expected a postponed conflict before reopening');",
+                "if (!(await database.openDatabase())) throw new Error('Could not reopen the test database');",
+                "if (count.value !== before) throw new Error('Reopening discarded unresolved conflicts');",
+                "if (!(await database.resetDatabase())) throw new Error('Could not reset the test database');",
+                "if (count.value !== undefined) throw new Error('Reset retained the previous conflict count');",
+                "return JSON.stringify(true);",
+                "})()",
+            ].join(""),
+            session.cliEnv
+        );
 
         console.log(
             "Real Obsidian preserved pairwise conflict resolution and dialogue presentation; replaced only stale same-file dialogues; serialised different files; discarded externally resolved waiting requests; and reported cancellation while closing active and waiting requests across unload and reload."

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
     DEFAULT_SETTINGS,
     REMOTE_COUCHDB,
@@ -6,8 +6,13 @@ import {
     REMOTE_P2P,
     type ObsidianLiveSyncSettings,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { setLang } from "@/common/translation";
 import { projectSyncModeLabel } from "./syncModeLabel.ts";
+import {
+    SYNC_MODE_LIVESYNC_ICON,
+    SYNC_MODE_MANUAL_ONLY_ICON,
+    SYNC_MODE_ON_EVENTS_ICON,
+    SYNC_MODE_PERIODIC_ICON,
+} from "./statusIcons.ts";
 
 function settings(overrides: Partial<ObsidianLiveSyncSettings> = {}): ObsidianLiveSyncSettings {
     return {
@@ -26,31 +31,25 @@ function settings(overrides: Partial<ObsidianLiveSyncSettings> = {}): ObsidianLi
 }
 
 describe("configured synchronisation mode", () => {
-    beforeEach(() => setLang("def"));
-
     it("identifies manual-only operation when all automatic triggers are disabled", () => {
         expect(projectSyncModeLabel(settings())).toEqual({
             key: "sync-mode",
-            text: "🛎",
-            title: "Manual synchronisation only. Automatic synchronisation is disabled.",
+            text: SYNC_MODE_MANUAL_ONLY_ICON,
         });
     });
 
     it("shows the configured LiveSync mode even when file reflection is suspended", () => {
         expect(projectSyncModeLabel(settings({ liveSync: true, suspendFileWatching: true }))).toMatchObject({
-            text: "🔗",
-            title: "Configured automatic synchronisation: LiveSync.",
+            text: SYNC_MODE_LIVESYNC_ICON,
         });
     });
 
     it("distinguishes periodic-only settings from periodic and event settings", () => {
         expect(projectSyncModeLabel(settings({ periodicReplication: true }))).toMatchObject({
-            text: "⏰",
-            title: "Configured automatic synchronisation: Periodic.",
+            text: SYNC_MODE_PERIODIC_ICON,
         });
         expect(projectSyncModeLabel(settings({ periodicReplication: true, syncOnFileOpen: true }))).toMatchObject({
-            text: "⏰ ✨",
-            title: "Configured automatic synchronisation: Periodic, On events.",
+            text: `${SYNC_MODE_PERIODIC_ICON} ${SYNC_MODE_ON_EVENTS_ICON}`,
         });
     });
 
@@ -58,21 +57,22 @@ describe("configured synchronisation mode", () => {
         "counts %s as automatic event synchronisation",
         (key) => {
             expect(projectSyncModeLabel(settings({ [key]: true }))).toMatchObject({
-                text: "✨",
-                title: "Configured automatic synchronisation: On events.",
+                text: SYNC_MODE_ON_EVENTS_ICON,
             });
         }
     );
 
     it("groups configured triggers without changing the settings", () => {
         const configured = Object.freeze(settings({ liveSync: true, periodicReplication: true, syncOnSave: true }));
-        expect(projectSyncModeLabel(configured)?.text).toBe("🔗 ⏰ ✨");
+        expect(projectSyncModeLabel(configured)?.text).toBe(
+            `${SYNC_MODE_LIVESYNC_ICON} ${SYNC_MODE_PERIODIC_ICON} ${SYNC_MODE_ON_EVENTS_ICON}`
+        );
         expect(configured).toMatchObject({ liveSync: true, periodicReplication: true, syncOnSave: true });
     });
 
     it("supports Object Storage without treating P2P-specific scheduling as manual-only", () => {
         expect(projectSyncModeLabel(settings({ remoteType: REMOTE_MINIO, periodicReplication: true }))?.text).toBe(
-            "⏰"
+            SYNC_MODE_PERIODIC_ICON
         );
         expect(projectSyncModeLabel(settings({ remoteType: REMOTE_P2P, P2P_Enabled: true }))).toBeUndefined();
         expect(projectSyncModeLabel(settings({ isConfigured: false }))).toBeUndefined();

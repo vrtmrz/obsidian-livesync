@@ -50,7 +50,7 @@ export function createReplicateResultProcessor(
     const { fileHandler, storageAccess } = host.serviceModules;
     // Hold the selected Services and modules, resolving their live database handles during each operation.
     const inspection = {
-        services: { API, conflict, database, path, setting },
+        services: { API, conflict, context, database, path, setting },
         serviceModules: { fileHandler, storageAccess },
     };
     const scan = {
