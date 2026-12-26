@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { createServiceContext } from "@vrtmrz/livesync-commonlib/context";
+import { bailFirstFailureFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/HandlerUtils";
 import { InjectableConflictService } from "@vrtmrz/livesync-commonlib/compat/services/implements/injectable/InjectableConflictService";
 import {
     AUTO_MERGED,
@@ -86,7 +87,10 @@ function createHarness(options: HarnessOptions = {}) {
         },
         conflict,
         context,
-        database: { localDatabase: { tryAutoMerge } },
+        database: {
+            localDatabase: { tryAutoMerge },
+            onDatabaseReset: bailFirstFailureFunction<() => Promise<boolean>>("onDatabaseReset"),
+        },
         path: { path2id: vi.fn(async () => "doc-id") },
         replication: { replicateUnattendedByEvent: vi.fn(async () => ({ status: "completed" as const })) },
         setting: { currentSettings: vi.fn(() => settings) },
@@ -169,7 +173,7 @@ function createOperationsHarness() {
         fileHandler,
         localDatabase: () => ({ tryAutoMerge }),
         path: { path2id: vi.fn(async () => "doc-id") },
-        conflict: { queueCheckFor, resolveByDeletingRevision, resolveByUserInteraction },
+        conflict: { reportConflictStatus: vi.fn(), queueCheckFor, resolveByDeletingRevision, resolveByUserInteraction },
         replication: { replicateUnattendedByEvent },
         appLifecycle: { isSuspended: vi.fn(() => false) },
         vault: { getActiveFilePath: vi.fn(() => undefined) },
@@ -225,6 +229,14 @@ describe("conflict resolution serviceFeature", () => {
             "context" | "appLifecycle" | "conflict" | "database" | "path" | "replication" | "setting" | "vault"
         >();
         expectTypeOf<ConflictResolutionHost["log"]>().toEqualTypeOf<LogFunction>();
+    });
+
+    it("forgets observed conflicts when the database is reset", async () => {
+        const { services, conflict } = createHarness();
+        conflict.reportConflictStatus("note.md" as FilePathWithPrefix, true);
+        expect(conflict.unresolvedConflictCount.value).toBe(1);
+        await expect(services.database.onDatabaseReset()).resolves.toBe(true);
+        expect(conflict.unresolvedConflictCount.value).toBeUndefined();
     });
 
     it("uses the injected logger for the checker and resolver without an API service", async () => {
@@ -817,6 +829,7 @@ describe("conflict resolution serviceFeature", () => {
 
         await operations.resolve(path);
 
+        expect(harness.conflict.reportConflictStatus).toHaveBeenCalledWith(path, true);
         expect(harness.resolveByUserInteraction).not.toHaveBeenCalled();
         expect(dependencies.log).toHaveBeenCalledWith(
             expect.stringContaining("Merging process has been postponed"),
@@ -1728,6 +1741,19 @@ describe("conflict resolution serviceFeature", () => {
         );
     });
 
+    it("announces a clean recheck but preserves the last observation on a failed read", async () => {
+        const harness = createOperationsHarness();
+        const path = "recheck.md" as FilePathWithPrefix;
+        harness.tryAutoMerge
+            .mockResolvedValueOnce({ ok: MISSING_OR_ERROR })
+            .mockResolvedValueOnce({ ok: NOT_CONFLICTED });
+        await harness.operations.resolve(path);
+        expect(harness.conflict.reportConflictStatus).not.toHaveBeenCalled();
+        await harness.operations.resolve(path);
+        expect(harness.conflict.reportConflictStatus).toHaveBeenCalledWith(path, false);
+        expect(harness.databaseFileAccess.getConflictedRevs).not.toHaveBeenCalled();
+    });
+
     it("uses revision identifiers to break newest-resolution timestamp ties", async () => {
         const harness = createOperationsHarness();
         const path = "same-time.md" as FilePathWithPrefix;
@@ -1741,6 +1767,9 @@ describe("conflict resolution serviceFeature", () => {
 
         await harness.operations.resolveByNewest(path);
 
+        expect(harness.conflict.reportConflictStatus).toHaveBeenNthCalledWith(1, path, true);
+        expect(harness.conflict.reportConflictStatus).toHaveBeenNthCalledWith(2, path, true);
+        expect(harness.conflict.reportConflictStatus).toHaveBeenNthCalledWith(3, path, false);
         expect(harness.fileHandler.deleteRevisionFromDB).toHaveBeenNthCalledWith(1, path, "2-3");
         expect(harness.fileHandler.deleteRevisionFromDB).toHaveBeenNthCalledWith(2, path, "2-10");
         expect(harness.dependencies.log).toHaveBeenLastCalledWith(

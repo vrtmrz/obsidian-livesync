@@ -53,7 +53,7 @@ export interface ConflictResolutionOperationsDependencies {
     readonly localDatabase: () => Pick<LiveSyncLocalDB, "tryAutoMerge">;
     readonly conflict: Pick<
         IConflictService,
-        "queueCheckFor" | "resolveByDeletingRevision" | "resolveByUserInteraction"
+        "queueCheckFor" | "resolveByDeletingRevision" | "resolveByUserInteraction" | "reportConflictStatus"
     >;
     readonly replication: Pick<IReplicationService, "replicateUnattendedByEvent">;
     readonly appLifecycle: Pick<IAppLifecycleService, "isSuspended">;
@@ -110,7 +110,9 @@ export function createConflictResolutionOperations(
             `${title} Conflicted revision has been deleted ${displayRev(deleteRevision)} ${path}`,
             LOG_LEVEL_INFO
         );
-        if ((await dependencies.databaseFileAccess.getConflictedRevs(path)).length != 0) {
+        const remaining = await dependencies.databaseFileAccess.getConflictedRevs(path);
+        dependencies.conflict.reportConflictStatus(path, remaining.length > 0);
+        if (remaining.length > 0) {
             dependencies.log(`${title} some conflicts are left in ${path}`, LOG_LEVEL_INFO);
             return AUTO_MERGED;
         }
@@ -216,6 +218,7 @@ export function createConflictResolutionOperations(
                     return;
                 }
                 if (conflictCheckResult === NOT_CONFLICTED) {
+                    dependencies.conflict.reportConflictStatus(filename, false);
                     dependencies.events.emitEvent(EVENT_CONFLICT_CANCELLED, filename);
                     dependencies.log(`[conflict] Not conflicted or cancelled: ${filename}`, LOG_LEVEL_VERBOSE);
                     return;
@@ -238,6 +241,7 @@ export function createConflictResolutionOperations(
                     await dependencies.conflict.queueCheckFor(filename);
                     return;
                 }
+                dependencies.conflict.reportConflictStatus(filename, true);
                 if (dependencies.currentSettings().showMergeDialogOnlyOnActive) {
                     const activeFile = dependencies.vault.getActiveFilePath();
                     if (activeFile && activeFile != filename) {
@@ -266,6 +270,7 @@ export function createConflictResolutionOperations(
             return Promise.resolve(false);
         }
         const revs = await dependencies.databaseFileAccess.getConflictedRevs(filename);
+        dependencies.conflict.reportConflictStatus(filename, revs.length > 0);
         if (revs.length == 0) {
             return Promise.resolve(true);
         }

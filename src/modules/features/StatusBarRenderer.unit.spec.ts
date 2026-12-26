@@ -1,6 +1,7 @@
+import { SENT_ARROW_ICON } from "./statusIcons.ts";
 import { describe, expect, it } from "vitest";
 
-import { createStatusBarRenderer, type StatusBarPart } from "./StatusBarRenderer.ts";
+import { createStatusBarRenderer, createStatusLineRenderer, type StatusBarPart } from "./StatusBarRenderer.ts";
 
 type TestNode = TestElement | TestTextNode;
 
@@ -65,7 +66,6 @@ class TestElement {
     readonly style: TestStyle;
     private currentClassName = "";
     private currentHidden = false;
-    private currentTitle = "";
     private attributes = new Map<string, string>();
     readonly classList = {
         contains: (token: string): boolean => this.currentClassName.split(" ").includes(token),
@@ -118,15 +118,6 @@ class TestElement {
     set hidden(value: boolean) {
         this.document.mutations++;
         this.currentHidden = value;
-    }
-
-    get title(): string {
-        return this.currentTitle;
-    }
-
-    set title(value: string) {
-        this.document.mutations++;
-        this.currentTitle = value;
     }
 
     get children(): TestElement[] {
@@ -239,17 +230,17 @@ describe("createStatusBarRenderer", () => {
         const { root, parent } = createFixture();
         const renderer = createStatusBarRenderer(parent);
 
-        renderer.render([{ key: "p2p", text: " ↑ ", value: "‒", suffix: " (1)" }]);
+        renderer.render([{ key: "p2p", text: ` ${SENT_ARROW_ICON} `, value: "‒", suffix: " (1)" }]);
 
         const item = findItem(root, "p2p");
         const value = findValue(item);
-        expect(item.textContent).toBe(" ↑ ‒ (1)");
+        expect(item.textContent).toBe(` ${SENT_ARROW_ICON} ‒ (1)`);
         expect(value.hidden).toBe(false);
         expect(value.textContent).toBe("‒");
         expect(value.style.getPropertyValue("--livesync-stat-width")).toBe("1ch");
 
-        renderer.render([{ key: "p2p", text: " ↑ ", value: 0, suffix: " (1)" }]);
-        expect(item.textContent).toBe(" ↑ 0 (1)");
+        renderer.render([{ key: "p2p", text: ` ${SENT_ARROW_ICON} `, value: 0, suffix: " (1)" }]);
+        expect(item.textContent).toBe(` ${SENT_ARROW_ICON} 0 (1)`);
         expect(value.style.getPropertyValue("--livesync-stat-width")).toBe("1ch");
         renderer.dispose();
     });
@@ -257,9 +248,7 @@ describe("createStatusBarRenderer", () => {
     it("does not mutate the DOM when the same parts are rendered again", () => {
         const { document, parent } = createFixture();
         const renderer = createStatusBarRenderer(parent);
-        const parts: StatusBarPart[] = [
-            { key: "pending", text: " pending ", value: 7, suffix: " files", title: "Pending" },
-        ];
+        const parts: StatusBarPart[] = [{ key: "pending", text: " pending ", value: 7, suffix: " files" }];
 
         renderer.render(parts);
         const mutations = document.mutations;
@@ -378,6 +367,136 @@ describe("createStatusBarRenderer", () => {
 
         expect(item.parentNode).toBeUndefined();
         expect(root.childNodes).toEqual([externalNode]);
+        expect(root.childNodes).toHaveLength(childCountAfterDispose);
+    });
+});
+
+describe("createStatusLineRenderer", () => {
+    function findGroup(root: TestElement, name: string): TestElement {
+        const group = root.children.find((child) => child.className.split(" ").includes(`livesync-stat-group-${name}`));
+        if (!group) throw new Error("Missing group: " + name);
+        return group;
+    }
+
+    const fullParts: StatusBarPart[] = [
+        { key: "sync-mode", text: "mode " },
+        { key: "outgoing", text: "out " },
+        { key: "conflicts", text: "conflicts ", value: 2 },
+        { key: "network", text: "net ", value: 3 },
+        { key: "sync", text: "sync " },
+        { key: "ff-push", text: " (ff ", value: 4, suffix: ")" },
+        { key: "sent", text: " sent ", value: 5 },
+        { key: "arrived", text: " arrived ", value: 6 },
+        { key: "push-remaining", text: " (", value: 7, suffix: ")" },
+        { key: "file-processing", text: " processing ", value: 8 },
+        { key: "queue-replication", text: " queue ", value: 9 },
+        { key: "p2p", text: "\n" },
+        { key: "p2p-peer", text: "peer" },
+        { key: "p2p-peer-sending", text: " sending ", value: 1 },
+        { key: "file-skip", text: "skip" },
+    ];
+
+    it("keeps four permanent groups and routes parts by key, omitting the separator item", () => {
+        const { root, parent } = createFixture();
+        const renderer = createStatusLineRenderer(parent);
+
+        expect(root.children.map((child) => child.className)).toEqual([
+            "livesync-stat-group livesync-stat-group-activity",
+            "livesync-stat-group livesync-stat-group-replication",
+            "livesync-stat-group livesync-stat-group-queues",
+            "livesync-stat-group livesync-stat-group-peers",
+        ]);
+        expect(root.children.every((child) => child.hidden)).toBe(true);
+
+        renderer.render(fullParts);
+
+        expect(root.children.map((child) => child.className)).toEqual([
+            "livesync-stat-group livesync-stat-group-activity",
+            "livesync-stat-group livesync-stat-group-replication",
+            "livesync-stat-group livesync-stat-group-queues",
+            "livesync-stat-group livesync-stat-group-peers",
+        ]);
+        expect(root.children.every((child) => child.hidden === false)).toBe(true);
+        for (const key of ["sync-mode", "outgoing", "conflicts", "network"]) findItem(findGroup(root, "activity"), key);
+        for (const key of ["sync", "ff-push", "sent", "arrived", "push-remaining"])
+            findItem(findGroup(root, "replication"), key);
+        for (const key of ["file-processing", "queue-replication", "file-skip"])
+            findItem(findGroup(root, "queues"), key);
+        for (const key of ["p2p-peer", "p2p-peer-sending"]) findItem(findGroup(root, "peers"), key);
+        expect(
+            findGroup(root, "peers").children.some((child) => child.className.split(" ").includes("livesync-stat-p2p"))
+        ).toBe(false);
+        renderer.dispose();
+    });
+
+    it("does not mutate the DOM when the same parts are rendered again", () => {
+        const { document, parent } = createFixture();
+        const renderer = createStatusLineRenderer(parent);
+
+        renderer.render(fullParts);
+        const mutations = document.mutations;
+        renderer.render(fullParts);
+
+        expect(document.mutations).toBe(mutations);
+        renderer.dispose();
+    });
+
+    it("hides empty groups and retains their items when they return", () => {
+        const { root, parent } = createFixture();
+        const renderer = createStatusLineRenderer(parent);
+        const syncOnly: StatusBarPart[] = [{ key: "sync", text: "sync" }];
+        const withQueue: StatusBarPart[] = [...syncOnly, { key: "queue-replication", text: " queue ", value: 1 }];
+
+        renderer.render(withQueue);
+        const queuedItem = findItem(findGroup(root, "queues"), "queue-replication");
+        expect(findGroup(root, "queues").hidden).toBe(false);
+        expect(findGroup(root, "activity").hidden).toBe(true);
+        expect(findGroup(root, "peers").hidden).toBe(true);
+
+        renderer.render(syncOnly);
+        expect(findGroup(root, "queues").hidden).toBe(true);
+        expect(queuedItem.classList.contains("livesync-stat-inactive")).toBe(true);
+        expect(queuedItem.textContent).toBe(" queue 1");
+
+        renderer.render(withQueue);
+        expect(findGroup(root, "queues").hidden).toBe(false);
+        expect(findItem(findGroup(root, "queues"), "queue-replication")).toBe(queuedItem);
+        expect(queuedItem.classList.contains("livesync-stat-inactive")).toBe(false);
+        renderer.dispose();
+    });
+
+    it("routes primary P2P parts without a separator into the replication group", () => {
+        const { root, parent } = createFixture();
+        const renderer = createStatusLineRenderer(parent);
+
+        renderer.render([
+            { key: "p2p-peer", text: "peer" },
+            { key: "p2p-peer-fetching", text: " fetching ", value: 2 },
+        ]);
+
+        findItem(findGroup(root, "replication"), "p2p-peer");
+        findItem(findGroup(root, "replication"), "p2p-peer-fetching");
+        expect(findGroup(root, "peers").hidden).toBe(true);
+        renderer.dispose();
+    });
+
+    it("removes groups and items on dispose and ignores later renders", () => {
+        const { root, parent } = createFixture();
+        const externalNode = new TestElement(new TestDocument(), "strong");
+        root.appendChild(externalNode);
+        const renderer = createStatusLineRenderer(parent);
+        renderer.render(fullParts);
+        const groups = root.children.filter((node) => node !== externalNode);
+        expect(groups).toHaveLength(4);
+
+        renderer.dispose();
+        const childCountAfterDispose = root.childNodes.length;
+        renderer.dispose();
+        renderer.render(fullParts);
+
+        expect(root.childNodes).toEqual([externalNode]);
+        expect(groups.every((group) => group.parentNode === undefined && group.children.length === 0)).toBe(true);
+        expect(externalNode.parentNode).toBe(root);
         expect(root.childNodes).toHaveLength(childCountAfterDispose);
     });
 });

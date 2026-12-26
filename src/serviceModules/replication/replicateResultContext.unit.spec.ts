@@ -31,6 +31,7 @@ describe("replication result context operations", () => {
             },
         };
         const conflict = {
+            reportConflictStatus: vi.fn(),
             queuedPaths: [] as string[],
             async queueCheckForIfOpen(value: string) {
                 this.queuedPaths.push(value);
@@ -63,9 +64,11 @@ describe("replication result context operations", () => {
 
         await expect(inspectReflection(context, conflictedEntry, "received")).resolves.toBe("policy");
         expect(conflict.queuedPaths).toEqual(["vault/note.md"]);
+        expect(conflict.reportConflictStatus).toHaveBeenCalledExactlyOnceWith("vault/note.md", true);
 
         settings.writeDocumentsIfConflicted = true;
         await expect(inspectReflection(context, conflictedEntry, "received")).resolves.toBe("reflected");
+        expect(conflict.reportConflictStatus).toHaveBeenCalledTimes(2);
 
         expect(setting.calls).toBe(2);
         expect(path.getPathCalls).toBe(2);

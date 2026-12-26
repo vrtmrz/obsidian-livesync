@@ -141,7 +141,7 @@ async function makeDevice(
         touched: () => Promise.resolve(),
         triggerFileEvent: vi.fn(),
     };
-    const conflict = { queueCheckFor: vi.fn(), queueCheckForIfOpen: vi.fn() };
+    const conflict = { reportConflictStatus: vi.fn(), queueCheckFor: vi.fn(), queueCheckForIfOpen: vi.fn() };
     const services = {
         API,
         path: pathService,
@@ -205,6 +205,8 @@ function makeMergeSaveDependencies(device: Device) {
         appLifecycle: { isSuspended: () => false },
         replication: { replicateUnattendedByEvent: unexpectedMergeServiceCall },
         conflict: {
+            reportConflictStatus: device.conflict.reportConflictStatus,
+            scanConflictStatus: unexpectedMergeServiceCall,
             queueCheckFor: device.conflict.queueCheckFor,
             ensureAllProcessed: unexpectedMergeServiceCall,
             resolveByUserInteraction: unexpectedMergeServiceCall,
@@ -239,6 +241,7 @@ async function revisionContent(device: Device, rev: string, filePath = path) {
 async function resolveFromCLI(device: Device, keep: string) {
     const operations = createConflictResolutionOperations({
         events: device.services.events,
+        conflict: device.conflict,
         path: device.services.path,
         databaseFileAccess: device.access,
         fileHandler: device.handler,
@@ -347,6 +350,7 @@ describe("file provenance across multiple devices and real CouchDB", () => {
                 throw new Error("Could not prepare a conflict comparison");
             }
             const interactive = createInteractiveConflictResolutionOperations({
+                database: { isDatabaseReady: () => true },
                 ...dependencies,
                 signal: new AbortController().signal,
                 confirm: { askSelectString: unexpectedMergeServiceCall, askInPopup: unexpectedMergeServiceCall },

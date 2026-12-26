@@ -233,7 +233,8 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
                 useSyncGuardFeature(core, (onBypass) => new SyncGuardOverlay(this.app.workspace.containerEl, onBypass));
                 useDatabaseDiagnosticsFeature(core);
                 useJoinedDevicesFeature(core, serviceHub.context.noticeGroups);
-                const { context, API, appLifecycle, database, path, UI } = serviceHub;
+                const { context, API, appLifecycle, database, path, UI, conflict, replication, vault, setting } =
+                    serviceHub;
                 useLegacyInlineConversion(
                     { services: { context, API, appLifecycle, database, path, UI }, serviceModules: {} },
                     context.noticeGroups
@@ -250,8 +251,22 @@ export default class ObsidianLiveSyncPlugin extends Plugin {
                 registerObsidianDatabaseOpen(core);
                 useCheckRemoteSize(core);
                 useInteractiveConflictResolutionFeature(
-                    core,
-                    createConflictResolveDialogueFactory(this.app, serviceHub.setting)
+                    {
+                        services: {
+                            context,
+                            API,
+                            appLifecycle,
+                            database,
+                            path,
+                            UI,
+                            conflict,
+                            replication,
+                            vault,
+                            setting,
+                        },
+                        serviceModules: { databaseFileAccess: core.serviceModules.databaseFileAccess },
+                    },
+                    createConflictResolveDialogueFactory(this.app, setting)
                 );
                 const compatibilityReview = useCompatibilityReview(
                     core,

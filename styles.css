@@ -1101,8 +1101,12 @@ body.is-mobile .livesync-compatibility-review-notice {
     text-align: center;
 }
 
-.livesync-stat-item:not(.livesync-stat-inactive) ~ .livesync-stat-sync {
+.syncstatusbar .livesync-stat-item:not(.livesync-stat-inactive) ~ .livesync-stat-sync {
     margin-inline-start: 0.5em;
+}
+
+.syncstatusbar .livesync-stat-item:not(.livesync-stat-inactive) ~ .livesync-stat-sync,
+.livesync-stat-group-activity:not([hidden]) + .livesync-stat-group-replication > .livesync-stat-sync {
     padding-inline-start: 0.5em;
     border-inline-start: 1px solid var(--background-modifier-border);
 }
@@ -1125,46 +1129,52 @@ body.is-mobile .livesync-compatibility-review-notice {
     white-space: pre;
 }
 
-.syncstatusbar .livesync-stat-sync-mode {
+.syncstatusbar .livesync-stat-sync-mode,
+.syncstatusbar .livesync-stat-outgoing,
+.syncstatusbar .livesync-stat-conflicts {
     margin-inline-end: 0.5em;
 }
 
 .livesync-status-statusline {
+    --livesync-stat-gap: 1em;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: baseline;
+    column-gap: var(--livesync-stat-gap);
     line-height: 1.5;
 }
 
-.livesync-status-statusline > .livesync-stat-item:not(.livesync-stat-inactive) {
+/* Keep each group together unless it exceeds an entire editor line. */
+.livesync-stat-group {
+    flex: none;
+    max-width: 100%;
+    min-width: 0;
+}
+
+.livesync-stat-group-peers {
+    flex-basis: 100%;
+}
+
+.livesync-stat-group > .livesync-stat-item:not(.livesync-stat-inactive) {
     display: inline-block;
     white-space: pre;
 }
 
-.livesync-status-statusline
+.livesync-stat-group
     > .livesync-stat-item:not(.livesync-stat-inactive)
     ~ .livesync-stat-item:not(
         .livesync-stat-push-remaining,
         .livesync-stat-pull-remaining,
         .livesync-stat-ff-push,
-        .livesync-stat-ff-pull,
-        .livesync-stat-p2p
+        .livesync-stat-ff-pull
     ) {
-    margin-inline-start: 1em;
+    margin-inline-start: var(--livesync-stat-gap);
 }
 
 body.is-mobile .livesync-status-statusline {
+    --livesync-stat-gap: 0.45em;
     padding-inline-start: 2.5em;
-}
-
-body.is-mobile
-    .livesync-status-statusline
-    > .livesync-stat-item:not(.livesync-stat-inactive)
-    ~ .livesync-stat-item:not(
-        .livesync-stat-push-remaining,
-        .livesync-stat-pull-remaining,
-        .livesync-stat-ff-push,
-        .livesync-stat-ff-pull,
-        .livesync-stat-p2p
-    ) {
-    margin-inline-start: 0.45em;
 }
 
 .livesync-stat-value {

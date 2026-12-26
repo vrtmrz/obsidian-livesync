@@ -10,6 +10,7 @@ vi.mock("@/deps.ts", () => ({
 vi.mock("./Log/LogPaneView.ts", () => ({ LogPaneView: class {}, VIEW_TYPE_LOG: "log" }));
 vi.mock("./StatusBarRenderer.ts", () => ({
     createStatusBarRenderer: vi.fn(() => ({ dispose: vi.fn() })),
+    createStatusLineRenderer: vi.fn(() => ({ dispose: vi.fn() })),
 }));
 vi.mock("@/modules/features/ModuleLog/diagnostics/reportTool.ts", () => ({ generateReport: vi.fn() }));
 vi.mock("@/common/utils.ts", () => ({ isValidPath: () => true }));
@@ -70,14 +71,17 @@ describe("ModuleLog service connection", () => {
 
     it("registers status renderer cleanup through the API without native plug-in registration", async () => {
         const { services, module } = await createHarness();
-        const { createStatusBarRenderer } = await import("./StatusBarRenderer.ts");
-        const factory = vi.mocked(createStatusBarRenderer);
-        factory.mockClear();
-        Object.assign(module, { statusLine: {}, statusBar: {} });
+        const { createStatusBarRenderer, createStatusLineRenderer } = await import("./StatusBarRenderer.ts");
+        const bar = vi.mocked(createStatusBarRenderer).mockClear();
+        const line = vi.mocked(createStatusLineRenderer).mockClear();
+        const statusLine = { id: "editor" };
+        const statusBar = { id: "bar" };
+        Object.assign(module, { statusLine, statusBar });
         await services.appLifecycle.onSettingLoaded();
-        expect(factory).toHaveBeenCalledTimes(2);
+        expect(line).toHaveBeenCalledExactlyOnceWith(statusLine);
+        expect(bar).toHaveBeenCalledExactlyOnceWith(statusBar);
         expect(services.API.registerCleanup).toHaveBeenCalledTimes(2);
-        const renderers = factory.mock.results.map((result) => result.value);
+        const renderers = [line.mock.results[0].value, bar.mock.results[0].value];
         for (const renderer of renderers) expect(renderer.dispose).not.toHaveBeenCalled();
         for (const [cleanup] of services.API.registerCleanup.mock.calls) cleanup();
         for (const renderer of renderers) expect(renderer.dispose).toHaveBeenCalledOnce();

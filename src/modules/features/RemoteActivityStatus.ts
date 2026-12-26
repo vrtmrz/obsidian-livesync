@@ -1,8 +1,6 @@
-/** Status icon for a finite remote operation whose lifetime is known. */
-export const REMOTE_OPERATION_ACTIVITY_ICON = "📲";
+import { REMOTE_OPERATION_ACTIVITY_ICON, REMOTE_REQUEST_ACTIVITY_ICON } from "./statusIcons.ts";
 
-/** Status icon for approximate physical remote-request activity. */
-export const REMOTE_REQUEST_ACTIVITY_ICON = "🌐";
+export { REMOTE_OPERATION_ACTIVITY_ICON, REMOTE_REQUEST_ACTIVITY_ICON };
 
 /** Avoids hiding very short remote requests before the status bar can render them. */
 export const REMOTE_REQUEST_ACTIVITY_MINIMUM_VISIBLE_MS = 150;

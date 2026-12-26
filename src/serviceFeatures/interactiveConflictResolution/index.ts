@@ -1,9 +1,9 @@
 import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
-import { fireAndForget } from "octagonal-wheels/promises";
 import type { Editor, MarkdownFileInfo, MarkdownView } from "@/deps.ts";
 import type { FilePathWithPrefix } from "@vrtmrz/livesync-commonlib/compat/common/types";
-import { EVENT_CONFLICT_CANCELLED, EVENT_PLUGIN_UNLOADED } from "@/common/events.ts";
+import { EVENT_CONFLICT_CANCELLED, EVENT_ON_UNRESOLVED_ERROR, EVENT_PLUGIN_UNLOADED } from "@/common/events.ts";
+import { EVENT_CONFLICT_RESOLVED } from "@vrtmrz/livesync-commonlib/compat/events/coreEvents";
 import { createInteractiveConflictResolutionOperations } from "./operations";
 import type { ConflictResolveDialogueFactory } from "./types";
 
@@ -23,6 +23,7 @@ export function useInteractiveConflictResolutionFeature(
         signal: lifetime.signal,
         databaseFileAccess: host.serviceModules.databaseFileAccess,
         localDatabase: () => services.database.localDatabase,
+        database: services.database,
         confirm: services.UI.confirm,
         path: services.path,
         vault: services.vault,
@@ -35,6 +36,7 @@ export function useInteractiveConflictResolutionFeature(
     });
 
     services.appLifecycle.onScanningStartupIssues.addHandler(operations.scanStartupIssues);
+    services.context.events.onEvent(EVENT_CONFLICT_RESOLVED, operations.clearPostponement, { signal: lifetime.signal });
     services.appLifecycle.onInitialise.addHandler(() => {
         services.API.addCommand({
             id: "livesync-checkdoc-conflicted",
@@ -67,7 +69,7 @@ export function useInteractiveConflictResolutionFeature(
         EVENT_CONFLICT_CANCELLED,
         (filename) => {
             operations.invalidateWaitingResolution(filename);
-            fireAndForget(() => operations.refreshConflictState(filename));
+            services.context.events.emitEvent(EVENT_ON_UNRESOLVED_ERROR);
         },
         { signal: lifetime.signal }
     );

@@ -12,6 +12,11 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Improved
+
+- We can now check whether local changes still need sending in the status bar and editor. For CouchDB and Object Storage, 🛏️ means the first outgoing check is pending, 📤 means local work or upload confirmation is pending, and ☕ means the outgoing check has caught up. If we cannot confirm the upload, 💭 appears once local file processing finishes. Other devices may still need to sync.
+- The display shows how many documents have unresolved conflicts (🪢). Repeated edits to one file now count once under 🛫. Replication shows ⛵ at start-up and ⚓ both before the first connection and after each completed run.
+
 ## 1.0.58
 
 23rd December, 2026
