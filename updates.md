@@ -12,6 +12,11 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### CLI
+
+- The CLI daemon now reports each successful poll in polling mode (`--interval`), so a service monitor can tell an idle daemon from one which has stopped synchronising.
+    - It writes `[Daemon] Poll completed` to standard error after replication completes. LiveSync mode is unchanged.
+
 ## 1.0.58
 
 23rd December, 2026

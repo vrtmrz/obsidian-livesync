@@ -129,6 +129,7 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
                     if (!isReplicationCompleted(result)) {
                         throw new Error(`Daemon polling replication did not complete (${result.status}).`);
                     }
+                    log("Poll completed");
                     if (consecutiveFailures > 0) {
                         consecutiveFailures--;
                         currentIntervalMs = Math.max(currentIntervalMs / 2, baseIntervalMs);

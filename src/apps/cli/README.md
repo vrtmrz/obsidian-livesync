@@ -785,6 +785,8 @@ Note: `mirror` records a deletion only for a file which an earlier scan saw in s
 
 In **LiveSync mode** the `_changes` feed delivers remote changes as they arrive, with sub-second latency. In **polling mode** (`--interval N`) the CLI polls CouchDB every N seconds. Use polling mode if your CouchDB instance does not support long-lived HTTP connections, or if you need predictable network usage.
 
+In polling mode the daemon writes `[Daemon] Poll completed` to standard error after each successful poll, so a service monitor can tell an idle daemon from one which has stopped synchronising.
+
 The daemon exits cleanly on `SIGINT` or `SIGTERM`.
 
 If the initial scan stops because many files are missing from the Vault, the daemon exits with code `1` before it synchronises anything. See [Start-up stops because many files are missing](#start-up-stops-because-many-files-are-missing).

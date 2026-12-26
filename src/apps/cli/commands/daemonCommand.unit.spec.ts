@@ -323,4 +323,32 @@ describe("daemon command", () => {
         );
         expect(errorCalls.length).toBeGreaterThan(0);
     });
+
+    it("polling mode: reports each completed poll, and only completed polls", async () => {
+        const core = createCoreMock();
+        const results = [
+            { status: "completed" }, // startup replicate
+            { status: "completed" }, // first poll
+            { status: "failed" }, // second poll: resolves without completing
+            { status: "completed" }, // third poll, after one back-off step
+        ];
+        core.services.replication.replicateUnattended = vi.fn(async () => results.shift());
+        const completedPolls = () =>
+            core.services.context.standardIo.writeStderr.mock.calls.filter(
+                ([chunk]: [string | Uint8Array]) => chunk === "[Daemon] Poll completed\n"
+            ).length;
+
+        const intervalMs = 30 * 1000;
+        await runCommand(makeDaemonOptions(30), createDaemonContext(core));
+        expect(completedPolls()).toBe(0);
+
+        await vi.advanceTimersByTimeAsync(intervalMs);
+        expect(completedPolls()).toBe(1);
+
+        await vi.advanceTimersByTimeAsync(intervalMs);
+        expect(completedPolls()).toBe(1);
+
+        await vi.advanceTimersByTimeAsync(intervalMs * 2);
+        expect(completedPolls()).toBe(2);
+    });
 });
