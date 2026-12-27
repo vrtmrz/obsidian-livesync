@@ -73,6 +73,8 @@ Please refer to the document of [deploy-server.sh](../utils/readme.md#flyio-depl
 
 Choose an available, unique Fly.io application name and replace both credential placeholders before deployment. Historical output below illustrates the command responses; use your own application name, hostname, and credentials.
 
+Steps 3 to 5 use stock `couchdb:latest`, then apply Self-hosted LiveSync settings by hand. [D. Customised CouchDB image](#d-customised-couchdb-image) is an alternative that deploys those settings in the image.
+
 #### 1. Install flyctl
 
 - Mac or Linux
@@ -293,6 +295,60 @@ Now CouchDB is ready for Self-hosted LiveSync. Use these values during manual se
 | Your chosen database name, such as `obsidiannotes` | `Database Name` |
 
 Please refer to [Configure CouchDB manually on the first device](./quick_setup.md#configure-couchdb-manually-on-the-first-device). After your first device synchronises a test note, generate a new Setup URI on that device and follow the additional-device steps in Quick setup. Confirm that a note created on each device reaches the other unchanged.
+
+### D. Customised CouchDB image
+
+Deploy [`ghcr.io/suzaku/couchdb-livesync:3.5`](https://github.com/suzaku/couchdb-livesync). It is CouchDB 3.5 with single-node mode, required authentication, CORS for Obsidian, and the document and request size limits already set. Install [flyctl](#1-install-flyctl) and [sign in](#2-sign-up-or-sign-in-to-flyio) first.
+
+Create `fly.toml` in a new directory. Replace the application name, region, and username before launching. The username uses only letters and numbers. The application name is part of the CouchDB URL, `https://<YOUR UNIQUE APP NAME>.fly.dev`, and must be globally unique. `nrt` is an example region; choose one [near you](https://fly.io/docs/reference/regions/). The `3.5` tag follows CouchDB 3.5 rebuilds of this image.
+
+>[!TIP]
+> A random application name, such as `billowing-dawn-6619`, is harder to guess than a name that identifies you. This database may contain important information. Self-hosted LiveSync stores the URL, so the name does not need to be easy to type.
+
+```toml
+app = '<YOUR UNIQUE APP NAME>'
+primary_region = 'nrt'
+swap_size_mb = 512
+
+[build]
+  image = 'ghcr.io/suzaku/couchdb-livesync:3.5'
+
+[env]
+  COUCHDB_USER = '<YOUR UNIQUE COUCHDB USERNAME>'
+
+[[mounts]]
+  source = 'couchdata'
+  destination = '/opt/couchdb/data'
+  initial_size = '1GB'
+  auto_extend_size_threshold = 90
+  auto_extend_size_increment = '1GB'
+  auto_extend_size_limit = '4GB'
+
+[http_service]
+  internal_port = 5984
+  force_https = true
+  auto_stop_machines = 'stop'
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ['app']
+
+[[vm]]
+  cpu_kind = 'shared'
+  cpus = 1
+  memory_mb = 256
+```
+
+`--copy-config` keeps this file. Set the password before the first deployment.
+
+```bash
+$ fly launch --copy-config --no-deploy --yes
+$ fly secrets set COUCHDB_PASSWORD='<YOUR UNIQUE COUCHDB PASSWORD>'
+$ fly deploy
+```
+
+After `fly launch`, confirm that `image` is still `ghcr.io/suzaku/couchdb-livesync:3.5`. If Fly appends a suffix because the name is taken, use the hostname it prints. Changing `COUCHDB_PASSWORD` after the first successful boot does not replace the admin password hash stored on the volume. Change the password in CouchDB first, then update the secret.
+
+Continue at [Use it from Self-hosted LiveSync](#6-use-it-from-self-hosted-livesync).
 
 ## Delete the Instance
 
