@@ -229,9 +229,9 @@ export const checkConfig = async (editingSettings: ObsidianLiveSyncSettings) => 
         } else {
             addSuccess($msg("obsidianLiveSyncSettingTab.okCorsCredentials"));
         }
-        const ConfiguredOrigins = ((responseConfig?.cors?.origins ?? "") + "").split(",");
+        const ConfiguredOrigins = ((responseConfig?.cors?.origins ?? "") + "").split(/[ \t\v\f]*,[ \t\v\f]*/);
         if (
-            responseConfig?.cors?.origins == "*" ||
+            ConfiguredOrigins.indexOf("*") !== -1 ||
             (ConfiguredOrigins.indexOf("app://obsidian.md") !== -1 &&
                 ConfiguredOrigins.indexOf("capacitor://localhost") !== -1 &&
                 ConfiguredOrigins.indexOf("http://localhost") !== -1)
