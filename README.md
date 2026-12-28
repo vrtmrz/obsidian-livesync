@@ -138,24 +138,36 @@ Your synchronisation data will reside on a server operated by the provider. Cons
 
 ## Information in the Status Bar
 
-Synchronisation status is shown in the status bar and inside the editor by default. The main indicators are:
+By default, the status bar and editor show synchronisation progress. Before closing Obsidian, allow pending file operations to finish, especially after deleting or renaming files.
+
+For CouchDB and S3-compatible Object Storage, the icon next to the sync mode shows whether this device has confirmed its uploads. P2P shows progress for each peer separately.
+
+| Upload status | Meaning |
+| --- | --- |
+| 🛏️ | The first upload check since start-up is pending. |
+| 📤 | File processing or upload confirmation is pending. If we sync manually, wait for file processing to finish, then run a sync. |
+| ☕ | The last check covered all local changes observed so far. Other devices may still need to sync. |
+| 💭 | This device could not confirm the upload. Restarting clears the indicator without verifying the files. |
+
+For example, after a manual sync, editing a note can leave both ⚓ and 📤 on screen. Synchronisation is idle, but the new edit still needs to be sent.
 
 | Indicator | Meaning |
 | --- | --- |
-| ⏹️ | Stopped. |
-| 🌀 | Starting synchronisation. |
-| 💤 | LiveSync mode is waiting for changes. |
-| ⚡️ | Synchronisation is in progress. |
+| ⚓ | Before the first connection or after replication or a Journal stage finishes. Vault files may still be updating. |
+| ⛵ | Synchronisation is starting. |
+| ⚡ | Synchronisation is in progress. |
+| 💤 | LiveSync mode is waiting for changes, or a P2P peer is idle. |
+| ⏹ | The session is closed. |
 | ⏩ | Comparing CouchDB change history, including entries already held locally. |
 | ⚠ | An error occurred. |
-| ↑ / ↓ | Uploaded / downloaded Chunks and Metadata. |
-| 📲 / 🌐N | A finite remote operation is in progress / approximate remote requests in progress. |
+| 🪢 | Documents with known unresolved conflicts. Each document counts once, even if several revisions conflict. |
+| 🛫 | File paths awaiting processing. Repeated edits count once. A rename counts both the old and new paths. |
+| ↑ / ↓ | Database document revisions sent / received. |
+| 📲 / 🌐N | A finite remote operation is in progress / approximate number of requests in progress. |
 
 <a id="customising-status-items-with-css-snippets"></a>
 
 See the [status display guide](docs/tips/status-display.md) for detailed progress counters and [CSS customisation](docs/tips/status-display.md#customising-status-items-with-css-snippets).
-
-Allow pending file operations to finish before closing Obsidian, especially after deleting or renaming files.
 
 ## Tips and Troubleshooting
 - If you want a faster and simpler initial replication when setting up subsequent devices, see the [Fast Setup Guide](docs/tips/fast-setup.md).
