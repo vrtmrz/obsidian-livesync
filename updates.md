@@ -17,6 +17,8 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 - **Check server requirements** now accepts spaces around the commas in `cors.origins`, as CouchDB does. ([#373](https://github.com/vrtmrz/obsidian-livesync/issues/373))
     - It also accepts a list which contains `*`.
 
+- If CouchDB is unreachable when Obsidian starts, the remote chunk safety check no longer prevents Periodic Sync or LiveSync mode from starting. ([#1447](https://github.com/vrtmrz/obsidian-livesync/issues/1447))
+
 ## 1.0.58
 
 23rd December, 2026

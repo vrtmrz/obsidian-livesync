@@ -1,14 +1,10 @@
-import {
-    LOG_LEVEL_NOTICE,
-    LOG_LEVEL_VERBOSE,
-    Logger,
-    type LOG_LEVEL,
-} from "@vrtmrz/livesync-commonlib/compat/common/logger";
+import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "@vrtmrz/livesync-commonlib/compat/common/logger";
 import type { ObsidianLiveSyncSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { countCompromisedChunks } from "@vrtmrz/livesync-commonlib/compat/pouchdb/negotiation";
 import type { Rebuilder } from "@vrtmrz/livesync-commonlib/compat/interfaces/DatabaseRebuilder";
 import type { Confirm } from "@vrtmrz/livesync-commonlib/compat/interfaces/Confirm";
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
+import type { LogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
 import { $msg } from "@/common/translation";
 
 interface CompromisedChunkCounter {
@@ -24,7 +20,7 @@ export interface CompromisedChunksDependencies {
     readonly confirm: Pick<Confirm, "askSelectStringDialogue">;
     readonly rebuilder: Pick<Rebuilder, "scheduleRebuild" | "scheduleFetch">;
     readonly performRestart: () => void;
-    readonly log: (message: unknown, level?: LOG_LEVEL) => void;
+    readonly log: LogFunction;
 }
 
 function hasCompromisedChunkCounter(value: object | undefined): value is CompromisedChunkCounter {
@@ -42,7 +38,7 @@ function readOnline(value: boolean | (() => boolean)): boolean {
  * former rebuild, fetch, or dismiss dialogue semantics.
  */
 export async function checkCompromisedChunks(dependencies: CompromisedChunksDependencies): Promise<boolean> {
-    Logger(`Checking for compromised chunks...`, LOG_LEVEL_VERBOSE);
+    dependencies.log(`Checking chunk safety...`, LOG_LEVEL_VERBOSE);
     if (!dependencies.settings.encrypt) {
         // If not encrypted, we do not need to check for compromised chunks.
         return true;
@@ -52,22 +48,27 @@ export async function checkCompromisedChunks(dependencies: CompromisedChunksDepe
         .readFromDatabase(countCompromisedChunks)
         .catch(() => false as const);
     const remote = dependencies.getActiveReplicator();
-    const remoteCompromised =
+    const remoteCheck =
         readOnline(dependencies.isOnline) && hasCompromisedChunkCounter(remote)
-            ? await remote.countCompromisedChunks()
-            : 0;
+            ? await remote.countCompromisedChunks().catch(() => false as const)
+            : undefined;
     if (localCompromised === false) {
-        Logger(`Failed to count compromised chunks in local database`, LOG_LEVEL_NOTICE);
+        dependencies.log(`Failed to complete the local chunk safety check.`, LOG_LEVEL_NOTICE);
         return false;
     }
-    if (remoteCompromised === false) {
-        Logger(`Failed to count compromised chunks in remote database`, LOG_LEVEL_NOTICE);
-        return false;
+    if (remoteCheck === false) {
+        dependencies.log(`Skipped the remote chunk safety check. Continuing as if offline.`, LOG_LEVEL_NOTICE);
     }
+    const remoteCompromised = remoteCheck === false || remoteCheck === undefined ? 0 : remoteCheck;
     if (remoteCompromised === 0 && localCompromised === 0) {
         return true;
     }
-    Logger(`Found compromised chunks : ${localCompromised} in local, ${remoteCompromised} in remote`, LOG_LEVEL_NOTICE);
+    dependencies.log(
+        typeof remoteCheck === "number"
+            ? `Found insecure chunks: ${localCompromised} in local, ${remoteCheck} in remote.`
+            : `Found insecure chunks: ${localCompromised} in local. Remote count unknown.`,
+        LOG_LEVEL_NOTICE
+    );
     const title = $msg("moduleMigration.insecureChunkExist.title");
     const msg = $msg("moduleMigration.insecureChunkExist.message");
     const REBUILD = $msg("moduleMigration.insecureChunkExist.buttons.rebuild");
