@@ -171,6 +171,9 @@ The plug-in checks which changes to send and receive. For example, if we edit a 
 | ↑ | Number of revisions sent by this device. |
 | ↓ | Number of revisions received by this device. |
 | 🌐 | Approximate number of requests in progress. |
+| 🪢 | Number of files with unresolved conflicts. |
+
+To resolve a conflict, run **Pick a file to resolve conflict** from the command palette.
 
 ### Applying changes to the Vault and saving local edits
 
@@ -191,8 +194,6 @@ When we edit files in the Vault, the plug-in saves the changes in its local data
 | 📬 | Files waiting for the next batch. |
 
 Before closing Obsidian, allow pending file operations to finish, especially after deleting or renaming files.
-
-🪢 shows the number of files with unresolved conflicts. To resolve a conflict, run **Pick a file to resolve conflict** from the command palette.
 
 <a id="customising-status-items-with-css-snippets"></a>
 
