@@ -54,8 +54,6 @@ For more about this design philosophy, see [Sovereign Synchronisation with Self-
 
 ## How to Use
 
-Self-hosting lets us choose a server we trust and manage it ourselves. Please set up and maintain your own server, and keep it secure.
-
 <a id="setup-workflows"></a>
 <a id="what-you-need"></a>
 
@@ -77,7 +75,7 @@ Choose **CouchDB** or **Object Storage** for central storage, or use **WebRTC Pe
 
 > [!NOTE]
 > **How Object Storage request counts affect costs**:
-> Unlike traditional file-synchronisation tools that scan every single file on each sync (generating thousands of `LIST` or `HEAD` operations), LiveSync uses **Journal Sync**. It packages only recent changes into compressed delta journals.
+> Unlike traditional file-synchronisation tools that scan every single file on each sync (generating thousands of `LIST` or `HEAD` operations), the plug-in uses **Journal Sync**. It packages only recent changes into compressed delta journals.
 > **Routine checks do not inspect each Vault file**. Whether your Vault contains 100 or 50,000 files, the journal listing step of an idle check uses one LIST request. Synchronisation also checks the bucket and reads or updates synchronisation parameters and device records. Metadata and Chunks travel together in journal packages, so initial and incremental transfer counts depend on those packages. See [Object Storage transfers, request scaling, and service costs](docs/setup_object_storage_costs.md) for a calculation example covering journal listing and transfers, with control requests identified separately.[^r2-pricing]
 
 The figures above are calculation examples. Prices and free allowances may change. Check the linked official pricing pages and recalculate costs for your chosen configuration before deploying.
@@ -90,16 +88,14 @@ The figures above are calculation examples. Prices and free allowances may chang
 
 ### 2. Prepare your chosen backend
 
-Follow the setup guide for your selected method:
+If we host our own server, we are responsible for maintaining it and keeping it secure.
 
-- **CouchDB**:
+- For **CouchDB**, choose a hosting option.
   - **Self-hosted**: deploy using the [Docker stack](docker/README.md) or follow [Your own server](docs/setup_own_server.md).
   - **Fly.io**: follow [Setup CouchDB on Fly.io](docs/setup_flyio.md) for a scripted cloud deployment.
   - **IBM Cloudant**: follow [IBM Cloudant setup](docs/setup_cloudant.md) for managed CouchDB hosting.
-- **Object Storage**:
-  - Follow [Object Storage Setup](docs/setup_object_storage.md) using Cloudflare R2, Amazon S3, or a self-hosted MinIO bucket.
-- **Peer-to-Peer**:
-  - Follow [Peer-to-Peer Setup](docs/setup_p2p.md) after reviewing the [P2P communication model](docs/p2p.md). No server provisioning is required when using the public signalling relay.
+- For **Object Storage**, prepare a bucket and access credentials using the [Object Storage checklist](docs/setup_object_storage.md#before-starting).
+- For **Peer-to-Peer**, choose a [signalling relay](docs/p2p.md) that both devices can reach. If you use the public relay, go straight to Step 3 without setting up a server.
 
 <a id="3-minute-setup---couchdb-on-flyio"></a>
 
@@ -111,15 +107,9 @@ If you would like to test WebRTC connectivity between your devices before settin
 
 ### 3. Connect your devices and verify synchronisation
 
-Regardless of your chosen backend, connecting your devices follows four straightforward steps:
-
-1. **Prepare your backend** using the guide selected in Step 2 (not required for P2P with the public relay).
-2. **Set up your first device**: install Self-hosted LiveSync and configure your connection and encryption using the appropriate guide:
-   - For CouchDB: follow [Quick Setup](docs/quick_setup.md) to initialise the local and remote databases from your Vault.
-   - For Object Storage: follow [Object Storage Setup](docs/setup_object_storage.md) to initialise the local database and upload its journals to your bucket.
-   - For Peer-to-Peer: follow [Peer-to-Peer Setup](docs/setup_p2p.md) to initialise the local LiveSync database. P2P has no central remote database.
-3. **Connect additional devices using a Setup URI**: on your working first device, run `Copy settings as a new Setup URI` from the command palette. Open that encrypted URI on your second device so it receives the identical encryption and connection profiles.
-4. **Verify two-way synchronisation**: create a test note on your first device and confirm that it appears on the second. Then edit the note on the second device and confirm that the change reflects back on the first device. Configure optional features (such as customisation or hidden-file sync) only after this verification succeeds.
+1. **Set up your first device**. Start with the Vault that contains the notes you want to sync. Follow the guide for [CouchDB](docs/quick_setup.md), [Object Storage](docs/setup_object_storage.md), or [Peer-to-Peer](docs/setup_p2p.md) to install and configure Self-hosted LiveSync.
+2. **Connect a second device**. On the first device, run `Copy settings as a new Setup URI` from the command palette. Use the new URI and its passphrase to set up the second device. Keep the URI and passphrase separate.
+3. **Verify two-way synchronisation**. Create a test note on the first device and check that it appears on the second. Edit it on the second device and check that the change reaches the first. Enable optional features such as Customisation Sync or Hidden File Sync only after this check succeeds.
 
 <a id="third-party-managed-couchdb-hosting"></a>
 
@@ -138,29 +128,78 @@ Your synchronisation data will reside on a server operated by the provider. Cons
 
 ## Information in the Status Bar
 
-Synchronisation status is shown in the status bar and inside the editor by default. The main indicators are:
+By default, the status bar and editor show synchronisation progress. Read the indicators from left to right. In a narrow editor, each group may wrap onto the next line.
 
-| Indicator | Meaning |
+### Sync mode, uploads, and conflicts
+
+For CouchDB and S3-compatible Object Storage, the first badge shows when the plug-in syncs. The next icon shows whether this device has changes to send. P2P shows progress for each peer instead. Conflicts can appear in either case.
+
+| Sync mode | Meaning |
 | --- | --- |
-| ⏹️ | Stopped. |
-| 🌀 | Starting synchronisation. |
-| 💤 | LiveSync mode is waiting for changes. |
-| ⚡️ | Synchronisation is in progress. |
-| ⏩ | Comparing CouchDB change history, including entries already held locally. |
-| ⚠ | An error occurred. |
-| ↑ / ↓ | Uploaded / downloaded Chunks and Metadata. |
-| 📲 / 🌐N | A finite remote operation is in progress / approximate remote requests in progress. |
+| 🔗 | LiveSync mode (continuous sync) is enabled. |
+| ⏰ | Periodic sync is enabled. |
+| ✨ | Events such as saving a file trigger sync. |
+| 🛎 | Sync is manual. |
+
+| Change tracking | Meaning |
+| --- | --- |
+| 🛏️ | This device has yet to check for changes. |
+| 📤 | There are changes waiting to be sent. |
+| ☕ | This device has sent all known changes. |
+| 💭 | Something needs attention. Try syncing again and watch for a message. |
+
+| Status | Meaning |
+| --- | --- |
+| 🪢 | Number of files with unresolved conflicts. |
+| 📲 | The plug-in is communicating with the server. |
+| 🌐 | Approximate number of requests in progress. |
+
+To resolve a conflict, run **Pick a file to resolve conflict** from the command palette.
+
+### Syncing changes
+
+The next group shows transfer progress. For example, if we edit a note after a manual sync, we may see `🛎 📤 │ ⚓ ↑ 12 ↓ 8`. The transfer has finished, but the new edit still needs to be sent.
+
+| Transfer status | Meaning |
+| --- | --- |
+| ⚓ | No transfer is in progress. |
+| ⛵ | The plug-in is starting to sync changes. |
+| ⚡ | The plug-in is sending or receiving changes. |
+| 💤 | LiveSync mode (continuous sync) is waiting for changes, or a P2P peer is idle. |
+| ⏹ | Synchronisation has stopped. |
+| ⏩ | The plug-in is checking the change history in CouchDB. |
+| ⚠ | Something went wrong during sync. |
+| ↑ | Number of revisions sent by this device. |
+| ↓ | Number of revisions received by this device. |
+
+### Saving local edits and applying changes to the Vault
+
+Selecting which changes to sync and applying them to files in the Vault are separate steps. For example, ⚓ and 💾 can appear together while the plug-in is still updating files after a transfer.
+
+The last group shows local edits being saved to the plug-in’s database, followed by incoming changes being applied to the Vault.
+
+| From the Vault | What the number means |
+| --- | --- |
+| ⏳ | File changes being processed. |
+| 🛫 | Files waiting to be processed. |
+| 📬 | Files waiting for the next batch. |
+
+| To the Vault | What the number means |
+| --- | --- |
+| 📥 | Incoming changes still in the queue or in progress. |
+| 📄 | Changes being processed in the local database. |
+| 💾 | Changes being applied to files in the Vault. |
+
+Before closing Obsidian, allow pending file operations to finish, especially after deleting or renaming files.
 
 <a id="customising-status-items-with-css-snippets"></a>
 
 See the [status display guide](docs/tips/status-display.md) for detailed progress counters and [CSS customisation](docs/tips/status-display.md#customising-status-items-with-css-snippets).
 
-Allow pending file operations to finish before closing Obsidian, especially after deleting or renaming files.
-
 ## Tips and Troubleshooting
 - If you want a faster and simpler initial replication when setting up subsequent devices, see the [Fast Setup Guide](docs/tips/fast-setup.md).
 - Configure [Hidden File Sync](docs/tips/hidden-file-sync.md) only after ordinary note synchronisation works.
-- If Obsidian or LiveSync cannot start normally, use [Recovery and flag files](docs/recovery.md) before changing or resetting a remote database.
+- If Obsidian or the plug-in cannot start normally, use [Recovery and flag files](docs/recovery.md) before changing or resetting a remote database.
 - Self-hosted LiveSync 1.0 requires Obsidian 1.7.2 or later. If you need to use 1.0 on an earlier Obsidian version, please [open an issue](https://github.com/vrtmrz/obsidian-livesync/issues/new?template=issue-report.md) with your version, platform, and reason for remaining on it so that we can assess whether extending support is practical. The standard Community Plugins installer otherwise selects an older compatible plug-in release.
 - If you are having problems getting the plug-in working, see [Tips and Troubleshooting](docs/troubleshooting.md).
 
