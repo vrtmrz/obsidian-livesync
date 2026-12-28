@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE } from "@vrtmrz/livesync-commonlib/compat/common/logger";
 import { countCompromisedChunks } from "@vrtmrz/livesync-commonlib/compat/pouchdb/negotiation";
 import type { LiveSyncLocalDB } from "@vrtmrz/livesync-commonlib/compat/pouchdb/LiveSyncLocalDB";
+import { $msg } from "@/common/translation";
 import { checkCompromisedChunks, type CompromisedChunksDependencies } from "./compromisedChunks";
 
 vi.mock("@vrtmrz/livesync-commonlib/compat/pouchdb/negotiation", () => ({
@@ -74,6 +76,7 @@ describe("checkCompromisedChunks", () => {
 
         await expect(checkCompromisedChunks(fixture.dependencies)).resolves.toBe(true);
 
+        expect(fixture.log).toHaveBeenCalledWith("Checking chunk safety...", LOG_LEVEL_VERBOSE);
         expect(fixture.askSelectStringDialogue).not.toHaveBeenCalled();
     });
 
@@ -83,23 +86,42 @@ describe("checkCompromisedChunks", () => {
 
         await expect(checkCompromisedChunks(fixture.dependencies)).resolves.toBe(false);
 
+        expect(fixture.log).toHaveBeenCalledWith("Failed to complete the local chunk safety check.", LOG_LEVEL_NOTICE);
         expect(fixture.askSelectStringDialogue).not.toHaveBeenCalled();
         expect(fixture.performRestart).not.toHaveBeenCalled();
     });
 
-    it("short-circuits when the active remote chunk inspection fails", async () => {
+    it("continues start-up as if offline when the active remote chunk inspection fails", async () => {
         const fixture = createDependencies();
         const remoteCount = vi.fn(async () => false);
         vi.mocked(countCompromisedChunks).mockResolvedValue(0);
         fixture.getActiveReplicator.mockReturnValue({ countCompromisedChunks: remoteCount });
 
-        await expect(checkCompromisedChunks(fixture.dependencies)).resolves.toBe(false);
+        await expect(checkCompromisedChunks(fixture.dependencies)).resolves.toBe(true);
 
         expect(remoteCount).toHaveBeenCalledOnce();
+        expect(fixture.log).toHaveBeenCalledWith(
+            "Skipped the remote chunk safety check. Continuing as if offline.",
+            LOG_LEVEL_NOTICE
+        );
         expect(fixture.askSelectStringDialogue).not.toHaveBeenCalled();
         expect(fixture.scheduleRebuild).not.toHaveBeenCalled();
         expect(fixture.scheduleFetch).not.toHaveBeenCalled();
         expect(fixture.performRestart).not.toHaveBeenCalled();
+    });
+
+    it("keeps the offline recovery choices for local findings when the remote check rejects", async () => {
+        const fixture = createDependencies();
+        vi.mocked(countCompromisedChunks).mockResolvedValue(1);
+        fixture.getActiveReplicator.mockReturnValue({
+            countCompromisedChunks: vi.fn().mockRejectedValue(new Error("Connection refused")),
+        });
+        fixture.askSelectStringDialogue.mockImplementation(selectButton(1));
+
+        await expect(checkCompromisedChunks(fixture.dependencies)).resolves.toBe(false);
+
+        expect(fixture.scheduleFetch).toHaveBeenCalledOnce();
+        expect(fixture.performRestart).toHaveBeenCalledOnce();
     });
 
     it("removes the fetch choice when compromised chunks are found on the remote", async () => {
@@ -119,7 +141,11 @@ describe("checkCompromisedChunks", () => {
         );
         expect(fixture.askSelectStringDialogue.mock.calls[0]?.[1]).toHaveLength(2);
         expect(fixture.scheduleFetch).not.toHaveBeenCalled();
-        expect(fixture.log).toHaveBeenCalled();
+        expect(fixture.log).toHaveBeenCalledWith("Found insecure chunks: 1 in local, 2 in remote.", LOG_LEVEL_NOTICE);
+        expect(fixture.log).toHaveBeenCalledWith(
+            $msg("moduleMigration.insecureChunkExist.laterMessage"),
+            LOG_LEVEL_NOTICE
+        );
     });
 
     it("schedules the selected recovery and stops start-up", async () => {
@@ -157,6 +183,9 @@ describe("checkCompromisedChunks", () => {
         expect(fixture.scheduleRebuild).not.toHaveBeenCalled();
         expect(fixture.scheduleFetch).not.toHaveBeenCalled();
         expect(fixture.performRestart).not.toHaveBeenCalled();
-        expect(fixture.log).toHaveBeenCalled();
+        expect(fixture.log).toHaveBeenCalledWith(
+            $msg("moduleMigration.insecureChunkExist.laterMessage"),
+            LOG_LEVEL_NOTICE
+        );
     });
 });
