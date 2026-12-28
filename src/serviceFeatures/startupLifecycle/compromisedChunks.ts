@@ -66,7 +66,7 @@ export async function checkCompromisedChunks(dependencies: CompromisedChunksDepe
     dependencies.log(
         typeof remoteCheck === "number"
             ? `Found insecure chunks: ${localCompromised} in local, ${remoteCheck} in remote.`
-            : `Found ${localCompromised} insecure ${localCompromised === 1 ? "chunk" : "chunks"} locally. Remote count unknown.`,
+            : `Found insecure chunks: ${localCompromised} in local. Remote count unknown.`,
         LOG_LEVEL_NOTICE
     );
     const title = $msg("moduleMigration.insecureChunkExist.title");

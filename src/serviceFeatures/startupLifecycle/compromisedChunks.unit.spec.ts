@@ -121,7 +121,7 @@ describe("checkCompromisedChunks", () => {
         await expect(checkCompromisedChunks(fixture.dependencies)).resolves.toBe(false);
 
         expect(fixture.log).toHaveBeenCalledWith(
-            "Found 1 insecure chunk locally. Remote count unknown.",
+            "Found insecure chunks: 1 in local. Remote count unknown.",
             LOG_LEVEL_NOTICE
         );
         expect(fixture.scheduleFetch).toHaveBeenCalledOnce();
@@ -172,7 +172,7 @@ describe("checkCompromisedChunks", () => {
 
         expect(remoteCount).not.toHaveBeenCalled();
         expect(fixture.log).toHaveBeenCalledWith(
-            "Found 2 insecure chunks locally. Remote count unknown.",
+            "Found insecure chunks: 2 in local. Remote count unknown.",
             LOG_LEVEL_NOTICE
         );
     });
