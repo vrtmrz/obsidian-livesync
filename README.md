@@ -153,15 +153,15 @@ For example, after a manual sync, editing a note can leave both ⚓ and 📤 on 
 
 | Indicator | Meaning |
 | --- | --- |
-| ⚓ | Before the first connection or after replication or a Journal stage finishes. Vault files may still be updating. |
+| ⚓ | Synchronisation is idle. Files in the Vault may still be updating. |
 | ⛵ | Synchronisation is starting. |
 | ⚡ | Synchronisation is in progress. |
 | 💤 | LiveSync mode is waiting for changes, or a P2P peer is idle. |
 | ⏹ | The session is closed. |
 | ⏩ | Comparing CouchDB change history, including entries already held locally. |
 | ⚠ | An error occurred. |
-| 🪢 | Documents with known unresolved conflicts. Each document counts once, even if several revisions conflict. |
-| 🛫 | File paths awaiting processing. Repeated edits count once. A rename counts both the old and new paths. |
+| 🪢 | Some files have unresolved conflicts. Use **Pick a file to resolve conflict** to review them. |
+| 🛫 | Files are waiting to be processed. |
 | ↑ / ↓ | Database document revisions sent / received. |
 | 📲 / 🌐N | A finite remote operation is in progress / approximate number of requests in progress. |
 
