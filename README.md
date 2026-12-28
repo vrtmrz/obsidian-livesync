@@ -138,24 +138,33 @@ Your synchronisation data will reside on a server operated by the provider. Cons
 
 ## Information in the Status Bar
 
-By default, the status bar and editor show synchronisation progress.
+By default, the status bar and editor show synchronisation progress. Read the indicators from left to right. In a narrow editor, each group may wrap onto the next line.
 
-### Checking for pending uploads
+### Sync mode, uploads, and conflicts
 
-For CouchDB and S3-compatible Object Storage, the icon next to the sync mode shows whether this device has confirmed its uploads. P2P shows progress for each peer separately.
+For CouchDB and S3-compatible Object Storage, the first badge shows when the plug-in syncs. The next icon shows whether this device has changes to send. P2P shows progress for each peer instead. Conflicts can appear in either case.
 
-| Upload status | Meaning |
+| Indicator | Meaning |
 | --- | --- |
+| 🔗 | LiveSync mode (continuous sync) is enabled. |
+| ⏰ | Periodic sync is enabled. |
+| ✨ | Events such as saving a file trigger sync. |
+| 🛎 | Sync is manual. |
 | 🛏️ | This device has yet to check for changes. |
 | 📤 | There are changes waiting to be sent. |
 | ☕ | This device has sent all known changes. |
 | 💭 | Something needs attention. Try syncing again and watch for a message. |
+| 🪢 | Number of files with unresolved conflicts. |
+| 📲 | The plug-in is communicating with the server. |
+| 🌐 | Approximate number of requests in progress. |
+
+To resolve a conflict, run **Pick a file to resolve conflict** from the command palette.
 
 ### Syncing changes
 
-The plug-in checks which changes to send and receive. For example, if we edit a note after a manual sync, we may see ⚓ and 📤 together. No transfer is in progress, but the new edit still needs to be sent.
+The next group shows transfer progress. For example, if we edit a note after a manual sync, we may see `🛎 📤 │ ⚓ ↑ 12 ↓ 8`. The transfer has finished, but the new edit still needs to be sent.
 
-| Status | Meaning |
+| Indicator | Meaning |
 | --- | --- |
 | ⚓ | No transfer is in progress. |
 | ⛵ | The plug-in is starting to sync changes. |
@@ -164,34 +173,26 @@ The plug-in checks which changes to send and receive. For example, if we edit a 
 | ⏹ | Synchronisation has stopped. |
 | ⏩ | The plug-in is checking the change history in CouchDB. |
 | ⚠ | Something went wrong during sync. |
-| 📲 | The plug-in is communicating with the server. |
-
-| Counter | Meaning |
-| --- | --- |
 | ↑ | Number of revisions sent by this device. |
 | ↓ | Number of revisions received by this device. |
-| 🌐 | Approximate number of requests in progress. |
-| 🪢 | Number of files with unresolved conflicts. |
 
-To resolve a conflict, run **Pick a file to resolve conflict** from the command palette.
-
-### Applying changes to the Vault and saving local edits
+### Saving local edits and applying changes to the Vault
 
 Selecting which changes to sync and applying them to files in the Vault are separate steps. For example, ⚓ and 💾 can appear together while the plug-in is still updating files after a transfer.
+
+The last group shows local edits being saved to the plug-in’s database, followed by incoming changes being applied to the Vault.
+
+| From the Vault | What the number means |
+| --- | --- |
+| ⏳ | File changes being processed. |
+| 🛫 | Files waiting to be processed. |
+| 📬 | Files waiting for the next batch. |
 
 | To the Vault | What the number means |
 | --- | --- |
 | 📥 | Incoming changes still in the queue or in progress. |
 | 📄 | Changes being processed in the local database. |
 | 💾 | Changes being applied to files in the Vault. |
-
-When we edit files in the Vault, the plug-in saves the changes in its local database for synchronisation.
-
-| From the Vault | What the number means |
-| --- | --- |
-| 🛫 | Files waiting to be processed. |
-| ⏳ | File changes being processed. |
-| 📬 | Files waiting for the next batch. |
 
 Before closing Obsidian, allow pending file operations to finish, especially after deleting or renaming files.
 
