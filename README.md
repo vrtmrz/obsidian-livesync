@@ -54,7 +54,9 @@ For more about this design philosophy, see [Sovereign Synchronisation with Self-
 
 ## How to Use
 
-Self-hosting lets us choose a server we trust and manage it ourselves. Please set up and maintain your own server, and keep it secure.
+Self-hosted LiveSync 1.0 requires **Obsidian 1.7.2 or later** on each device. On earlier versions of Obsidian, Community Plugins selects an older compatible release of the plug-in.
+
+If we host our own server, we are responsible for maintaining it and keeping it secure.
 
 <a id="setup-workflows"></a>
 <a id="what-you-need"></a>
@@ -90,16 +92,14 @@ The figures above are calculation examples. Prices and free allowances may chang
 
 ### 2. Prepare your chosen backend
 
-Follow the setup guide for your selected method:
+Follow the instructions for the backend you chose in Step 1.
 
-- **CouchDB**:
+- For **CouchDB**, choose a hosting option.
   - **Self-hosted**: deploy using the [Docker stack](docker/README.md) or follow [Your own server](docs/setup_own_server.md).
   - **Fly.io**: follow [Setup CouchDB on Fly.io](docs/setup_flyio.md) for a scripted cloud deployment.
   - **IBM Cloudant**: follow [IBM Cloudant setup](docs/setup_cloudant.md) for managed CouchDB hosting.
-- **Object Storage**:
-  - Follow [Object Storage Setup](docs/setup_object_storage.md) using Cloudflare R2, Amazon S3, or a self-hosted MinIO bucket.
-- **Peer-to-Peer**:
-  - Follow [Peer-to-Peer Setup](docs/setup_p2p.md) after reviewing the [P2P communication model](docs/p2p.md). No server provisioning is required when using the public signalling relay.
+- For **Object Storage**, prepare a bucket and access credentials using the [Object Storage checklist](docs/setup_object_storage.md#before-starting).
+- For **Peer-to-Peer**, choose a [signalling relay](docs/p2p.md) that both devices can reach. If you use the public relay, go straight to Step 3 without setting up a server.
 
 <a id="3-minute-setup---couchdb-on-flyio"></a>
 
@@ -111,15 +111,9 @@ If you would like to test WebRTC connectivity between your devices before settin
 
 ### 3. Connect your devices and verify synchronisation
 
-Regardless of your chosen backend, connecting your devices follows four straightforward steps:
-
-1. **Prepare your backend** using the guide selected in Step 2 (not required for P2P with the public relay).
-2. **Set up your first device**: install Self-hosted LiveSync and configure your connection and encryption using the appropriate guide:
-   - For CouchDB: follow [Quick Setup](docs/quick_setup.md) to initialise the local and remote databases from your Vault.
-   - For Object Storage: follow [Object Storage Setup](docs/setup_object_storage.md) to initialise the local database and upload its journals to your bucket.
-   - For Peer-to-Peer: follow [Peer-to-Peer Setup](docs/setup_p2p.md) to initialise the local LiveSync database. P2P has no central remote database.
-3. **Connect additional devices using a Setup URI**: on your working first device, run `Copy settings as a new Setup URI` from the command palette. Open that encrypted URI on your second device so it receives the identical encryption and connection profiles.
-4. **Verify two-way synchronisation**: create a test note on your first device and confirm that it appears on the second. Then edit the note on the second device and confirm that the change reflects back on the first device. Configure optional features (such as customisation or hidden-file sync) only after this verification succeeds.
+1. **Set up your first device**. Start with the Vault that contains the notes you want to sync. Follow the guide for [CouchDB](docs/quick_setup.md), [Object Storage](docs/setup_object_storage.md), or [Peer-to-Peer](docs/setup_p2p.md) to install and configure Self-hosted LiveSync.
+2. **Connect a second device**. On the first device, run `Copy settings as a new Setup URI` from the command palette. Use the new URI and its passphrase to set up the second device. Keep the URI and passphrase separate.
+3. **Verify two-way synchronisation**. Create a test note on the first device and check that it appears on the second. Edit it on the second device and check that the change reaches the first. Enable optional features such as Customisation Sync or Hidden File Sync only after this check succeeds.
 
 <a id="third-party-managed-couchdb-hosting"></a>
 
@@ -204,7 +198,7 @@ See the [status display guide](docs/tips/status-display.md) for detailed progres
 - If you want a faster and simpler initial replication when setting up subsequent devices, see the [Fast Setup Guide](docs/tips/fast-setup.md).
 - Configure [Hidden File Sync](docs/tips/hidden-file-sync.md) only after ordinary note synchronisation works.
 - If Obsidian or LiveSync cannot start normally, use [Recovery and flag files](docs/recovery.md) before changing or resetting a remote database.
-- Self-hosted LiveSync 1.0 requires Obsidian 1.7.2 or later. If you need to use 1.0 on an earlier Obsidian version, please [open an issue](https://github.com/vrtmrz/obsidian-livesync/issues/new?template=issue-report.md) with your version, platform, and reason for remaining on it so that we can assess whether extending support is practical. The standard Community Plugins installer otherwise selects an older compatible plug-in release.
+- If you need Self-hosted LiveSync 1.0 on a version of Obsidian earlier than 1.7.2, please [open an issue](https://github.com/vrtmrz/obsidian-livesync/issues/new?template=issue-report.md) with your version, platform, and reason for remaining on it so that we can assess whether extending support is practical.
 - If you are having problems getting the plug-in working, see [Tips and Troubleshooting](docs/troubleshooting.md).
 
 ## Acknowledgements
