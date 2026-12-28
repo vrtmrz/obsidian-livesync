@@ -54,10 +54,6 @@ For more about this design philosophy, see [Sovereign Synchronisation with Self-
 
 ## How to Use
 
-Self-hosted LiveSync 1.0 requires **Obsidian 1.7.2 or later** on each device. On earlier versions of Obsidian, Community Plugins selects an older compatible release of the plug-in.
-
-If we host our own server, we are responsible for maintaining it and keeping it secure.
-
 <a id="setup-workflows"></a>
 <a id="what-you-need"></a>
 
@@ -79,7 +75,7 @@ Choose **CouchDB** or **Object Storage** for central storage, or use **WebRTC Pe
 
 > [!NOTE]
 > **How Object Storage request counts affect costs**:
-> Unlike traditional file-synchronisation tools that scan every single file on each sync (generating thousands of `LIST` or `HEAD` operations), LiveSync uses **Journal Sync**. It packages only recent changes into compressed delta journals.
+> Unlike traditional file-synchronisation tools that scan every single file on each sync (generating thousands of `LIST` or `HEAD` operations), the plug-in uses **Journal Sync**. It packages only recent changes into compressed delta journals.
 > **Routine checks do not inspect each Vault file**. Whether your Vault contains 100 or 50,000 files, the journal listing step of an idle check uses one LIST request. Synchronisation also checks the bucket and reads or updates synchronisation parameters and device records. Metadata and Chunks travel together in journal packages, so initial and incremental transfer counts depend on those packages. See [Object Storage transfers, request scaling, and service costs](docs/setup_object_storage_costs.md) for a calculation example covering journal listing and transfers, with control requests identified separately.[^r2-pricing]
 
 The figures above are calculation examples. Prices and free allowances may change. Check the linked official pricing pages and recalculate costs for your chosen configuration before deploying.
@@ -92,7 +88,7 @@ The figures above are calculation examples. Prices and free allowances may chang
 
 ### 2. Prepare your chosen backend
 
-Follow the instructions for the backend you chose in Step 1.
+If we host our own server, we are responsible for maintaining it and keeping it secure.
 
 - For **CouchDB**, choose a hosting option.
   - **Self-hosted**: deploy using the [Docker stack](docker/README.md) or follow [Your own server](docs/setup_own_server.md).
@@ -197,8 +193,8 @@ See the [status display guide](docs/tips/status-display.md) for detailed progres
 ## Tips and Troubleshooting
 - If you want a faster and simpler initial replication when setting up subsequent devices, see the [Fast Setup Guide](docs/tips/fast-setup.md).
 - Configure [Hidden File Sync](docs/tips/hidden-file-sync.md) only after ordinary note synchronisation works.
-- If Obsidian or LiveSync cannot start normally, use [Recovery and flag files](docs/recovery.md) before changing or resetting a remote database.
-- If you need Self-hosted LiveSync 1.0 on a version of Obsidian earlier than 1.7.2, please [open an issue](https://github.com/vrtmrz/obsidian-livesync/issues/new?template=issue-report.md) with your version, platform, and reason for remaining on it so that we can assess whether extending support is practical.
+- If Obsidian or the plug-in cannot start normally, use [Recovery and flag files](docs/recovery.md) before changing or resetting a remote database.
+- Self-hosted LiveSync 1.0 requires Obsidian 1.7.2 or later. If you need to use 1.0 on an earlier Obsidian version, please [open an issue](https://github.com/vrtmrz/obsidian-livesync/issues/new?template=issue-report.md) with your version, platform, and reason for remaining on it so that we can assess whether extending support is practical. The standard Community Plugins installer otherwise selects an older compatible plug-in release.
 - If you are having problems getting the plug-in working, see [Tips and Troubleshooting](docs/troubleshooting.md).
 
 ## Acknowledgements
