@@ -151,21 +151,26 @@ For CouchDB and S3-compatible Object Storage, the icon next to the sync mode sho
 
 For example, after a manual sync, editing a note can leave both ⚓ and 📤 on screen. Synchronisation is idle, but the new edit still needs to be sent.
 
-| Indicator | Meaning |
+| Sync status | Meaning |
 | --- | --- |
 | ⚓ | Sync is idle. Files may still be updating. |
 | ⛵ | Sync is starting. |
 | ⚡ | Sync is in progress. |
-| 💤 | LiveSync is waiting for changes, or a P2P peer is idle. |
+| 💤 | LiveSync mode (continuous sync) is waiting for changes, or a P2P peer is idle. |
 | ⏹ | The sync session has ended. |
 | ⏩ | LiveSync is checking for changes in CouchDB. |
 | ⚠ | Something went wrong during sync. |
-| 🪢 | Some files have unresolved conflicts. |
-| 🛫 | Files are waiting to be processed. |
-| ↑ | Revisions sent by this device. |
-| ↓ | Revisions received by this device. |
 | 📲 | LiveSync is communicating with the server. |
-| 🌐N | About N requests are in progress. |
+
+| Counter | Meaning |
+| --- | --- |
+| 🪢 | Number of files with unresolved conflicts. |
+| 🛫 | Number of files waiting to be processed. |
+| ↑ | Number of revisions sent by this device. |
+| ↓ | Number of revisions received by this device. |
+| 🌐 | Approximate number of requests in progress. |
+
+To resolve a conflict, run **Pick a file to resolve conflict** from the command palette.
 
 <a id="customising-status-items-with-css-snippets"></a>
 
