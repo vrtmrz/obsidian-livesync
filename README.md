@@ -134,16 +134,22 @@ By default, the status bar and editor show synchronisation progress. Read the in
 
 For CouchDB and S3-compatible Object Storage, the first badge shows when the plug-in syncs. The next icon shows whether this device has changes to send. P2P shows progress for each peer instead. Conflicts can appear in either case.
 
-| Indicator | Meaning |
+| Sync mode | Meaning |
 | --- | --- |
 | 🔗 | LiveSync mode (continuous sync) is enabled. |
 | ⏰ | Periodic sync is enabled. |
 | ✨ | Events such as saving a file trigger sync. |
 | 🛎 | Sync is manual. |
+
+| Change tracking | Meaning |
+| --- | --- |
 | 🛏️ | This device has yet to check for changes. |
 | 📤 | There are changes waiting to be sent. |
 | ☕ | This device has sent all known changes. |
 | 💭 | Something needs attention. Try syncing again and watch for a message. |
+
+| Status | Meaning |
+| --- | --- |
 | 🪢 | Number of files with unresolved conflicts. |
 | 📲 | The plug-in is communicating with the server. |
 | 🌐 | Approximate number of requests in progress. |
@@ -154,7 +160,7 @@ To resolve a conflict, run **Pick a file to resolve conflict** from the command 
 
 The next group shows transfer progress. For example, if we edit a note after a manual sync, we may see `🛎 📤 │ ⚓ ↑ 12 ↓ 8`. The transfer has finished, but the new edit still needs to be sent.
 
-| Indicator | Meaning |
+| Transfer status | Meaning |
 | --- | --- |
 | ⚓ | No transfer is in progress. |
 | ⛵ | The plug-in is starting to sync changes. |
