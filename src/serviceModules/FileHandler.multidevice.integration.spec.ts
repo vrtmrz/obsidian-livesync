@@ -141,7 +141,7 @@ async function makeDevice(
         touched: () => Promise.resolve(),
         triggerFileEvent: vi.fn(),
     };
-    const conflict = { queueCheckFor: vi.fn(), queueCheckForIfOpen: vi.fn() };
+    const conflict = { reportConflictStatus: vi.fn(), queueCheckFor: vi.fn(), queueCheckForIfOpen: vi.fn() };
     const services = {
         API,
         path: pathService,
