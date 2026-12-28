@@ -144,10 +144,10 @@ For CouchDB and S3-compatible Object Storage, the icon next to the sync mode sho
 
 | Upload status | Meaning |
 | --- | --- |
-| 🛏️ | The first upload check since start-up is pending. |
-| 📤 | File processing or upload confirmation is pending. If we sync manually, wait for file processing to finish, then run a sync. |
-| ☕ | This device found no changes left to send at the last check. |
-| 💭 | This device could not confirm the upload. Restarting clears the indicator without verifying the files. |
+| 🛏️ | This device has yet to check for changes. |
+| 📤 | There are changes waiting to be sent. |
+| ☕ | This device has sent all known changes. |
+| 💭 | Something needs attention. Try syncing again and watch for a message. |
 
 For example, after a manual sync, editing a note can leave both ⚓ and 📤 on screen. Synchronisation is idle, but the new edit still needs to be sent.
 
