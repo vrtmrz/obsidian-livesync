@@ -12,6 +12,11 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 ## Unreleased
 
+### Fixed
+
+- **Check server requirements** now accepts spaces around the commas in `cors.origins`, as CouchDB does. ([#373](https://github.com/vrtmrz/obsidian-livesync/issues/373))
+    - It also accepts a list which contains `*`.
+
 ### Improved
 
 - We can now check whether local changes still need sending in the status bar and editor. For CouchDB and Object Storage, 🛏️ means the first outgoing check is pending, 📤 means local work or upload confirmation is pending, and ☕ means the outgoing check has caught up. If we cannot confirm the upload, 💭 appears once local file processing finishes. Other devices may still need to sync.
