@@ -6,8 +6,35 @@ import { createTemporaryVault } from "../runner/vault.ts";
 import type { Page } from "playwright";
 import { setObsidianMobileTestModeBeforePluginStart } from "../runner/mobileUi.ts";
 import type { P2PReplicationProgress } from "@vrtmrz/livesync-commonlib/compat/replication/trystero/TrysteroReplicator";
+import {
+    CONFLICT_PRESENT_ICON,
+    REMOTE_REQUEST_ACTIVITY_ICON,
+    FILE_BATCHED_ICON,
+    FILE_COMPATIBILITY_WARNING_ICON,
+    FILE_PENDING_ICON,
+    FILE_PROCESSING_ICON,
+    MESSAGE_WARNING_ICON,
+    OUTGOING_CONFIRMED_ICON,
+    OUTGOING_PENDING_ICON,
+    OUTGOING_UNKNOWN_ICON,
+    OUTGOING_UNVERIFIED_ICON,
+    QUEUE_CONFLICT_PROCESSING_ICON,
+    QUEUE_DATABASE_ICON,
+    QUEUE_REPLICATION_ICON,
+    QUEUE_STORAGE_ICON,
+    RECEIVED_ARROW_ICON,
+    REPLICATION_STATUS_CONNECTED_ICON,
+    REPLICATION_STATUS_ERRORED_ICON,
+    REPLICATION_STATUS_PAUSED_ICON,
+    SENT_ARROW_ICON,
+    STATUS_FAST_FORWARD_ICON,
+    SYNC_MODE_LIVESYNC_ICON,
+    SYNC_MODE_MANUAL_ONLY_ICON,
+    SYNC_MODE_ON_EVENTS_ICON,
+    SYNC_MODE_PERIODIC_ICON,
+} from "../../../src/modules/features/statusIcons.ts";
 
-const fixturePath = "replication-status-e2e.md";
+const fixturePath = "Log.md";
 const uiTimeoutMs = Number(process.env.E2E_OBSIDIAN_UI_TIMEOUT_MS ?? 10000);
 const fastForwardLingerMs = 3000;
 const numericKeys = ["network", "sent", "push-remaining", "arrived", "pull-remaining", "ff-push", "ff-pull"] as const;
@@ -67,6 +94,7 @@ type TestCore = {
         };
         replicator?: {
             replicationStatics?: WritableSource<TestReplicationStatics>;
+            outgoingStatus?: WritableSource<string>;
         };
         replication?: {
             replicationResultCount: WritableSource<number>;
@@ -75,7 +103,7 @@ type TestCore = {
         };
         fileProcessing?: {
             processing: WritableSource<number>;
-            totalQueued: WritableSource<number>;
+            pendingFiles: WritableSource<number>;
             batched: WritableSource<number>;
         };
         conflict?: { conflictProcessQueueCount: WritableSource<number> };
@@ -486,58 +514,66 @@ async function assertNumericWidths(
 }
 
 async function assertEditorItemSpacing(page: Page, mobile: boolean): Promise<void> {
-    const spacing = await page.evaluate(() => {
-        const modules = (globalThis as TestWindow).app?.plugins?.plugins?.["obsidian-livesync"]?.core?.modules ?? [];
-        const moduleLog = modules.find((entry): entry is TestLogModule => {
-            if (typeof entry !== "object" || entry === null) return false;
-            return typeof (entry as TestLogModule).statusLineRenderer?.render === "function";
-        });
-        if (!moduleLog?.statusLineRenderer?.render || !moduleLog.statusBarLabels) {
-            throw new Error("The LiveSync editor status renderer is unavailable.");
-        }
-        const original = moduleLog.statusBarLabels.value.parts;
-        const parts = [
-            { key: "queue-replication", text: " 📥", value: 1 },
-            { key: "queue-database", text: " 📄", value: 12 },
-            { key: "queue-storage", text: " 💾", value: 3 },
-        ];
-        const results: { selector: string; gapsEm: number[] }[] = [];
-        try {
-            moduleLog.statusLineRenderer.render(parts);
-            moduleLog.statusBarRenderer?.render?.(parts);
-            for (const selector of [".livesync-status-statusline", ".syncstatusbar"]) {
-                const root = document.querySelector<HTMLElement>(selector);
-                if (!root || root.getBoundingClientRect().width === 0) continue;
-                const firstItem = root.querySelector<HTMLElement>(`.livesync-stat-${parts[0].key}`);
-                if (!firstItem || Number.parseFloat(getComputedStyle(firstItem).marginInlineStart) !== 0) {
-                    throw new Error("Inactive predecessors left a gap before the first active status item.");
-                }
-                const fontSize = Number.parseFloat(getComputedStyle(root).fontSize);
-                const gapsEm: number[] = [];
-                for (let i = 1; i < parts.length; i++) {
-                    const previous = root.querySelector<HTMLElement>(
-                        `.livesync-stat-${parts[i - 1].key} .livesync-stat-value`
-                    );
-                    const next = root.querySelector<HTMLElement>(`.livesync-stat-${parts[i].key}`)?.firstChild;
-                    if (!previous || next?.nodeType !== Node.TEXT_NODE)
-                        throw new Error("A spacing fixture item is missing.");
-                    const range = document.createRange();
-                    range.setStart(next, next.textContent?.search(/\S/u) ?? 0);
-                    range.setEnd(next, next.textContent?.length ?? 0);
-                    const nextBox = range.getBoundingClientRect();
-                    const previousBox = previous.getBoundingClientRect();
-                    if (Math.abs(nextBox.top - previousBox.top) > 2)
-                        throw new Error("The spacing fixture unexpectedly wrapped.");
-                    gapsEm.push((nextBox.left - previousBox.right) / fontSize);
-                }
-                results.push({ selector, gapsEm });
+    const spacing = await page.evaluate(
+        (marks) => {
+            const modules =
+                (globalThis as TestWindow).app?.plugins?.plugins?.["obsidian-livesync"]?.core?.modules ?? [];
+            const moduleLog = modules.find((entry): entry is TestLogModule => {
+                if (typeof entry !== "object" || entry === null) return false;
+                return typeof (entry as TestLogModule).statusLineRenderer?.render === "function";
+            });
+            if (!moduleLog?.statusLineRenderer?.render || !moduleLog.statusBarLabels) {
+                throw new Error("The LiveSync editor status renderer is unavailable.");
             }
-        } finally {
-            moduleLog.statusLineRenderer.render(original);
-            moduleLog.statusBarRenderer?.render?.(original);
+            const original = moduleLog.statusBarLabels.value.parts;
+            const parts = [
+                { key: "queue-replication", text: ` ${marks.queueReplication}`, value: 1 },
+                { key: "queue-database", text: ` ${marks.queueDatabase}`, value: 12 },
+                { key: "queue-storage", text: ` ${marks.queueStorage}`, value: 3 },
+            ];
+            const results: { selector: string; gapsEm: number[] }[] = [];
+            try {
+                moduleLog.statusLineRenderer.render(parts);
+                moduleLog.statusBarRenderer?.render?.(parts);
+                for (const selector of [".livesync-status-statusline", ".syncstatusbar"]) {
+                    const root = document.querySelector<HTMLElement>(selector);
+                    if (!root || root.getBoundingClientRect().width === 0) continue;
+                    const firstItem = root.querySelector<HTMLElement>(`.livesync-stat-${parts[0].key}`);
+                    if (!firstItem || Number.parseFloat(getComputedStyle(firstItem).marginInlineStart) !== 0) {
+                        throw new Error("Inactive predecessors left a gap before the first active status item.");
+                    }
+                    const fontSize = Number.parseFloat(getComputedStyle(root).fontSize);
+                    const gapsEm: number[] = [];
+                    for (let i = 1; i < parts.length; i++) {
+                        const previous = root.querySelector<HTMLElement>(
+                            `.livesync-stat-${parts[i - 1].key} .livesync-stat-value`
+                        );
+                        const next = root.querySelector<HTMLElement>(`.livesync-stat-${parts[i].key}`)?.firstChild;
+                        if (!previous || next?.nodeType !== Node.TEXT_NODE)
+                            throw new Error("A spacing fixture item is missing.");
+                        const range = document.createRange();
+                        range.setStart(next, next.textContent?.search(/\S/u) ?? 0);
+                        range.setEnd(next, next.textContent?.length ?? 0);
+                        const nextBox = range.getBoundingClientRect();
+                        const previousBox = previous.getBoundingClientRect();
+                        if (Math.abs(nextBox.top - previousBox.top) > 2)
+                            throw new Error("The spacing fixture unexpectedly wrapped.");
+                        gapsEm.push((nextBox.left - previousBox.right) / fontSize);
+                    }
+                    results.push({ selector, gapsEm });
+                }
+            } finally {
+                moduleLog.statusLineRenderer.render(original);
+                moduleLog.statusBarRenderer?.render?.(original);
+            }
+            return results;
+        },
+        {
+            queueReplication: QUEUE_REPLICATION_ICON,
+            queueDatabase: QUEUE_DATABASE_ICON,
+            queueStorage: QUEUE_STORAGE_ICON,
         }
-        return results;
-    });
+    );
     const editor = spacing.find((entry) => entry.selector === ".livesync-status-statusline");
     failUnless(editor?.gapsEm.length === 2, "The editor status gaps could not be measured.");
     const minGapEm = mobile ? 0.45 : 1;
@@ -664,7 +700,7 @@ async function assertDirectionalComparison(page: Page): Promise<void> {
     pushOnly.couchDB.pull.checking = false;
     await injectReplicationStats(page, pushOnly, 0, 0);
     await waitForComparisonCounts(page, 71975);
-    await waitForSyncIcon(page, "⏩");
+    await waitForSyncIcon(page, STATUS_FAST_FORWARD_ICON);
     for (const root of [".livesync-status-statusline", ".syncstatusbar"]) {
         failUnless(
             (await page.locator(`${root} .livesync-stat-sent .livesync-stat-value`).textContent())?.trim() === "0",
@@ -696,20 +732,20 @@ async function assertDirectionalComparison(page: Page): Promise<void> {
     idle.couchDB.push.checking = false;
     idle.couchDB.pull.checking = false;
     await injectReplicationStats(page, idle, 0, 0);
-    await waitForSyncIcon(page, "💤");
+    await waitForSyncIcon(page, REPLICATION_STATUS_PAUSED_ICON);
     await waitForComparisonCounts(page);
 
     const failed = replicationStats(5, 7, 11, 44);
     failed.syncStatus = "ERRORED";
     await injectReplicationStats(page, failed, 0, 0);
     await waitForComparisonCounts(page, 44, 5);
-    await waitForSyncIcon(page, "⚠");
+    await waitForSyncIcon(page, REPLICATION_STATUS_ERRORED_ICON);
 
     await injectReplicationStats(page, replicationStats(0, 0, 0), 0, 0);
     await waitForComparisonCounts(page);
     await injectReplicationStats(page, replicationStats(1, 0, 0, 1), 0, 0);
     await waitForComparisonCounts(page, 1, 1);
-    await waitForSyncIcon(page, "⏩");
+    await waitForSyncIcon(page, STATUS_FAST_FORWARD_ICON);
     const labels = await page.evaluate(() => {
         const modules = (globalThis as TestWindow).app?.plugins?.plugins?.["obsidian-livesync"]?.core?.modules ?? [];
         const moduleLog = modules.find(
@@ -719,7 +755,9 @@ async function assertDirectionalComparison(page: Page): Promise<void> {
         return moduleLog?.statusBarLabels?.value.message;
     });
     failUnless(
-        labels?.includes("(⏩↑ 1) (⏩↓ 1) ↑ 0 (0) ↓ 0 (0)"),
+        labels?.includes(
+            `(${STATUS_FAST_FORWARD_ICON}${SENT_ARROW_ICON} 1) (${STATUS_FAST_FORWARD_ICON}${RECEIVED_ARROW_ICON} 1) ${SENT_ARROW_ICON} 0 (0) ${RECEIVED_ARROW_ICON} 0 (0)`
+        ),
         `The plain-text status did not distinguish comparison directions from transfers: ${labels}`
     );
     console.log(
@@ -962,150 +1000,205 @@ async function hideMainWindow(page: Page): Promise<MainWindowControl> {
 }
 
 async function assertLegacyStatusPaths(page: Page): Promise<void> {
-    await page.evaluate(async (timeout) => {
-        const core = (globalThis as TestWindow).app?.plugins?.plugins?.["obsidian-livesync"]?.core;
-        const moduleLog = core?.modules?.find((entry): entry is TestLogModule => {
-            if (typeof entry !== "object" || entry === null) return false;
-            return (entry as TestLogModule).statusBarLabels !== undefined;
-        });
-        const services = core?.services;
-        const setting = services?.setting;
-        const settings = setting?.currentSettings?.();
-        if (
-            !settings ||
-            !setting?.applyPartial ||
-            !services?.replication ||
-            !services.fileProcessing ||
-            !services.conflict ||
-            !moduleLog?.activeFileStatus ||
-            !moduleLog.p2pLogCollector ||
-            !moduleLog.statusBarLabels
-        )
-            throw new Error("The legacy status sources are unavailable.");
-        const counters = [
-            { key: "file-processing", mark: "⏳", source: services.fileProcessing.processing, value: 2 },
-            { key: "file-pending", mark: "🛫", source: services.fileProcessing.totalQueued, value: 3 },
-            { key: "file-batched", mark: "📬", source: services.fileProcessing.batched, value: 4 },
-            { key: "queue-replication", mark: "📥", source: services.replication.replicationResultCount, value: 5 },
-            { key: "queue-database", mark: "📄", source: services.replication.databaseQueueCount, value: 6 },
-            { key: "queue-storage", mark: "💾", source: services.replication.storageApplyingCount, value: 7 },
-            { key: "queue-conflicts", mark: "🔩", source: services.conflict.conflictProcessQueueCount, value: 8 },
-        ];
-        const warning = moduleLog.activeFileStatus;
-        const p2p = moduleLog.p2pLogCollector.p2pReplicationStats;
-        const labels = moduleLog.statusBarLabels;
-        const previous = {
-            counters: counters.map(({ source }) => source.value),
-            warning: warning.value,
-            p2p: p2p.value,
-            hideFileWarningNotice: settings.hideFileWarningNotice,
-        };
-        const peerLine = "⚡ E2E peer ↑ ‒ (1) ↓ ‒ (1)";
-        const wait = {
-            async until(condition: () => boolean, message: string | (() => string)) {
-                const deadline = Date.now() + timeout;
-                while (!condition()) {
-                    if (Date.now() >= deadline) throw new Error(typeof message === "function" ? message() : message);
-                    await new Promise((resolve) => setTimeout(resolve, 20));
-                }
-            },
-        };
-        try {
-            for (const { source, value } of counters) source.value = value;
-            p2p.value = [
+    await page.evaluate(
+        async ({ timeout, icons }) => {
+            const core = (globalThis as TestWindow).app?.plugins?.plugins?.["obsidian-livesync"]?.core;
+            const moduleLog = core?.modules?.find((entry): entry is TestLogModule => {
+                if (typeof entry !== "object" || entry === null) return false;
+                return (entry as TestLogModule).statusBarLabels !== undefined;
+            });
+            const services = core?.services;
+            const setting = services?.setting;
+            const settings = setting?.currentSettings?.();
+            if (
+                !settings ||
+                !setting?.applyPartial ||
+                !services?.replication ||
+                !services.fileProcessing ||
+                !services.conflict ||
+                !moduleLog?.activeFileStatus ||
+                !moduleLog.p2pLogCollector ||
+                !moduleLog.statusBarLabels
+            )
+                throw new Error("The legacy status sources are unavailable.");
+            const counters = [
                 {
-                    peerId: "e2e-status-peer",
-                    peerName: "E2E peer",
-                    sending: { current: 11, max: 12, isActive: true },
-                    fetching: { current: 13, max: 14, isActive: true },
+                    key: "file-processing",
+                    mark: icons.fileProcessing,
+                    source: services.fileProcessing.processing,
+                    value: 2,
+                },
+                {
+                    key: "file-pending",
+                    mark: icons.filePending,
+                    source: services.fileProcessing.pendingFiles,
+                    value: 3,
+                },
+                { key: "file-batched", mark: icons.fileBatched, source: services.fileProcessing.batched, value: 4 },
+                {
+                    key: "queue-replication",
+                    mark: icons.queueReplication,
+                    source: services.replication.replicationResultCount,
+                    value: 5,
+                },
+                {
+                    key: "queue-database",
+                    mark: icons.queueDatabase,
+                    source: services.replication.databaseQueueCount,
+                    value: 6,
+                },
+                {
+                    key: "queue-storage",
+                    mark: icons.queueStorage,
+                    source: services.replication.storageApplyingCount,
+                    value: 7,
+                },
+                {
+                    key: "queue-conflicts",
+                    mark: icons.queueConflicts,
+                    source: services.conflict.conflictProcessQueueCount,
+                    value: 8,
                 },
             ];
-            await setting.applyPartial({ hideFileWarningNotice: false }, true);
-            warning.value = { kind: "warning", message: "E2E file warning" };
-            await wait.until(
-                () =>
-                    [".livesync-status-statusline", ".syncstatusbar"].every((root) =>
-                        counters.every(({ key, value }) => {
-                            const item = document.querySelector<HTMLElement>(`${root} .livesync-stat-${key}`);
-                            return (
-                                item !== null &&
-                                getComputedStyle(item).display !== "none" &&
-                                item.querySelector(".livesync-stat-value")?.textContent?.trim() === String(value)
-                            );
-                        })
-                    ),
-                "Queue values did not reach both status displays."
-            );
-            await wait.until(
-                () =>
-                    document.querySelector(
-                        ".livesync-status-statusline .livesync-stat-p2p-e2e-status-peer:not(.livesync-stat-inactive)"
-                    )?.textContent === "⚡ E2E peer" &&
-                    document.querySelector(".livesync-status-statusline .livesync-stat-p2p-e2e-status-peer-sending")
-                        ?.textContent === " ↑ ‒ (1)" &&
-                    document.querySelector(".livesync-status-statusline .livesync-stat-p2p-e2e-status-peer-fetching")
-                        ?.textContent === " ↓ ‒ (1)" &&
-                    document
-                        .querySelector(".livesync-status-messagearea")
-                        ?.textContent?.includes("⚠️ E2E file warning") === true,
-                () =>
-                    `The P2P line or file warning was lost from the editor display. Actual DOM and sources: ${JSON.stringify({
-                        peer: document.querySelector(".livesync-status-statusline .livesync-stat-p2p-e2e-status-peer")
-                            ?.textContent,
-                        sending: document.querySelector(
-                            ".livesync-status-statusline .livesync-stat-p2p-e2e-status-peer-sending"
-                        )?.textContent,
-                        fetching: document.querySelector(
+            const warning = moduleLog.activeFileStatus;
+            const p2p = moduleLog.p2pLogCollector.p2pReplicationStats;
+            const labels = moduleLog.statusBarLabels;
+            const previous = {
+                counters: counters.map(({ source }) => source.value),
+                warning: warning.value,
+                p2p: p2p.value,
+                hideFileWarningNotice: settings.hideFileWarningNotice,
+            };
+            const peerLine = `${icons.connected} E2E peer ${icons.sent} ‒ (1) ${icons.received} ‒ (1)`;
+            const wait = {
+                async until(condition: () => boolean, message: string | (() => string)) {
+                    const deadline = Date.now() + timeout;
+                    while (!condition()) {
+                        if (Date.now() >= deadline)
+                            throw new Error(typeof message === "function" ? message() : message);
+                        await new Promise((resolve) => setTimeout(resolve, 20));
+                    }
+                },
+            };
+            try {
+                for (const { source, value } of counters) source.value = value;
+                p2p.value = [
+                    {
+                        peerId: "e2e-status-peer",
+                        peerName: "E2E peer",
+                        sending: { current: 11, max: 12, isActive: true },
+                        fetching: { current: 13, max: 14, isActive: true },
+                    },
+                ];
+                await setting.applyPartial({ hideFileWarningNotice: false }, true);
+                warning.value = { kind: "warning", message: "E2E file warning" };
+                await wait.until(
+                    () =>
+                        [".livesync-status-statusline", ".syncstatusbar"].every((root) =>
+                            counters.every(({ key, value }) => {
+                                const item = document.querySelector<HTMLElement>(`${root} .livesync-stat-${key}`);
+                                return (
+                                    item !== null &&
+                                    getComputedStyle(item).display !== "none" &&
+                                    item.querySelector(".livesync-stat-value")?.textContent?.trim() === String(value)
+                                );
+                            })
+                        ),
+                    "Queue values did not reach both status displays."
+                );
+                await wait.until(
+                    () =>
+                        document.querySelector(
+                            ".livesync-status-statusline .livesync-stat-p2p-e2e-status-peer:not(.livesync-stat-inactive)"
+                        )?.textContent === `${icons.connected} E2E peer` &&
+                        document.querySelector(".livesync-status-statusline .livesync-stat-p2p-e2e-status-peer-sending")
+                            ?.textContent === ` ${icons.sent} ‒ (1)` &&
+                        document.querySelector(
                             ".livesync-status-statusline .livesync-stat-p2p-e2e-status-peer-fetching"
-                        )?.textContent,
-                        messageArea: document.querySelector(".livesync-status-messagearea")?.textContent,
-                        p2p: p2p.value,
-                        fileStatus: warning.value,
-                    })}`
-            );
-            const plain = labels.value.message.replace(/\u2007/gu, "");
-            if (
-                !counters.every(({ mark, value }) => plain.includes(` ${mark}${value}`)) ||
-                !plain.endsWith("\n" + peerLine)
-            ) {
-                throw new Error("The plain-text status lost a queue count or its separate P2P line.");
+                        )?.textContent === ` ${icons.received} ‒ (1)` &&
+                        document
+                            .querySelector(".livesync-status-messagearea")
+                            ?.textContent?.includes(`${icons.warning} E2E file warning`) === true,
+                    () =>
+                        `The P2P line or file warning was lost from the editor display. Actual DOM and sources: ${JSON.stringify(
+                            {
+                                peer: document.querySelector(
+                                    ".livesync-status-statusline .livesync-stat-p2p-e2e-status-peer"
+                                )?.textContent,
+                                sending: document.querySelector(
+                                    ".livesync-status-statusline .livesync-stat-p2p-e2e-status-peer-sending"
+                                )?.textContent,
+                                fetching: document.querySelector(
+                                    ".livesync-status-statusline .livesync-stat-p2p-e2e-status-peer-fetching"
+                                )?.textContent,
+                                messageArea: document.querySelector(".livesync-status-messagearea")?.textContent,
+                                p2p: p2p.value,
+                                fileStatus: warning.value,
+                            }
+                        )}`
+                );
+                const plain = labels.value.message.replace(/\u2007/gu, "");
+                if (
+                    !counters.every(({ mark, value }) => plain.includes(` ${mark}${value}`)) ||
+                    !plain.endsWith("\n" + peerLine)
+                ) {
+                    throw new Error("The plain-text status lost a queue count or its separate P2P line.");
+                }
+                if (document.querySelector(".syncstatusbar .livesync-stat-p2p:not(.livesync-stat-inactive)")) {
+                    throw new Error("The status bar unexpectedly included the second-line P2P status.");
+                }
+                await setting.applyPartial({ hideFileWarningNotice: true }, true);
+                await wait.until(
+                    () =>
+                        document
+                            .querySelector(".livesync-status-statusline .livesync-stat-file-skip")
+                            ?.textContent?.trim() === icons.fileCompatibilityWarning &&
+                        document
+                            .querySelector(".syncstatusbar .livesync-stat-file-skip:not(.livesync-stat-inactive)")
+                            ?.textContent?.trim() === icons.fileCompatibilityWarning &&
+                        document.querySelector(
+                            ".livesync-status-statusline .livesync-stat-p2p-e2e-status-peer:not(.livesync-stat-inactive)"
+                        )?.textContent === `${icons.connected} E2E peer` &&
+                        document
+                            .querySelector(".livesync-status-messagearea")
+                            ?.textContent?.includes("E2E file warning") === false,
+                    "The compact file warning did not reach both status displays with the auxiliary peer present."
+                );
+                p2p.value = [];
+                await wait.until(
+                    () =>
+                        document.querySelector(".syncstatusbar .livesync-stat-file-skip")?.textContent?.trim() ===
+                            icons.fileCompatibilityWarning &&
+                        labels.value.message.endsWith(` ${icons.fileCompatibilityWarning}`),
+                    "The single-line status lost the compact file warning."
+                );
+            } finally {
+                counters.forEach(({ source }, index) => {
+                    source.value = previous.counters[index];
+                });
+                await setting.applyPartial({ hideFileWarningNotice: previous.hideFileWarningNotice }, true);
+                p2p.value = previous.p2p;
+                warning.value = previous.warning;
             }
-            if (document.querySelector(".syncstatusbar .livesync-stat-p2p:not(.livesync-stat-inactive)")) {
-                throw new Error("The status bar unexpectedly included the second-line P2P status.");
-            }
-            await setting.applyPartial({ hideFileWarningNotice: true }, true);
-            await wait.until(
-                () =>
-                    document
-                        .querySelector(".livesync-status-statusline .livesync-stat-file-skip")
-                        ?.textContent?.trim() === "📄⚠️" &&
-                    document
-                        .querySelector(".syncstatusbar .livesync-stat-file-skip:not(.livesync-stat-inactive)")
-                        ?.textContent?.trim() === "📄⚠️" &&
-                    document.querySelector(
-                        ".livesync-status-statusline .livesync-stat-p2p-e2e-status-peer:not(.livesync-stat-inactive)"
-                    )?.textContent === "⚡ E2E peer" &&
-                    document
-                        .querySelector(".livesync-status-messagearea")
-                        ?.textContent?.includes("E2E file warning") === false,
-                "The compact file warning did not reach both status displays with the auxiliary peer present."
-            );
-            p2p.value = [];
-            await wait.until(
-                () =>
-                    document.querySelector(".syncstatusbar .livesync-stat-file-skip")?.textContent?.trim() ===
-                        "📄⚠️" && labels.value.message.endsWith(" 📄⚠️"),
-                "The single-line status lost the compact file warning."
-            );
-        } finally {
-            counters.forEach(({ source }, index) => {
-                source.value = previous.counters[index];
-            });
-            await setting.applyPartial({ hideFileWarningNotice: previous.hideFileWarningNotice }, true);
-            p2p.value = previous.p2p;
-            warning.value = previous.warning;
+        },
+        {
+            timeout: uiTimeoutMs,
+            icons: {
+                fileProcessing: FILE_PROCESSING_ICON,
+                filePending: FILE_PENDING_ICON,
+                fileBatched: FILE_BATCHED_ICON,
+                queueReplication: QUEUE_REPLICATION_ICON,
+                queueDatabase: QUEUE_DATABASE_ICON,
+                queueStorage: QUEUE_STORAGE_ICON,
+                queueConflicts: QUEUE_CONFLICT_PROCESSING_ICON,
+                connected: REPLICATION_STATUS_CONNECTED_ICON,
+                sent: SENT_ARROW_ICON,
+                received: RECEIVED_ARROW_ICON,
+                warning: MESSAGE_WARNING_ICON,
+                fileCompatibilityWarning: FILE_COMPATIBILITY_WARNING_ICON,
+            },
         }
-    }, uiTimeoutMs);
+    );
     console.log("Queue counts, P2P text, file warnings, and plain-text status remain available.");
 }
 
@@ -1129,6 +1222,20 @@ async function assertSyncModeBadge(page: Page, port: number, mobile: boolean): P
         ];
         return Object.fromEntries(keys.map((key) => [key, current[key]]));
     });
+    const previousOutgoingState = await page.evaluate(() => {
+        return (globalThis as TestWindow).app?.plugins?.plugins?.["obsidian-livesync"]?.core?.services?.replicator
+            ?.outgoingStatus?.value;
+    });
+    const setOutgoingState = async (state: string) => {
+        await page.evaluate((next) => {
+            const outgoing = (globalThis as TestWindow).app?.plugins?.plugins?.["obsidian-livesync"]?.core?.services
+                ?.replicator?.outgoingStatus;
+            if (!outgoing) {
+                throw new Error("LiveSync outgoing-changes state is unavailable.");
+            }
+            outgoing.value = next;
+        }, state);
+    };
     const apply = async (patch: Record<string, unknown>) => {
         await page.evaluate(async (patch) => {
             const settings = (globalThis as TestWindow).app?.plugins?.plugins?.["obsidian-livesync"]?.core?.services
@@ -1159,10 +1266,13 @@ async function assertSyncModeBadge(page: Page, port: number, mobile: boolean): P
             syncAfterMerge: false,
         };
         const cases = [
-            { text: "🔗", patch: { ...automaticOff, liveSync: true } },
-            { text: "⏰ ✨", patch: { ...automaticOff, periodicReplication: true, syncOnFileOpen: true } },
-            { text: "✨", patch: { ...automaticOff, syncAfterMerge: true } },
-            { text: "🛎", patch: automaticOff },
+            { text: SYNC_MODE_LIVESYNC_ICON, patch: { ...automaticOff, liveSync: true } },
+            {
+                text: `${SYNC_MODE_PERIODIC_ICON} ${SYNC_MODE_ON_EVENTS_ICON}`,
+                patch: { ...automaticOff, periodicReplication: true, syncOnFileOpen: true },
+            },
+            { text: SYNC_MODE_ON_EVENTS_ICON, patch: { ...automaticOff, syncAfterMerge: true } },
+            { text: SYNC_MODE_MANUAL_ONLY_ICON, patch: automaticOff },
         ];
         for (const { text, patch } of cases) {
             await apply(patch);
@@ -1176,7 +1286,8 @@ async function assertSyncModeBadge(page: Page, port: number, mobile: boolean): P
                     return roots.every(
                         (root) =>
                             root.querySelector(".livesync-stat-sync-mode:not(.livesync-stat-inactive)")?.textContent ===
-                            expected
+                                expected &&
+                            !!root.querySelector(".livesync-stat-outgoing:not(.livesync-stat-inactive)")?.textContent
                     );
                 },
                 text,
@@ -1197,6 +1308,39 @@ async function assertSyncModeBadge(page: Page, port: number, mobile: boolean): P
                 });
             failUnless(framed, `The ${text} mode badge has no visible rounded frame.`);
         }
+        for (const [state, icon] of [
+            ["unverified", OUTGOING_UNVERIFIED_ICON],
+            ["pending", OUTGOING_PENDING_ICON],
+            ["confirmed", OUTGOING_CONFIRMED_ICON],
+            ["unknown", OUTGOING_UNKNOWN_ICON],
+        ] as const) {
+            await setOutgoingState(state);
+            await page.waitForFunction(
+                (expectedIcon) => {
+                    const overlay = document.querySelector(".livesync-status-statusline");
+                    if (!overlay) {
+                        return false;
+                    }
+                    const roots = [overlay, document.querySelector(".syncstatusbar")].filter((root) => root !== null);
+                    return roots.every((root) => {
+                        const mode = root.querySelector(".livesync-stat-sync-mode:not(.livesync-stat-inactive)");
+                        const outgoing = root.querySelector(".livesync-stat-outgoing:not(.livesync-stat-inactive)");
+                        const sync = root.querySelector(".livesync-stat-sync:not(.livesync-stat-inactive)");
+                        return (
+                            !!mode &&
+                            !!outgoing &&
+                            !!sync &&
+                            !root.querySelector(".livesync-stat-item[title]") &&
+                            outgoing.textContent === expectedIcon &&
+                            (mode.compareDocumentPosition(outgoing) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
+                            (outgoing.compareDocumentPosition(sync) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+                        );
+                    });
+                },
+                icon,
+                { timeout: uiTimeoutMs }
+            );
+        }
         const screenshot = await captureObsidianPage(
             port,
             `sync-mode-${mobile ? "mobile" : "desktop"}.png`,
@@ -1213,7 +1357,24 @@ async function assertSyncModeBadge(page: Page, port: number, mobile: boolean): P
         await page
             .locator(".livesync-status-statusline .livesync-stat-sync-mode")
             .waitFor({ state: "hidden", timeout: uiTimeoutMs });
+        await page.waitForFunction(
+            () => {
+                const overlay = document.querySelector(".livesync-status-statusline");
+                if (!overlay) {
+                    return false;
+                }
+                const roots = [overlay, document.querySelector(".syncstatusbar")].filter((root) => root !== null);
+                return roots.every(
+                    (root) => !root.querySelector(".livesync-stat-outgoing:not(.livesync-stat-inactive)")?.textContent
+                );
+            },
+            undefined,
+            { timeout: uiTimeoutMs }
+        );
     } finally {
+        if (previousOutgoingState !== undefined) {
+            await setOutgoingState(previousOutgoingState);
+        }
         await apply(previous);
     }
 }
@@ -1269,7 +1430,10 @@ async function runStatusScenario(session: ObsidianLiveSyncSession): Promise<void
                 );
             }
             const syncIcon = await page.locator(".livesync-status-statusline .livesync-stat-sync").textContent();
-            failUnless(syncIcon?.includes("⏩"), "The fast-forward checking icon was not independent of arrivals.");
+            failUnless(
+                syncIcon?.includes(STATUS_FAST_FORWARD_ICON),
+                "The fast-forward checking icon was not independent of arrivals."
+            );
 
             for (let update = 1; update <= 3; update++) {
                 await page.waitForTimeout(700);
@@ -1288,7 +1452,7 @@ async function runStatusScenario(session: ObsidianLiveSyncSession): Promise<void
             await assertInactiveItemStyling(page);
             const iconAfterExpiry = await page.locator(".livesync-status-statusline .livesync-stat-sync").textContent();
             failUnless(
-                iconAfterExpiry?.includes("⏩"),
+                iconAfterExpiry?.includes(STATUS_FAST_FORWARD_ICON),
                 "The fast-forward checking icon disappeared when its count expired."
             );
 
@@ -1398,6 +1562,70 @@ async function runStatusScenario(session: ObsidianLiveSyncSession): Promise<void
     });
 }
 
+async function checkMobileWrapping(page: Page): Promise<void> {
+    const parts = [
+        { key: "sync-mode", text: SYNC_MODE_LIVESYNC_ICON },
+        { key: "outgoing", text: OUTGOING_PENDING_ICON },
+        { key: "conflicts", text: CONFLICT_PRESENT_ICON, value: 3 },
+        { key: "network", text: REMOTE_REQUEST_ACTIVITY_ICON, value: 2, suffix: " " },
+        { key: "sync", text: REPLICATION_STATUS_CONNECTED_ICON },
+        { key: "sent", text: ` ${SENT_ARROW_ICON} `, value: 1234 },
+        { key: "push-remaining", text: " (", value: 23, suffix: ")" },
+        { key: "arrived", text: ` ${RECEIVED_ARROW_ICON} `, value: 5678 },
+        { key: "pull-remaining", text: " (", value: 56, suffix: ")" },
+        { key: "file-pending", text: ` ${FILE_PENDING_ICON}`, value: 12 },
+        { key: "file-batched", text: ` ${FILE_BATCHED_ICON}`, value: 3 },
+    ];
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    const render = (items?: typeof parts) =>
+        page.evaluate((items) => {
+            const modules =
+                (globalThis as TestWindow).app?.plugins?.plugins?.["obsidian-livesync"]?.core?.modules ?? [];
+            const log = modules.find(
+                (m): m is TestLogModule => !!m && typeof m === "object" && !!(m as TestLogModule).statusLineRenderer
+            );
+            if (!log?.statusLineRenderer?.render || !log.statusBarLabels) throw new Error("No editor renderer");
+            log.statusLineRenderer.render(items ?? log.statusBarLabels.value.parts);
+        }, items);
+    const layouts = new Set<string>();
+    try {
+        for (const width of [480, 430, 390, 360, 320, 280]) {
+            await page.setViewportSize({ ...viewport, width });
+            await page.evaluate(() => document.fonts.ready.then(() => undefined));
+            await render(parts);
+            const layout = await page.locator(".livesync-status-statusline").evaluate((line) => {
+                const groups = Array.from(line.querySelectorAll<HTMLElement>(".livesync-stat-group:not([hidden])"));
+                if (groups.length !== 3 || line.scrollWidth > line.clientWidth + 1) {
+                    throw new Error(
+                        `Unexpected status layout at ${innerWidth}px: ${groups.length} groups, ${line.scrollWidth}/${line.clientWidth}px`
+                    );
+                }
+                return groups.map((group) => {
+                    const rect = group.getBoundingClientRect();
+                    if (rect.height > parseFloat(getComputedStyle(group).lineHeight) * 1.5) {
+                        throw new Error(`Group split at ${innerWidth}px: ${group.className}`);
+                    }
+                    return Math.round(rect.top);
+                });
+            });
+            const [a, b, c] = layout;
+            const rows = `A${Math.abs(a - b) > 3 ? "/" : ""}B${Math.abs(b - c) > 3 ? "/" : ""}C`;
+            layouts.add(rows);
+            const path = `${process.env.E2E_OBSIDIAN_DIAGNOSTICS_DIR ?? "/tmp/obsidian-livesync-e2e"}/wrap-${width}.png`;
+            await page.screenshot({ path });
+            await page.screenshot({
+                path: path.replace(".png", "-header.png"),
+                clip: { x: 0, y: 84, width, height: 115 },
+            });
+            console.log(`Editor status ${width}px ${rows}: ${path}`);
+        }
+        failUnless(layouts.has("ABC") && layouts.size > 1, "Expected both single-line and wrapped groups.");
+    } finally {
+        await page.setViewportSize(viewport);
+        await render();
+    }
+}
+
 async function main(): Promise<void> {
     const binary = requireObsidianBinary();
     const cli = discoverObsidianCli();
@@ -1466,6 +1694,7 @@ async function main(): Promise<void> {
                 if (mobile) await assertDirectionalComparison(page);
                 await assertSyncModeBadge(page, statusPort, mobile);
                 await assertDocumentedAnimation(page);
+                if (mobile) await checkMobileWrapping(page);
             });
         } finally {
             if (session) await session.app.stop();

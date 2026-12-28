@@ -6,14 +6,11 @@ import {
     processFilePair,
 } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/offlineScanner";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
-import type {
-    NecessaryServices,
-    NecessaryServicesInterfaces,
-} from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
+import type { NecessaryServices } from "@vrtmrz/livesync-commonlib/compat/interfaces/ServiceModule";
 import type { ReflectionOperationContext } from "@vrtmrz/livesync-commonlib/compat/interfaces/FileHandler";
 import type { PendingReflectionRecord } from "./PendingReflectionRegistry";
 
-type ReflectionInspectionHost = NecessaryServicesInterfaces<
+type ReflectionInspectionHost = NecessaryServices<
     "API" | "setting" | "conflict" | "database" | "path",
     "storageAccess" | "fileHandler"
 >;
@@ -30,13 +27,17 @@ export async function inspectReflection(
     source: PendingReflectionRecord["source"]
 ): Promise<"reflected" | "policy" | "pending"> {
     const { services, serviceModules } = host;
-    if (entry._conflicts?.length && !services.setting.currentSettings().writeDocumentsIfConflicted) {
-        await services.conflict.queueCheckForIfOpen(services.path.getPath(entry));
-        return "policy";
+    const path = services.path.getPath(entry);
+    if (entry._conflicts?.length) {
+        services.conflict.reportConflictStatus(path, true);
+        if (!services.setting.currentSettings().writeDocumentsIfConflicted) {
+            await services.conflict.queueCheckForIfOpen(path);
+            return "policy";
+        }
     }
     if (source === "received" && (entry.deleted || entry._deleted)) {
         try {
-            if (await serviceModules.storageAccess.isExists(services.path.getPath(entry))) {
+            if (await serviceModules.storageAccess.isExists(path)) {
                 return "pending";
             }
             const current = await services.database.localDatabase.getRaw<LoadedEntry>(entry._id, { conflicts: true });
@@ -52,10 +53,7 @@ export async function inspectReflection(
             return "pending";
         }
     }
-    const confirmed = await serviceModules.fileHandler.inspectCurrentFileProvenance?.(
-        services.path.getPath(entry),
-        entry._rev!
-    );
+    const confirmed = await serviceModules.fileHandler.inspectCurrentFileProvenance?.(path, entry._rev!);
     return confirmed ? "reflected" : "pending";
 }
 

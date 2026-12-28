@@ -81,7 +81,7 @@ function setup(options: SetupOptions = {}) {
                 return getLocalDatabase();
             },
         },
-        conflict: { queueCheckForIfOpen: vi.fn(async () => undefined) },
+        conflict: { reportConflictStatus: vi.fn(), queueCheckForIfOpen: vi.fn(async () => undefined) },
         context: createServiceContext(),
         databaseEvents: {
             onDatabaseInitialised: { addHandler: vi.fn<(handler: () => Promise<boolean>) => void>() },

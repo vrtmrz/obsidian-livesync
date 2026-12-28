@@ -2,6 +2,7 @@ import { reactiveSource, type ReactiveSource, type ReactiveValue } from "octagon
 import { createDeferredAction, type TimeoutScheduler } from "octagonal-wheels/concurrency/deferredAction";
 
 import { compatGlobal } from "@vrtmrz/livesync-commonlib/compat/common/coreEnvFunctions";
+import { QUEUE_CHUNK_INITIAL_ICON, QUEUE_CHUNK_RETRYING_ICON } from "./statusIcons.ts";
 
 const scheduleStatusTimeout: TimeoutScheduler = (callback, delayMs) => {
     const handle = compatGlobal.setTimeout(callback, delayMs);
@@ -181,13 +182,13 @@ export function createChunkFetchCounterLabel(
     const retryingCount = reactiveSource(0);
     const initialLabel = createPaddedCounterLabel(
         initialCount,
-        "🛄",
+        QUEUE_CHUNK_INITIAL_ICON,
         STATUS_COUNTER_INACTIVE_LINGER_MS,
         scheduleTimeout
     );
     const retryingLabel = createPaddedCounterLabel(
         retryingCount,
-        "🔁",
+        QUEUE_CHUNK_RETRYING_ICON,
         STATUS_COUNTER_INACTIVE_LINGER_MS,
         scheduleTimeout
     );

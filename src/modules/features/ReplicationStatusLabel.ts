@@ -10,6 +10,20 @@ import {
     REMOTE_REQUEST_ACTIVITY_ICON,
     type RemoteActivityStatus,
 } from "./RemoteActivityStatus.ts";
+import {
+    RECEIVED_ARROW_ICON,
+    REPLICATION_STATUS_CLOSED_ICON,
+    REPLICATION_STATUS_CONNECTED_ICON,
+    REPLICATION_STATUS_ERRORED_ICON,
+    REPLICATION_STATUS_IDLE_ICON,
+    REPLICATION_STATUS_JOURNAL_RECEIVE_ICON,
+    REPLICATION_STATUS_JOURNAL_SEND_ICON,
+    REPLICATION_STATUS_PAUSED_ICON,
+    REPLICATION_STATUS_STARTED_ICON,
+    REPLICATION_STATUS_UNKNOWN_ICON,
+    SENT_ARROW_ICON,
+    STATUS_FAST_FORWARD_ICON,
+} from "./statusIcons.ts";
 
 export const FAST_FORWARD_COUNT_LINGER_MS = 3_000;
 
@@ -163,30 +177,33 @@ export function projectReplicationStatusLabel(
     let icon: string;
     switch (stats.syncStatus) {
         case "CLOSED":
-            icon = "⏹";
+            icon = REPLICATION_STATUS_CLOSED_ICON;
             break;
         case "COMPLETED":
-            icon = "✅";
-            break;
         case "NOT_CONNECTED":
-            icon = "⚓";
+            icon = REPLICATION_STATUS_IDLE_ICON;
             break;
         case "STARTED":
-            icon = "🌀";
+            icon = REPLICATION_STATUS_STARTED_ICON;
             break;
         case "PAUSED":
-            icon = "💤";
+            icon = REPLICATION_STATUS_PAUSED_ICON;
             break;
         case "CONNECTED":
         case "JOURNAL_SEND":
         case "JOURNAL_RECEIVE":
-            icon = stats.syncStatus === "JOURNAL_SEND" ? "📦↑" : stats.syncStatus === "JOURNAL_RECEIVE" ? "📦↓" : "⚡";
+            icon =
+                stats.syncStatus === "JOURNAL_SEND"
+                    ? REPLICATION_STATUS_JOURNAL_SEND_ICON
+                    : stats.syncStatus === "JOURNAL_RECEIVE"
+                      ? REPLICATION_STATUS_JOURNAL_RECEIVE_ICON
+                      : REPLICATION_STATUS_CONNECTED_ICON;
             break;
         case "ERRORED":
-            icon = "⚠";
+            icon = REPLICATION_STATUS_ERRORED_ICON;
             break;
         default:
-            icon = "?";
+            icon = REPLICATION_STATUS_UNKNOWN_ICON;
     }
 
     const couchDB = stats.couchDB;
@@ -208,7 +225,7 @@ export function projectReplicationStatusLabel(
         couchDB !== undefined &&
         couchDB.phase !== "idle" &&
         (couchDB.pull?.checking === true || couchDB.push?.checking === true);
-    if (isFastForwardChecking) icon = "⏩";
+    if (isFastForwardChecking) icon = STATUS_FAST_FORWARD_ICON;
 
     const visibleFastForwardCounts: FastForwardCheckedChanges = {};
     if (couchDB !== undefined) {
@@ -221,7 +238,10 @@ export function projectReplicationStatusLabel(
     }
     const fastForwardLabels = (["push", "pull"] as const)
         .filter((direction) => visibleFastForwardCounts[direction] !== undefined)
-        .map((direction) => ` (⏩${direction === "push" ? "↑" : "↓"} ${visibleFastForwardCounts[direction]})`);
+        .map(
+            (direction) =>
+                ` (${STATUS_FAST_FORWARD_ICON}${direction === "push" ? SENT_ARROW_ICON : RECEIVED_ARROW_ICON} ${visibleFastForwardCounts[direction]})`
+        );
     const fastForwardLabel = fastForwardLabels.join("");
 
     const parts: StatusBarPart[] = [];
@@ -243,15 +263,14 @@ export function projectReplicationStatusLabel(
         if (count === undefined) continue;
         parts.push({
             key: `ff-${direction}`,
-            text: ` (⏩${direction === "push" ? "↑" : "↓"} `,
+            text: ` (${STATUS_FAST_FORWARD_ICON}${direction === "push" ? SENT_ARROW_ICON : RECEIVED_ARROW_ICON} `,
             value: count,
             suffix: ")",
-            title: `Compared CouchDB ${direction} feed entries`,
         });
     }
-    parts.push({ key: "sent", text: " ↑ ", value: sent });
+    parts.push({ key: "sent", text: ` ${SENT_ARROW_ICON} `, value: sent });
     if (pushRemaining.part !== undefined) parts.push(pushRemaining.part);
-    parts.push({ key: "arrived", text: " ↓ ", value: arrived });
+    parts.push({ key: "arrived", text: ` ${RECEIVED_ARROW_ICON} `, value: arrived });
     if (pullRemaining.part !== undefined) parts.push(pullRemaining.part);
 
     return {
@@ -260,10 +279,10 @@ export function projectReplicationStatusLabel(
             networkActivity +
             icon +
             fastForwardLabel +
-            " ↑ " +
+            ` ${SENT_ARROW_ICON} ` +
             sent +
             pushRemaining.text +
-            " ↓ " +
+            ` ${RECEIVED_ARROW_ICON} ` +
             arrived +
             pullRemaining.text,
         parts,

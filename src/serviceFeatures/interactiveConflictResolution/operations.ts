@@ -9,12 +9,14 @@ import {
     type ObsidianLiveSyncSettings,
     type diff_result,
 } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import { hasReportedConflicts } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
 import type { PathIdentitySettings } from "@vrtmrz/livesync-commonlib/settings";
 import type { Confirm } from "@vrtmrz/livesync-commonlib/compat/interfaces/Confirm";
 import type { DatabaseFileAccess } from "@vrtmrz/livesync-commonlib/compat/interfaces/DatabaseFileAccess";
 import type {
     IAppLifecycleService,
     IConflictService,
+    IDatabaseService,
     IPathService,
     IReplicationService,
     IVaultService,
@@ -50,11 +52,19 @@ export interface InteractiveConflictResolutionOperationsDependencies {
         "getConflictedRevs" | "storeWithBaseRevision" | "storeWithLiveBaseRevision"
     >;
     readonly localDatabase: () => Pick<LiveSyncLocalDB, "getDBEntry" | "findAllDocs">;
+    readonly database: Pick<IDatabaseService, "isDatabaseReady">;
     readonly confirm: Pick<Confirm, "askSelectString" | "askInPopup">;
     readonly path: Pick<IPathService, "getPath" | "path2id">;
     readonly vault: Pick<IVaultService, "getActiveFilePath">;
     readonly appLifecycle: Pick<IAppLifecycleService, "isSuspended">;
-    readonly conflict: Pick<IConflictService, "queueCheckFor" | "ensureAllProcessed" | "resolveByDeletingRevision">;
+    readonly conflict: Pick<
+        IConflictService,
+        | "queueCheckFor"
+        | "ensureAllProcessed"
+        | "resolveByDeletingRevision"
+        | "reportConflictStatus"
+        | "scanConflictStatus"
+    >;
     readonly replication: Pick<IReplicationService, "replicateUnattendedByEvent">;
     readonly currentSettings: () => Pick<ObsidianLiveSyncSettings, "syncAfterMerge"> & Partial<PathIdentitySettings>;
     readonly createDialogue: ConflictResolveDialogueFactory;
@@ -62,6 +72,7 @@ export interface InteractiveConflictResolutionOperationsDependencies {
 }
 
 export interface InteractiveConflictResolutionOperations {
+    readonly clearPostponement: (filename: FilePathWithPrefix) => void;
     readonly invalidateWaitingResolution: (filename: FilePathWithPrefix) => void;
     readonly getActiveConflictMessages: () => Promise<string[]>;
     readonly refreshConflictState: (filename: FilePathWithPrefix) => Promise<void>;
@@ -122,6 +133,7 @@ export function createInteractiveConflictResolutionOperations(
 
     const getActiveConflictMessages = async (): Promise<string[]> => {
         if (dependencies.signal.aborted) return [];
+        if (!dependencies.database.isDatabaseReady()) return [];
         const filename = dependencies.vault.getActiveFilePath();
         if (!filename) return [];
         const versionCount = await getConflictVersionCount(filename);
@@ -235,9 +247,11 @@ export function createInteractiveConflictResolutionOperations(
                     dependencies.log(`Merge: Could not read ${filename} from the local database`, LOG_LEVEL_VERBOSE);
                     return false;
                 }
-                if (!currentDoc._conflicts?.length) {
+                const conflicted = hasReportedConflicts(currentDoc);
+                dependencies.conflict.reportConflictStatus(filename, conflicted);
+                if (!conflicted) {
                     dependencies.log(`Merge: Nothing to do ${filename}`, LOG_LEVEL_VERBOSE);
-                    await refreshConflictState(filename);
+                    dependencies.events.emitEvent(EVENT_ON_UNRESOLVED_ERROR);
                     return false;
                 }
                 if (!hasReviewedRevisionPair(currentDoc, conflictCheckResult)) {
@@ -314,16 +328,14 @@ export function createInteractiveConflictResolutionOperations(
 
     const scanStartupIssues = async (): Promise<boolean> => {
         if (dependencies.signal.aborted) return false;
-        const notes: { path: string; mtime: number }[] = [];
-        dependencies.log(`Checking conflicted files`, LOG_LEVEL_VERBOSE);
+        dependencies.log("Checking conflicted files", LOG_LEVEL_VERBOSE);
         try {
-            for await (const doc of dependencies.localDatabase().findAllDocs({ conflicts: true })) {
-                if (dependencies.signal.aborted) return false;
-                if (!("_conflicts" in doc)) continue;
-                notes.push({ path: dependencies.path.getPath(doc), mtime: doc.mtime });
-            }
-            if (dependencies.signal.aborted) return false;
-            if (notes.length > 0) {
+            const notes = await dependencies.conflict.scanConflictStatus(
+                conflictedPaths(dependencies),
+                dependencies.signal
+            );
+            if (!notes || dependencies.signal.aborted) return false;
+            if (notes.size > 0) {
                 dependencies.confirm.askInPopup(
                     `conflicting-detected-on-safety`,
                     `Some files have been left conflicted! Press {HERE} to resolve them, or you can do it later by "Pick a file to resolve conflict`,
@@ -339,7 +351,7 @@ export function createInteractiveConflictResolutionOperations(
                     LOG_LEVEL_VERBOSE
                 );
                 for (const note of notes) {
-                    dependencies.log(`Conflicted: ${note.path}`);
+                    dependencies.log(`Conflicted: ${note}`);
                 }
             } else {
                 dependencies.log(`There are no conflicting files`, LOG_LEVEL_VERBOSE);
@@ -353,6 +365,7 @@ export function createInteractiveConflictResolutionOperations(
     };
 
     return {
+        clearPostponement: (filename) => postponedConflictEpisodes.delete(filename),
         invalidateWaitingResolution,
         getActiveConflictMessages,
         refreshConflictState,
@@ -362,4 +375,12 @@ export function createInteractiveConflictResolutionOperations(
         pickFileForResolve,
         scanStartupIssues,
     };
+}
+
+/** Reuse the startup document scan for the notice and the status display. */
+async function* conflictedPaths(dependencies: InteractiveConflictResolutionOperationsDependencies) {
+    for await (const doc of dependencies.localDatabase().findAllDocs({ conflicts: true })) {
+        if (dependencies.signal.aborted) return;
+        if (hasReportedConflicts(doc)) yield dependencies.path.getPath(doc);
+    }
 }

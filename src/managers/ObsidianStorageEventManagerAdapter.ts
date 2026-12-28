@@ -67,10 +67,11 @@ class ObsidianPersistenceAdapter implements IStorageEventPersistenceAdapter {
 class ObsidianStatusAdapter implements IStorageEventStatusAdapter {
     constructor(private fileProcessing: FileProcessingService) {}
 
-    updateStatus(status: { batched: number; processing: number; totalQueued: number }): void {
+    updateStatus(status: { batched: number; processing: number; totalQueued: number; pendingFiles: number }): void {
         this.fileProcessing.batched.value = status.batched;
         this.fileProcessing.processing.value = status.processing;
         this.fileProcessing.totalQueued.value = status.totalQueued;
+        this.fileProcessing.pendingFiles.value = status.pendingFiles;
     }
 }
 

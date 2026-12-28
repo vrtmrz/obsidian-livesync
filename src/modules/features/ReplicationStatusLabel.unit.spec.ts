@@ -7,6 +7,21 @@ import {
     createFastForwardCheckedChangesDisplay,
     projectReplicationStatusLabel,
 } from "./ReplicationStatusLabel.ts";
+import {
+    RECEIVED_ARROW_ICON,
+    REMOTE_OPERATION_ACTIVITY_ICON,
+    REMOTE_REQUEST_ACTIVITY_ICON,
+    REPLICATION_STATUS_CLOSED_ICON,
+    REPLICATION_STATUS_CONNECTED_ICON,
+    REPLICATION_STATUS_ERRORED_ICON,
+    REPLICATION_STATUS_JOURNAL_RECEIVE_ICON,
+    REPLICATION_STATUS_JOURNAL_SEND_ICON,
+    REPLICATION_STATUS_IDLE_ICON,
+    REPLICATION_STATUS_PAUSED_ICON,
+    REPLICATION_STATUS_STARTED_ICON,
+    SENT_ARROW_ICON,
+    STATUS_FAST_FORWARD_ICON,
+} from "./statusIcons.ts";
 
 function couchDBProgress(
     phase: "idle" | "one-shot" | "catch-up" | "continuous",
@@ -39,7 +54,7 @@ describe("projectReplicationStatusLabel", () => {
     it("exposes the remote-request count as a numeric status item", () => {
         const projection = projectReplicationStatusLabel(stats(), { remoteOperationCount: 1, trackedRequestCount: 12 });
         expect(projection.parts.find((part) => part.key === "network")).toMatchObject({
-            text: "📲 🌐",
+            text: `${REMOTE_OPERATION_ACTIVITY_ICON} ${REMOTE_REQUEST_ACTIVITY_ICON}`,
             value: 12,
             suffix: " ",
         });
@@ -63,7 +78,9 @@ describe("projectReplicationStatusLabel", () => {
             { remoteOperationCount: 0, trackedRequestCount: 1 }
         );
 
-        expect(projection.message).toBe("🌐1 ⚡ ↑ 4 (8) ↓ 2 (3)");
+        expect(projection.message).toBe(
+            `${REMOTE_REQUEST_ACTIVITY_ICON}1 ${REPLICATION_STATUS_CONNECTED_ICON} ${SENT_ARROW_ICON} 4 (8) ${RECEIVED_ARROW_ICON} 2 (3)`
+        );
         expect(projection.parts.map((part) => part.key)).toEqual([
             "network",
             "sync",
@@ -72,23 +89,23 @@ describe("projectReplicationStatusLabel", () => {
             "arrived",
             "pull-remaining",
         ]);
-        expect(projection.parts[2]).toMatchObject({ key: "sent", text: " ↑ ", value: 4 });
+        expect(projection.parts[2]).toMatchObject({ key: "sent", text: ` ${SENT_ARROW_ICON} `, value: 4 });
         expect(projection.parts[3]).toMatchObject({ key: "push-remaining", text: " (", value: 8, suffix: ")" });
-        expect(projection.parts[4]).toMatchObject({ key: "arrived", text: " ↓ ", value: 2 });
+        expect(projection.parts[4]).toMatchObject({ key: "arrived", text: ` ${RECEIVED_ARROW_ICON} `, value: 2 });
         expect(projection.parts[5]).toMatchObject({ key: "pull-remaining", text: " (", value: 3, suffix: ")" });
     });
 
-    it("uses distinct initial, closed, and completed icons while retaining other status icons", () => {
+    it("shares the idle icon before connection and after completion while keeping closed separate", () => {
         const statuses = [
-            ["CLOSED", "⏹"],
-            ["COMPLETED", "✅"],
-            ["NOT_CONNECTED", "⚓"],
-            ["STARTED", "🌀"],
-            ["PAUSED", "💤"],
-            ["CONNECTED", "⚡"],
-            ["JOURNAL_SEND", "📦↑"],
-            ["JOURNAL_RECEIVE", "📦↓"],
-            ["ERRORED", "⚠"],
+            ["CLOSED", REPLICATION_STATUS_CLOSED_ICON],
+            ["COMPLETED", REPLICATION_STATUS_IDLE_ICON],
+            ["NOT_CONNECTED", REPLICATION_STATUS_IDLE_ICON],
+            ["STARTED", REPLICATION_STATUS_STARTED_ICON],
+            ["PAUSED", REPLICATION_STATUS_PAUSED_ICON],
+            ["CONNECTED", REPLICATION_STATUS_CONNECTED_ICON],
+            ["JOURNAL_SEND", REPLICATION_STATUS_JOURNAL_SEND_ICON],
+            ["JOURNAL_RECEIVE", REPLICATION_STATUS_JOURNAL_RECEIVE_ICON],
+            ["ERRORED", REPLICATION_STATUS_ERRORED_ICON],
         ] as const;
 
         for (const [syncStatus, icon] of statuses) {
@@ -111,7 +128,7 @@ describe("projectReplicationStatusLabel", () => {
 
         const noFastForward = projectReplicationStatusLabel(stats(), noNetworkActivity);
         expect(noFastForward.parts.some((part) => part.key.startsWith("ff-"))).toBe(false);
-        expect(noFastForward.message).toBe("⚡ ↑ 0 ↓ 0");
+        expect(noFastForward.message).toBe(`${REPLICATION_STATUS_CONNECTED_ICON} ${SENT_ARROW_ICON} 0 ${RECEIVED_ARROW_ICON} 0`);
     });
 
     it("counts remaining sequence positions down to zero and omits unreported positions", () => {
@@ -131,7 +148,9 @@ describe("projectReplicationStatusLabel", () => {
             }),
             noNetworkActivity
         );
-        expect(reached.message).toBe("⚡ ↑ 2 (0) ↓ 1 (0)");
+        expect(reached.message).toBe(
+            `${REPLICATION_STATUS_CONNECTED_ICON} ${SENT_ARROW_ICON} 2 (0) ${RECEIVED_ARROW_ICON} 1 (0)`
+        );
 
         const reportedZero = projectReplicationStatusLabel(
             stats({
@@ -143,7 +162,9 @@ describe("projectReplicationStatusLabel", () => {
             }),
             noNetworkActivity
         );
-        expect(reportedZero.message).toBe("⚡ ↑ 0 (40) ↓ 0");
+        expect(reportedZero.message).toBe(
+            `${REPLICATION_STATUS_CONNECTED_ICON} ${SENT_ARROW_ICON} 0 (40) ${RECEIVED_ARROW_ICON} 0`
+        );
 
         const reachedByCheckpoint = projectReplicationStatusLabel(
             stats({
@@ -157,7 +178,9 @@ describe("projectReplicationStatusLabel", () => {
             }),
             noNetworkActivity
         );
-        expect(reachedByCheckpoint.message).toBe("⚡ ↑ 0 ↓ 0 (0)");
+        expect(reachedByCheckpoint.message).toBe(
+            `${REPLICATION_STATUS_CONNECTED_ICON} ${SENT_ARROW_ICON} 0 ${RECEIVED_ARROW_ICON} 0 (0)`
+        );
 
         const opaqueCheckpoint = projectReplicationStatusLabel(
             stats({
@@ -170,7 +193,7 @@ describe("projectReplicationStatusLabel", () => {
             }),
             noNetworkActivity
         );
-        expect(opaqueCheckpoint.message).toBe("⚡ ↑ 0 ↓ 0");
+        expect(opaqueCheckpoint.message).toBe(`${REPLICATION_STATUS_CONNECTED_ICON} ${SENT_ARROW_ICON} 0 ${RECEIVED_ARROW_ICON} 0`);
 
         const opaqueCheckpointWithTransferredDocuments = projectReplicationStatusLabel(
             stats({
@@ -184,16 +207,16 @@ describe("projectReplicationStatusLabel", () => {
             }),
             noNetworkActivity
         );
-        expect(opaqueCheckpointWithTransferredDocuments.message).toBe("⚡ ↑ 0 ↓ 1");
+        expect(opaqueCheckpointWithTransferredDocuments.message).toBe(`${REPLICATION_STATUS_CONNECTED_ICON} ${SENT_ARROW_ICON} 0 ${RECEIVED_ARROW_ICON} 1`);
 
         const staleTransferPosition = projectReplicationStatusLabel(
             stats({ maxPullSeq: 40, lastSyncPullSeq: 31, arrived: 0 }),
             noNetworkActivity
         );
-        expect(staleTransferPosition.message).toBe("⚡ ↑ 0 ↓ 0");
+        expect(staleTransferPosition.message).toBe(`${REPLICATION_STATUS_CONNECTED_ICON} ${SENT_ARROW_ICON} 0 ${RECEIVED_ARROW_ICON} 0`);
 
         const unreported = projectReplicationStatusLabel(stats({ maxPushSeq: 40, lastSyncPushSeq: 0 }), noNetworkActivity);
-        expect(unreported.message).toBe("⚡ ↑ 0 ↓ 0");
+        expect(unreported.message).toBe(`${REPLICATION_STATUS_CONNECTED_ICON} ${SENT_ARROW_ICON} 0 ${RECEIVED_ARROW_ICON} 0`);
     });
 
     it("waits for new directional checkpoints when the same CouchDB Replicator starts again", () => {
@@ -215,7 +238,9 @@ describe("projectReplicationStatusLabel", () => {
         });
         const project = (snapshot: ReplicationStatics) =>
             projectReplicationStatusLabel(snapshot, noNetworkActivity).message;
-        expect(project(firstTransfer)).toBe("✅ ↑ 4 (0) ↓ 2 (0)");
+        expect(project(firstTransfer)).toBe(
+            `${REPLICATION_STATUS_IDLE_ICON} ${SENT_ARROW_ICON} 4 (0) ${RECEIVED_ARROW_ICON} 2 (0)`
+        );
 
         // Commonlib publishes new maxima with the previous idle progress before installing the next observer.
         const secondStart = stats({ ...firstTransfer, syncStatus: "STARTED", maxPushSeq: 40, maxPullSeq: 50 });
@@ -224,14 +249,16 @@ describe("projectReplicationStatusLabel", () => {
             syncStatus: "CONNECTED",
             couchDB: couchDBProgress("one-shot"),
         });
-        expect(project(secondStart)).toBe("🌀 ↑ 4 ↓ 2");
-        expect(project(secondTransfer)).toBe("⚡ ↑ 4 ↓ 2");
+        expect(project(secondStart)).toBe(`${REPLICATION_STATUS_STARTED_ICON} ${SENT_ARROW_ICON} 4 ${RECEIVED_ARROW_ICON} 2`);
+        expect(project(secondTransfer)).toBe(
+            `${REPLICATION_STATUS_CONNECTED_ICON} ${SENT_ARROW_ICON} 4 ${RECEIVED_ARROW_ICON} 2`
+        );
         expect(project({ ...secondTransfer, couchDB: { phase: "one-shot", pull: checkpoint(45) } })).toBe(
-            "⚡ ↑ 4 ↓ 2 (5)"
+            `${REPLICATION_STATUS_CONNECTED_ICON} ${SENT_ARROW_ICON} 4 ${RECEIVED_ARROW_ICON} 2 (5)`
         );
         expect(
             project({ ...secondTransfer, couchDB: { phase: "one-shot", push: checkpoint(40), pull: checkpoint(50) } })
-        ).toBe("⚡ ↑ 4 (0) ↓ 2 (0)");
+        ).toBe(`${REPLICATION_STATUS_CONNECTED_ICON} ${SENT_ARROW_ICON} 4 (0) ${RECEIVED_ARROW_ICON} 2 (0)`);
     });
 
     it("preserves the transfer countdown from Object Storage statistics", () => {
@@ -239,7 +266,9 @@ describe("projectReplicationStatusLabel", () => {
             stats({ syncStatus: "JOURNAL_SEND", sent: 3, maxPushSeq: 20, lastSyncPushSeq: 17 }),
             noNetworkActivity
         );
-        expect(projection.message).toBe("📦↑ ↑ 3 (3) ↓ 0");
+        expect(projection.message).toBe(
+            `${REPLICATION_STATUS_JOURNAL_SEND_ICON} ${SENT_ARROW_ICON} 3 (3) ${RECEIVED_ARROW_ICON} 0`
+        );
     });
 
     it("shows fast-forward checking with zero arrivals, transferred data, and the final idle count", () => {
@@ -251,7 +280,7 @@ describe("projectReplicationStatusLabel", () => {
             }),
             noNetworkActivity
         );
-        expect(checking.icon).toBe("⏩");
+        expect(checking.icon).toBe(STATUS_FAST_FORWARD_ICON);
         expect(checking.parts[2]).toMatchObject({ key: "arrived", value: 0 });
 
         const transferred = projectReplicationStatusLabel(
@@ -262,15 +291,16 @@ describe("projectReplicationStatusLabel", () => {
             noNetworkActivity,
             { pull: 1200 }
         );
-        expect(transferred.icon).toBe("⚡");
-        expect(transferred.message).toBe("⚡ (⏩↓ 1200) ↑ 0 ↓ 7");
+        expect(transferred.icon).toBe(REPLICATION_STATUS_CONNECTED_ICON);
+        expect(transferred.message).toBe(
+            `${REPLICATION_STATUS_CONNECTED_ICON} (${STATUS_FAST_FORWARD_ICON}${RECEIVED_ARROW_ICON} 1200) ${SENT_ARROW_ICON} 0 ${RECEIVED_ARROW_ICON} 7`
+        );
         expect(transferred.parts.map((part) => part.key)).toEqual(["sync", "ff-pull", "sent", "arrived"]);
         expect(transferred.parts[1]).toMatchObject({
             key: "ff-pull",
-            text: " (⏩↓ ",
+            text: ` (${STATUS_FAST_FORWARD_ICON}${RECEIVED_ARROW_ICON} `,
             value: 1200,
             suffix: ")",
-            title: "Compared CouchDB pull feed entries",
         });
 
         const pushChecking = projectReplicationStatusLabel(
@@ -283,8 +313,10 @@ describe("projectReplicationStatusLabel", () => {
             noNetworkActivity,
             { push: 71975 }
         );
-        expect(pushChecking.icon).toBe("⏩");
-        expect(pushChecking.message).toBe("⏩ (⏩↑ 71975) ↑ 0 ↓ 0");
+        expect(pushChecking.icon).toBe(STATUS_FAST_FORWARD_ICON);
+        expect(pushChecking.message).toBe(
+            `${STATUS_FAST_FORWARD_ICON} (${STATUS_FAST_FORWARD_ICON}${SENT_ARROW_ICON} 71975) ${SENT_ARROW_ICON} 0 ${RECEIVED_ARROW_ICON} 0`
+        );
         expect(pushChecking.parts[1]).toMatchObject({ key: "ff-push", value: 71975 });
 
         const bothChecking = projectReplicationStatusLabel(
@@ -292,7 +324,9 @@ describe("projectReplicationStatusLabel", () => {
             noNetworkActivity,
             { push: 71975, pull: 10 }
         );
-        expect(bothChecking.message).toBe("⏩ (⏩↑ 71975) (⏩↓ 10) ↑ 0 ↓ 0");
+        expect(bothChecking.message).toBe(
+            `${STATUS_FAST_FORWARD_ICON} (${STATUS_FAST_FORWARD_ICON}${SENT_ARROW_ICON} 71975) (${STATUS_FAST_FORWARD_ICON}${RECEIVED_ARROW_ICON} 10) ${SENT_ARROW_ICON} 0 ${RECEIVED_ARROW_ICON} 0`
+        );
 
         const idle = projectReplicationStatusLabel(
             stats({
@@ -303,8 +337,10 @@ describe("projectReplicationStatusLabel", () => {
             noNetworkActivity,
             { pull: 1200 }
         );
-        expect(idle.icon).toBe("⚡");
-        expect(idle.message).toBe("⚡ (⏩↓ 1200) ↑ 0 ↓ 7");
+        expect(idle.icon).toBe(REPLICATION_STATUS_CONNECTED_ICON);
+        expect(idle.message).toBe(
+            `${REPLICATION_STATUS_CONNECTED_ICON} (${STATUS_FAST_FORWARD_ICON}${RECEIVED_ARROW_ICON} 1200) ${SENT_ARROW_ICON} 0 ${RECEIVED_ARROW_ICON} 7`
+        );
     });
 
     it("keeps the error icon ahead of an active CouchDB checking indicator", () => {
@@ -319,7 +355,7 @@ describe("projectReplicationStatusLabel", () => {
             noNetworkActivity
         );
 
-        expect(projection.icon).toBe("⚠");
+        expect(projection.icon).toBe(REPLICATION_STATUS_ERRORED_ICON);
     });
 });
 

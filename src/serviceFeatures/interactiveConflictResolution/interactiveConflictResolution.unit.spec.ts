@@ -28,6 +28,7 @@ import {
     type MergeDialogResult,
 } from "./types";
 import { useInteractiveConflictResolutionFeature } from "./index";
+import { InjectableConflictService } from "@vrtmrz/livesync-commonlib/compat/services/implements/injectable/InjectableConflictService";
 import { storeConcatenatedText } from "./storeConcatenatedText";
 
 const path = "note.md" as FilePathWithPrefix;
@@ -110,8 +111,11 @@ function createOperations(
         syncAfterMerge: false,
     }));
     const log = vi.fn();
+    const conflictService = new InjectableConflictService(context);
+    const reportConflictStatus = vi.spyOn(conflictService, "reportConflictStatus");
     const operations = createInteractiveConflictResolutionOperations({
         events: context.events,
+        database: { isDatabaseReady: () => true },
         signal: overrides.signal ?? lifetime.signal,
         databaseFileAccess: {
             getConflictedRevs,
@@ -126,7 +130,7 @@ function createOperations(
         path: { getPath: vi.fn((entry: { path: FilePathWithPrefix }) => entry.path), path2id },
         vault: { getActiveFilePath },
         appLifecycle: { isSuspended },
-        conflict: { queueCheckFor, ensureAllProcessed, resolveByDeletingRevision },
+        conflict: Object.assign(conflictService, { queueCheckFor, ensureAllProcessed, resolveByDeletingRevision }),
         replication: {
             replicateUnattendedByEvent,
         },
@@ -142,6 +146,7 @@ function createOperations(
         ...overrides,
     } as unknown as InteractiveConflictResolutionOperationsDependencies);
     return {
+        reportConflictStatus,
         abort: () => lifetime.abort(),
         askSelectString,
         askInPopup,
@@ -222,6 +227,7 @@ function createDialogueConcurrencyHarness() {
     const createDialogue = createControlledDialogueFactory(context, dialogues);
     const operations = createInteractiveConflictResolutionOperations({
         events: context.events,
+        database: { isDatabaseReady: () => true },
         signal: lifetime.signal,
         databaseFileAccess: {
             getConflictedRevs: vi.fn(async () => ["2-right"]),
@@ -237,6 +243,8 @@ function createDialogueConcurrencyHarness() {
         vault: { getActiveFilePath: vi.fn(() => path) },
         appLifecycle: { isSuspended: vi.fn(() => false) },
         conflict: {
+            reportConflictStatus: vi.fn(),
+            scanConflictStatus: vi.fn(),
             queueCheckFor: vi.fn(async () => undefined),
             ensureAllProcessed: vi.fn(async () => true),
             resolveByDeletingRevision: vi.fn(async () => AUTO_MERGED),
@@ -910,7 +918,8 @@ describe("interactive conflict resolution operations", () => {
         expect(fixture.replicateUnattendedByEvent).not.toHaveBeenCalled();
         expect(fixture.queueCheckFor).not.toHaveBeenCalled();
         if (refreshes) {
-            expect(fixture.getConflictedRevs).toHaveBeenCalledWith(path);
+            expect(fixture.getConflictedRevs).not.toHaveBeenCalled();
+            expect(fixture.reportConflictStatus).toHaveBeenCalledWith(path, false);
             expect(emitEvent).toHaveBeenCalledWith(EVENT_ON_UNRESOLVED_ERROR);
         } else {
             expect(fixture.getConflictedRevs).not.toHaveBeenCalled();
@@ -1502,6 +1511,165 @@ describe("interactive conflict resolution operations", () => {
     });
 });
 
+describe("unresolved conflict count", () => {
+    function createCountFixture(findAllDocsImpl: () => AsyncGenerator<unknown>, databaseReady = true) {
+        const owner = new InjectableConflictService(createServiceContext());
+        const database = {
+            getDBEntry: vi.fn(async () => false),
+            findAllDocs: findAllDocsImpl,
+        };
+        const fixture = createOperations(["2-right"], {
+            conflict: owner,
+            localDatabase: (() => database) as never,
+            database: { isDatabaseReady: () => databaseReady },
+        });
+        return { ...fixture, owner, database };
+    }
+
+    it("counts each scanned path once and ignores absent or empty conflict lists", async () => {
+        const fixture = createCountFixture(() =>
+            documents([
+                { _id: "a-id", path: "a.md", _conflicts: ["2-a"], mtime: 1 },
+                { _id: "b-id", path: "b.md", _conflicts: ["2-b"], mtime: 2 },
+                { _id: "ordinary-id", path: "ordinary.md", mtime: 3 },
+                { _id: "empty-id", path: "empty.md", _conflicts: [], mtime: 3 },
+                { _id: "a-id", path: "a.md", _conflicts: ["2-a", "3-a"], mtime: 4 },
+            ])
+        );
+
+        await expect(fixture.operations.scanStartupIssues()).resolves.toBe(true);
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(2);
+    });
+
+    it("keeps the count independent of active-file message inspections", async () => {
+        const fixture = createCountFixture(() =>
+            documents([
+                { _id: "a-id", path: "a.md", _conflicts: ["2-a"], mtime: 1 },
+                { _id: "b-id", path: "b.md", _conflicts: ["2-b"], mtime: 2 },
+            ])
+        );
+        await fixture.operations.scanStartupIssues();
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(2);
+
+        fixture.owner.reportConflictStatus("c.md" as FilePathWithPrefix, true);
+        fixture.owner.reportConflictStatus("c.md" as FilePathWithPrefix, true);
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(3);
+
+        fixture.getConflictedRevs.mockResolvedValue([]);
+        await fixture.operations.refreshConflictState("b.md" as FilePathWithPrefix);
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(3);
+        fixture.owner.reportConflictStatus("b.md" as FilePathWithPrefix, false);
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(2);
+
+        fixture.owner.reportConflictStatus("b.md" as FilePathWithPrefix, true);
+        await fixture.operations.refreshConflictState("b.md" as FilePathWithPrefix);
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(3);
+
+        fixture.getConflictedRevs.mockRejectedValue(new Error("inspection failed"));
+        await fixture.operations.refreshConflictState("a.md" as FilePathWithPrefix);
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(3);
+    });
+
+    it("applies detections received during the initial scan over the scan result", async () => {
+        let releaseScan!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            releaseScan = resolve;
+        });
+        let scanReachedGate = false;
+        async function* gatedDocuments() {
+            yield { _id: "a-id", path: "a.md", _conflicts: ["2-a"], mtime: 1 };
+            scanReachedGate = true;
+            await gate;
+            yield { _id: "b-id", path: "b.md", _conflicts: ["2-b"], mtime: 2 };
+        }
+        const fixture = createCountFixture(() => gatedDocuments());
+
+        const scanning = fixture.operations.scanStartupIssues();
+        await vi.waitFor(() => expect(scanReachedGate).toBe(true));
+        expect(fixture.owner.unresolvedConflictCount.value).toBeUndefined();
+
+        fixture.owner.reportConflictStatus("c.md" as FilePathWithPrefix, true);
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(1);
+        releaseScan();
+        await expect(scanning).resolves.toBe(true);
+
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(3);
+    });
+
+    it("keeps live detections when a rescan fails", async () => {
+        let releaseScan!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            releaseScan = resolve;
+        });
+        let scanReachedGate = false;
+        let failing = false;
+        async function* rescanDocuments() {
+            yield { _id: "a-id", path: "a.md", _conflicts: ["2-a"], mtime: 1 };
+            if (failing) {
+                scanReachedGate = true;
+                await gate;
+                throw new Error("scan failed");
+            }
+            yield { _id: "b-id", path: "b.md", _conflicts: ["2-b"], mtime: 2 };
+        }
+        const fixture = createCountFixture(() => rescanDocuments());
+
+        await fixture.operations.scanStartupIssues();
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(2);
+
+        failing = true;
+        const rescanning = fixture.operations.scanStartupIssues();
+        await vi.waitFor(() => expect(scanReachedGate).toBe(true));
+        fixture.owner.reportConflictStatus("c.md" as FilePathWithPrefix, true);
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(3);
+        releaseScan();
+        await expect(rescanning).resolves.toBe(false);
+
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(3);
+    });
+
+    it("returns to unknown on reset and shows a newly detected conflict", async () => {
+        const fixture = createCountFixture(() =>
+            documents([{ _id: "a-id", path: "a.md", _conflicts: ["2-a"], mtime: 1 }])
+        );
+        await fixture.operations.scanStartupIssues();
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(1);
+
+        fixture.owner.resetConflictStatus();
+        expect(fixture.owner.unresolvedConflictCount.value).toBeUndefined();
+
+        fixture.owner.reportConflictStatus("new.md" as FilePathWithPrefix, true);
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(1);
+    });
+
+    it("ignores a refresh that resolves after the database was replaced", async () => {
+        const fixture = createCountFixture(() =>
+            documents([{ _id: "a-id", path: "a.md", _conflicts: ["2-a"], mtime: 1 }])
+        );
+        await fixture.operations.scanStartupIssues();
+        expect(fixture.owner.unresolvedConflictCount.value).toBe(1);
+
+        let releaseInspection!: (revisions: string[]) => void;
+        const inspection = new Promise<string[]>((resolve) => {
+            releaseInspection = resolve;
+        });
+        fixture.getConflictedRevs.mockReturnValueOnce(inspection);
+        const refreshing = fixture.operations.refreshConflictState("a.md" as FilePathWithPrefix);
+        fixture.owner.resetConflictStatus();
+        releaseInspection(["2-late"]);
+        await refreshing;
+
+        expect(fixture.owner.unresolvedConflictCount.value).toBeUndefined();
+    });
+
+    it("does not inspect the active file while the database is not ready", async () => {
+        const fixture = createCountFixture(() => documents([]), false);
+
+        await expect(fixture.operations.getActiveConflictMessages()).resolves.toEqual([]);
+        expect(fixture.getConflictedRevs).not.toHaveBeenCalled();
+    });
+});
+
 function createFeatureHarness(
     createDialogueForContext?: (context: ReturnType<typeof createServiceContext>) => ConflictResolveDialogueFactory
 ) {
@@ -1519,7 +1687,10 @@ function createFeatureHarness(
     const replaceLocalDatabase = (replacement: FeatureLocalDatabase) => {
         activeLocalDatabase = replacement;
     };
-    const database = {} as { readonly localDatabase: ReturnType<typeof getLocalDatabase> };
+    const database = { isDatabaseReady: () => true } as {
+        isDatabaseReady(): boolean;
+        readonly localDatabase: ReturnType<typeof getLocalDatabase>;
+    };
     Object.defineProperty(database, "localDatabase", { get: getLocalDatabase });
     const handlers = {
         initialise: undefined as undefined | (() => Promise<boolean>),
@@ -1541,6 +1712,10 @@ function createFeatureHarness(
                 askSelectString: vi.fn(async () => ""),
                 askInPopup: vi.fn(),
             },
+        },
+        databaseEvents: {
+            onDatabaseInitialisation: { addHandler: vi.fn() },
+            onUnloadDatabase: { addHandler: vi.fn() },
         },
         appLifecycle: {
             getUnresolvedMessages: {
@@ -1565,7 +1740,7 @@ function createFeatureHarness(
             },
             isSuspended: vi.fn(() => false),
         },
-        conflict: {
+        conflict: Object.assign(new InjectableConflictService(context), {
             resolveByUserInteraction: {
                 addHandler: vi.fn(
                     (handler: (filename: FilePathWithPrefix, result: diff_result) => Promise<boolean>) => {
@@ -1576,7 +1751,7 @@ function createFeatureHarness(
             queueCheckFor: vi.fn(async () => undefined),
             ensureAllProcessed: vi.fn(async () => true),
             resolveByDeletingRevision: vi.fn(async () => AUTO_MERGED),
-        },
+        }),
         replication: {
             replicateUnattendedByEvent: vi.fn(async () => ({ status: "completed" as const })),
         },
@@ -1640,18 +1815,16 @@ describe("interactive conflict resolution feature composition", () => {
         );
     });
 
-    it("refreshes unresolved state through the host context event channel and disposes the listener", async () => {
+    it("invalidates the dialogue without reading the database on cancellation", async () => {
         const fixture = createFeatureHarness();
-
+        const refreshed = vi.fn();
+        fixture.context.events.onEvent(EVENT_ON_UNRESOLVED_ERROR, refreshed);
         fixture.context.events.emitEvent(EVENT_CONFLICT_CANCELLED, path);
-        await vi.waitFor(() => expect(fixture.getConflictedRevs).toHaveBeenCalledOnce());
-
-        await fixture.handlers.onUnload?.();
-        fixture.getConflictedRevs.mockClear();
-        fixture.context.events.emitEvent(EVENT_CONFLICT_CANCELLED, path);
-        await Promise.resolve();
-
+        expect(refreshed).toHaveBeenCalledOnce();
         expect(fixture.getConflictedRevs).not.toHaveBeenCalled();
+        await fixture.handlers.onUnload?.();
+        fixture.context.events.emitEvent(EVENT_CONFLICT_CANCELLED, path);
+        expect(refreshed).toHaveBeenCalledOnce();
     });
 
     it("closes the active dialogue and drops waiting dialogues on unload", async () => {
@@ -1725,6 +1898,16 @@ describe("interactive conflict resolution feature composition", () => {
         expect(completedWithoutOpening).toBe(true);
         expect(dialogues).toHaveLength(1);
         await fixture.handlers.onUnload?.();
+    });
+
+    it("does not wait for database conflicts before the database is ready", async () => {
+        const fixture = createFeatureHarness();
+        const ready = vi.spyOn(fixture.services.database, "isDatabaseReady").mockReturnValue(false);
+        await expect(fixture.handlers.unresolvedMessages?.()).resolves.toEqual([]);
+        expect(fixture.getConflictedRevs).not.toHaveBeenCalled();
+        ready.mockReturnValue(true);
+        await fixture.handlers.unresolvedMessages?.();
+        expect(fixture.getConflictedRevs).toHaveBeenCalledOnce();
     });
 
     it("uses the replacement local database for operations after a reset", async () => {

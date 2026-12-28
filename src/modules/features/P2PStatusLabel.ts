@@ -5,6 +5,13 @@ import { compatGlobal } from "@vrtmrz/livesync-commonlib/compat/common/coreEnvFu
 import { FAST_FORWARD_COUNT_LINGER_MS } from "./ReplicationStatusLabel.ts";
 import type { DisposableReactiveValue } from "./StatusBarDisplay.ts";
 import type { StatusBarPart } from "./StatusBarRenderer.ts";
+import {
+    RECEIVED_ARROW_ICON,
+    REPLICATION_STATUS_CONNECTED_ICON,
+    REPLICATION_STATUS_PAUSED_ICON,
+    SENT_ARROW_ICON,
+    STATUS_FAST_FORWARD_ICON,
+} from "./statusIcons.ts";
 
 type PeerStatusProjection = { message: string; parts: StatusBarPart[] };
 export type P2PStatusProjection = PeerStatusProjection & {
@@ -19,7 +26,7 @@ export function selectReplicationStatus(
     if (!p2pIsPrimary) return { primary, auxiliary: p2p };
     const parts: StatusBarPart[] = p2p.parts.length
         ? p2p.parts
-        : [{ key: "sync", text: "💤" }];
+        : [{ key: "sync", text: REPLICATION_STATUS_PAUSED_ICON }];
     return { primary: { message: partsMessage(parts), parts }, auxiliary: { message: "", parts: [] } };
 }
 
@@ -34,7 +41,7 @@ function directionParts(
 ): StatusBarPart[] {
     const progress = peer[direction];
     const key = `p2p-${peer.peerId}-${direction}`;
-    const arrow = direction === "sending" ? "↑" : "↓";
+    const arrow = direction === "sending" ? SENT_ARROW_ICON : RECEIVED_ARROW_ICON;
     const documentCount = progress.statistics?.documents;
     const hasDocumentCount = typeof documentCount === "number" && Number.isFinite(documentCount);
     const hasSequencePosition = progress.isActive && (progress.current !== 0 || progress.max !== 0);
@@ -45,15 +52,13 @@ function directionParts(
             text: ` ${arrow} `,
             value: hasDocumentCount ? documentCount : UNAVAILABLE_DOCUMENT_COUNT,
             ...(remaining === undefined ? {} : { suffix: ` (${remaining})` }),
-            title: direction === "sending" ? "Sent document revisions" : "Received document revisions",
         },
     ];
     if (checkedChanges !== undefined) {
         parts.push({
             key: `${key}-ff`,
-            text: ` ⏩${arrow} `,
+            text: ` ${STATUS_FAST_FORWARD_ICON}${arrow} `,
             value: checkedChanges,
-            title: "Compared changes-feed entries",
         });
     }
     return parts;
@@ -88,7 +93,10 @@ export function createP2PProgressDisplay(
                 directionParts(peer, direction, visible.get(`${peer.peerId}:${direction}`))
             );
             const namedParts = [
-                { key: `p2p-${peer.peerId}`, text: `${active ? "⚡" : "💤"} ${peer.peerName}` },
+                {
+                    key: `p2p-${peer.peerId}`,
+                    text: `${active ? REPLICATION_STATUS_CONNECTED_ICON : REPLICATION_STATUS_PAUSED_ICON} ${peer.peerName}`,
+                },
                 ...peerParts,
             ];
             peers.set(peer.peerId, { message: partsMessage(peerParts).trim(), parts: peerParts });
