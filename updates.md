@@ -16,17 +16,24 @@ Earlier releases remain available in the 1.0 release history, the 1.0 preview hi
 
 28th December, 2026
 
-### Fixed
-
-- **Check server requirements** now accepts spaces around the commas in `cors.origins`, as CouchDB does. ([#373](https://github.com/vrtmrz/obsidian-livesync/issues/373))
-    - It also accepts a list which contains `*`.
-
-- If CouchDB is unreachable when Obsidian starts, the remote chunk safety check no longer prevents Periodic Sync or LiveSync mode from starting. ([#1447](https://github.com/vrtmrz/obsidian-livesync/issues/1447))
-
 ### Improved
 
-- We can now check whether local changes still need sending in the status bar and editor. For CouchDB and Object Storage, 🛏️ means the first outgoing check is pending, 📤 means local work or upload confirmation is pending, and ☕ means the outgoing check has caught up. If we cannot confirm the upload, 💭 appears once local file processing finishes. Other devices may still need to sync.
-- The display shows how many documents have unresolved conflicts (🪢). Repeated edits to one file now count once under 🛫. Replication shows ⛵ at start-up and ⚓ both before the first connection and after each completed run.
+- We have refined the icons in the status bar and editor to make synchronisation progress, pending uploads, and unresolved conflicts easier to see at a glance.
+    - Please refer to the [README](https://github.com/vrtmrz/obsidian-livesync#information-in-the-status-bar) for more information.
+
+- Related indicators now wrap together in narrow editors.
+    - If a CSS snippet uses `.livesync-status-statusline > .livesync-stat-item`, replace it with `.livesync-status-statusline .livesync-stat-item`.
+
+### Fixed
+
+- The plug-in now applies our automatic sync settings even if CouchDB is unreachable when we open Obsidian. ([#1447](https://github.com/vrtmrz/obsidian-livesync/issues/1447))
+    - With end-to-end encryption enabled, a failed remote Chunk safety check no longer blocks Periodic Sync or LiveSync mode. If only the local check succeeds and finds insecure Chunks, the notice shows the remote count as unknown.
+
+- **Check server requirements** now accepts spaces around commas in `cors.origins` and lists that include `*`, as CouchDB does. ([#373](https://github.com/vrtmrz/obsidian-livesync/issues/373))
+
+### Acknowledgements
+
+- Thank you, @searchformyusername, for correcting the CouchDB settings check. ([PR #1448](https://github.com/vrtmrz/obsidian-livesync/pull/1448), [#373](https://github.com/vrtmrz/obsidian-livesync/issues/373))
 
 ## 1.0.58
 
@@ -234,76 +241,3 @@ Parts of the plug-in had grown rather haphazardly over time. We have gradually b
 ### Acknowledgements
 
 - Thank you, @NginxL, for fixing the V1 text splitter ([Commonlib PR #256](https://github.com/vrtmrz/livesync-commonlib/pull/256)).
-
-## 1.0.54
-
-4th December, 2026
-
-### Fixed
-
-- Excluding files opened from outside the Vault in Obsidian ([#1390](https://github.com/vrtmrz/obsidian-livesync/issues/1390), [Commonlib PR #244](https://github.com/vrtmrz/livesync-commonlib/pull/244))
-    - The built-in filter excludes paths beginning with `file:` regardless of case, including Windows paths such as `file:C:/…`.
-    - Previously stored `file:` records remain in the database and may still be transferred by database replication.
-
-### Improved
-
-- Improved local database handling when returning to Obsidian on iOS ([PR #1400](https://github.com/vrtmrz/obsidian-livesync/pull/1400), [#1393](https://github.com/vrtmrz/obsidian-livesync/issues/1393))
-    - A Vault scan already in progress waits for the local database check before starting another file. If the plug-in successfully reopens the same database, the scan can continue.
-    - If individual files still fail, the scan summary shows how many were affected. Their paths are available in the log.
-
-- Unified synchronisation exclusions in Obsidian under Git's `.gitignore` syntax ([settings guide](https://github.com/vrtmrz/obsidian-livesync/blob/main/docs/settings.md#ignore-files), [Commonlib PR #251](https://github.com/vrtmrz/livesync-commonlib/pull/251)).
-    - **Use ignore files** applies this syntax to every configured ignore file for both normal and hidden files. Keep Docker rules and LiveSync rules in separate files when both kinds are needed.
-    - Review existing patterns before synchronising with the update. To keep Obsidian workspace files excluded, replace `.obsidian/{workspace,workspace-mobile}.json` with one line for `.obsidian/workspace.json` and another for `.obsidian/workspace-mobile.json`.
-
-- Expanded Traditional Chinese coverage in settings, setup, and database recovery ([PR #1376](https://github.com/vrtmrz/obsidian-livesync/pull/1376))
-    - When **Display Language** is unset, the plug-in selects Traditional Chinese if Obsidian uses it.
-
-### Acknowledgements
-
-- Thank you, @nimula, for completing the Traditional Chinese localisation.
-- Thank you, @Herselfta, for adding the external-file exclusion to Commonlib ([Commonlib PR #244](https://github.com/vrtmrz/livesync-commonlib/pull/244)).
-- Thank you, @hugocowan, for fixing how direct database clients retrieve their synchronisation parameters in Commonlib ([Commonlib PR #239](https://github.com/vrtmrz/livesync-commonlib/pull/239)).
-
-## 1.0.53
-
-30th November, 2026
-
-### Known issue
-
-- Files from outside the Vault can enter synchronisation ([#1390](https://github.com/vrtmrz/obsidian-livesync/issues/1390))
-    - When we edit a file from outside the Vault in Obsidian, LiveSync can save its contents as a `file:` record in the local database.
-    - **Workaround.** On each device, open **Selector** → **Normal Files** → **Non-Synchronising files**, add `^[Ff][Ii][Ll][Ee]:` as a separate pattern, and select **Apply**.
-    - This should exclude matching paths from new local database writes and normal Vault reflection on that device. Existing records remain in the database and may still be uploaded during later synchronisation.
-
-### Fixed
-
-- Choosing which filename to keep after a case-only rename conflict ([PR #1395](https://github.com/vrtmrz/obsidian-livesync/pull/1395), [#1378](https://github.com/vrtmrz/obsidian-livesync/issues/1378))
-    - The dialogue shows the recorded spelling beside each revision. Choose a revision to keep its filename and content together.
-    - When two text versions in the same folder have different content, select **Concat both as…** to choose the filename for the combined text.
-    - If the filename chosen with **Concat both as…** now points to a different file, both versions stay available for review.
-    - Automatic merges and **Concat both** keep the combined text in the original file when an earlier spelling now points to a different file. Both versions stay available if sync exclusions prevent saving.
-
-- Saving the selected CSS snippet in Customisation Sync ([PR #1394](https://github.com/vrtmrz/obsidian-livesync/pull/1394))
-    - **Use Local** and the other device's button save the selected version, including an empty snippet. **Cancel** keeps the file as it was.
-
-- Applying a theme or plug-in file set from one device ([PR #1394](https://github.com/vrtmrz/obsidian-livesync/pull/1394))
-    - Select the source device and choose **✓** to apply its saved set. This keeps files such as a plug-in's script and manifest from the same device. Binary files keep their original bytes, and files found only on the receiving device stay in place.
-    - Individual JSON settings, including a plug-in's `data.json`, can still be compared and merged.
-
-- Fly.io deployment continues when a region is specified before running `deploy-server.sh`. ([PR #1386](https://github.com/vrtmrz/obsidian-livesync/pull/1386))
-
-### Improved
-
-- Fewer repeated writes during bursts of local file changes in Obsidian ([PR #1395](https://github.com/vrtmrz/obsidian-livesync/pull/1395), [#1380](https://github.com/vrtmrz/obsidian-livesync/issues/1380))
-    - When a group of changes cannot be queued, LiveSync reports it and later changes can still synchronise.
-    - Once file activity settles, restart Obsidian for its usual Vault scan, or run **Scan storage and database again** with advanced features enabled. If a rename was missed, check both filenames after scanning. The old name may reappear if its deletion could not be established.
-
-- Applying a new **Database suffix** restarts Obsidian before LiveSync opens the selected local database. ([PR #1395](https://github.com/vrtmrz/obsidian-livesync/pull/1395))
-
-### CLI
-
-- Resolve a conflict between a deletion and an edit. `info` marks the deletion and `resolve` accepts either revision. ([PR #1395](https://github.com/vrtmrz/obsidian-livesync/pull/1395))
-
-### Acknowledgements
-
-- Thank you, @caioniehues, for the Fly.io deployment fix.
