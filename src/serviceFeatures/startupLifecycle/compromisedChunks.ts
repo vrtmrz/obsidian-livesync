@@ -48,23 +48,25 @@ export async function checkCompromisedChunks(dependencies: CompromisedChunksDepe
         .readFromDatabase(countCompromisedChunks)
         .catch(() => false as const);
     const remote = dependencies.getActiveReplicator();
-    let remoteCompromised =
+    const remoteCheck =
         readOnline(dependencies.isOnline) && hasCompromisedChunkCounter(remote)
             ? await remote.countCompromisedChunks().catch(() => false as const)
-            : 0;
+            : undefined;
     if (localCompromised === false) {
         dependencies.log(`Failed to complete the local chunk safety check.`, LOG_LEVEL_NOTICE);
         return false;
     }
-    if (remoteCompromised === false) {
+    if (remoteCheck === false) {
         dependencies.log(`Skipped the remote chunk safety check. Continuing as if offline.`, LOG_LEVEL_NOTICE);
-        remoteCompromised = 0;
     }
+    const remoteCompromised = remoteCheck === false || remoteCheck === undefined ? 0 : remoteCheck;
     if (remoteCompromised === 0 && localCompromised === 0) {
         return true;
     }
     dependencies.log(
-        `Found insecure chunks: ${localCompromised} in local, ${remoteCompromised} in remote.`,
+        typeof remoteCheck === "number"
+            ? `Found insecure chunks: ${localCompromised} in local, ${remoteCheck} in remote.`
+            : `Found ${localCompromised} insecure ${localCompromised === 1 ? "chunk" : "chunks"} locally. Remote count unknown.`,
         LOG_LEVEL_NOTICE
     );
     const title = $msg("moduleMigration.insecureChunkExist.title");

@@ -120,8 +120,22 @@ describe("checkCompromisedChunks", () => {
 
         await expect(checkCompromisedChunks(fixture.dependencies)).resolves.toBe(false);
 
+        expect(fixture.log).toHaveBeenCalledWith(
+            "Found 1 insecure chunk locally. Remote count unknown.",
+            LOG_LEVEL_NOTICE
+        );
         expect(fixture.scheduleFetch).toHaveBeenCalledOnce();
         expect(fixture.performRestart).toHaveBeenCalledOnce();
+    });
+
+    it("reports a confirmed remote count of zero for local findings", async () => {
+        const fixture = createDependencies();
+        vi.mocked(countCompromisedChunks).mockResolvedValue(1);
+        fixture.getActiveReplicator.mockReturnValue({ countCompromisedChunks: vi.fn(async () => 0) });
+
+        await expect(checkCompromisedChunks(fixture.dependencies)).resolves.toBe(true);
+
+        expect(fixture.log).toHaveBeenCalledWith("Found insecure chunks: 1 in local, 0 in remote.", LOG_LEVEL_NOTICE);
     });
 
     it("removes the fetch choice when compromised chunks are found on the remote", async () => {
@@ -144,6 +158,21 @@ describe("checkCompromisedChunks", () => {
         expect(fixture.log).toHaveBeenCalledWith("Found insecure chunks: 1 in local, 2 in remote.", LOG_LEVEL_NOTICE);
         expect(fixture.log).toHaveBeenCalledWith(
             $msg("moduleMigration.insecureChunkExist.laterMessage"),
+            LOG_LEVEL_NOTICE
+        );
+    });
+
+    it("reports an unknown remote count when offline", async () => {
+        const fixture = createDependencies();
+        vi.mocked(countCompromisedChunks).mockResolvedValue(2);
+        const remoteCount = vi.fn(async () => 0);
+        fixture.getActiveReplicator.mockReturnValue({ countCompromisedChunks: remoteCount });
+
+        await expect(checkCompromisedChunks({ ...fixture.dependencies, isOnline: false })).resolves.toBe(true);
+
+        expect(remoteCount).not.toHaveBeenCalled();
+        expect(fixture.log).toHaveBeenCalledWith(
+            "Found 2 insecure chunks locally. Remote count unknown.",
             LOG_LEVEL_NOTICE
         );
     });
