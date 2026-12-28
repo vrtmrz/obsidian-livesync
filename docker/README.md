@@ -262,6 +262,8 @@ A `524` can indicate that the origin did not respond or accept request data with
 
 ## Data & Backup
 
+CouchDB can store its server UUID in `local.d/docker.ini`. Keeping the `couchdb-config` volume preserves that UUID when Docker recreates the container. If the UUID changes, PouchDB may compare every document again even when there is nothing to upload.
+
 The server database files live in the `couchdb-data` Docker named volume. Runtime configuration, including authentication requirements and CORS settings, lives in `couchdb-config`, mounted at `/opt/couchdb/etc/local.d`, and survives container recreation. Keep Vault backups, encryption passphrases, and ID recovery information separately. Back up `couchdb-config`, `config/livesync.ini`, and the Compose configuration as well; the database volume alone does not contain all of them.
 
 > [!IMPORTANT]
