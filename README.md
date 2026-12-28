@@ -146,7 +146,7 @@ For CouchDB and S3-compatible Object Storage, the icon next to the sync mode sho
 | --- | --- |
 | 🛏️ | The first upload check since start-up is pending. |
 | 📤 | File processing or upload confirmation is pending. If we sync manually, wait for file processing to finish, then run a sync. |
-| ☕ | The last check covered all local changes observed so far. Other devices may still need to sync. |
+| ☕ | This device found no changes left to send at the last check. |
 | 💭 | This device could not confirm the upload. Restarting clears the indicator without verifying the files. |
 
 For example, after a manual sync, editing a note can leave both ⚓ and 📤 on screen. Synchronisation is idle, but the new edit still needs to be sent.
