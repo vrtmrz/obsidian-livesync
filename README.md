@@ -153,17 +153,19 @@ For example, after a manual sync, editing a note can leave both ⚓ and 📤 on 
 
 | Indicator | Meaning |
 | --- | --- |
-| ⚓ | Synchronisation is idle. Files in the Vault may still be updating. |
-| ⛵ | Synchronisation is starting. |
-| ⚡ | Synchronisation is in progress. |
-| 💤 | LiveSync mode is waiting for changes, or a P2P peer is idle. |
-| ⏹ | The session is closed. |
-| ⏩ | Comparing CouchDB change history, including entries already held locally. |
-| ⚠ | An error occurred. |
-| 🪢 | Some files have unresolved conflicts. Use **Pick a file to resolve conflict** to review them. |
+| ⚓ | Sync is idle. Files may still be updating. |
+| ⛵ | Sync is starting. |
+| ⚡ | Sync is in progress. |
+| 💤 | LiveSync is waiting for changes, or a P2P peer is idle. |
+| ⏹ | The sync session has ended. |
+| ⏩ | LiveSync is checking for changes in CouchDB. |
+| ⚠ | Something went wrong during sync. |
+| 🪢 | Some files have unresolved conflicts. |
 | 🛫 | Files are waiting to be processed. |
-| ↑ / ↓ | Database document revisions sent / received. |
-| 📲 / 🌐N | A finite remote operation is in progress / approximate number of requests in progress. |
+| ↑ | Revisions sent by this device. |
+| ↓ | Revisions received by this device. |
+| 📲 | LiveSync is communicating with the server. |
+| 🌐N | About N requests are in progress. |
 
 <a id="customising-status-items-with-css-snippets"></a>
 
