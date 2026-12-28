@@ -138,7 +138,9 @@ Your synchronisation data will reside on a server operated by the provider. Cons
 
 ## Information in the Status Bar
 
-By default, the status bar and editor show synchronisation progress. Before closing Obsidian, allow pending file operations to finish, especially after deleting or renaming files.
+By default, the status bar and editor show synchronisation progress.
+
+### Checking for pending uploads
 
 For CouchDB and S3-compatible Object Storage, the icon next to the sync mode shows whether this device has confirmed its uploads. P2P shows progress for each peer separately.
 
@@ -149,28 +151,48 @@ For CouchDB and S3-compatible Object Storage, the icon next to the sync mode sho
 | ☕ | This device has sent all known changes. |
 | 💭 | Something needs attention. Try syncing again and watch for a message. |
 
-For example, after a manual sync, editing a note can leave both ⚓ and 📤 on screen. Synchronisation is idle, but the new edit still needs to be sent.
+### Syncing changes
 
-| Sync status | Meaning |
+The plug-in checks which changes to send and receive. For example, if we edit a note after a manual sync, we may see ⚓ and 📤 together. No transfer is in progress, but the new edit still needs to be sent.
+
+| Status | Meaning |
 | --- | --- |
-| ⚓ | Sync is idle. Files may still be updating. |
-| ⛵ | Sync is starting. |
-| ⚡ | Sync is in progress. |
+| ⚓ | No transfer is in progress. |
+| ⛵ | The plug-in is starting to sync changes. |
+| ⚡ | The plug-in is sending or receiving changes. |
 | 💤 | LiveSync mode (continuous sync) is waiting for changes, or a P2P peer is idle. |
-| ⏹ | The sync session has ended. |
-| ⏩ | LiveSync is checking for changes in CouchDB. |
+| ⏹ | Synchronisation has stopped. |
+| ⏩ | The plug-in is checking the change history in CouchDB. |
 | ⚠ | Something went wrong during sync. |
-| 📲 | LiveSync is communicating with the server. |
+| 📲 | The plug-in is communicating with the server. |
 
 | Counter | Meaning |
 | --- | --- |
-| 🪢 | Number of files with unresolved conflicts. |
-| 🛫 | Number of files waiting to be processed. |
 | ↑ | Number of revisions sent by this device. |
 | ↓ | Number of revisions received by this device. |
 | 🌐 | Approximate number of requests in progress. |
 
-To resolve a conflict, run **Pick a file to resolve conflict** from the command palette.
+### Applying changes to the Vault and saving local edits
+
+Selecting which changes to sync and applying them to files in the Vault are separate steps. For example, ⚓ and 💾 can appear together while the plug-in is still updating files after a transfer.
+
+| To the Vault | What the number means |
+| --- | --- |
+| 📥 | Incoming changes still in the queue or in progress. |
+| 📄 | Changes being processed in the local database. |
+| 💾 | Changes being applied to files in the Vault. |
+
+When we edit files in the Vault, the plug-in saves the changes in its local database for synchronisation.
+
+| From the Vault | What the number means |
+| --- | --- |
+| 🛫 | Files waiting to be processed. |
+| ⏳ | File changes being processed. |
+| 📬 | Files waiting for the next batch. |
+
+Before closing Obsidian, allow pending file operations to finish, especially after deleting or renaming files.
+
+🪢 shows the number of files with unresolved conflicts. To resolve a conflict, run **Pick a file to resolve conflict** from the command palette.
 
 <a id="customising-status-items-with-css-snippets"></a>
 
