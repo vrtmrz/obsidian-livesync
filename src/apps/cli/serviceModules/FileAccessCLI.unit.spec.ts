@@ -8,6 +8,7 @@ import { FilePathIndex, parseFilePath } from "@vrtmrz/livesync-commonlib/storage
 import { isAcceptedInFilenameDuplicationFactory } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/targetFilter";
 import { FileAccessCLI } from "./FileAccessCLI";
 import { ServiceFileAccessCLI } from "./ServiceFileAccessImpl";
+import { storesSeparately } from "../test-support/storesSeparately";
 
 const roots: string[] = [];
 const accesses: FileAccessCLI[] = [];
@@ -88,7 +89,8 @@ describe("CLI watched names through shared storage access", () => {
         }
     );
 
-    it("sees direct adapter creation and an external alias before delayed watch delivery", async () => {
+    it("sees direct adapter creation and an external alias before delayed watch delivery", async (context) => {
+        context.skip(!storesSeparately("note.md", "NOTE.MD"));
         const { root, access, storage, filter } = await fixture(0, false);
         await access.adapterWrite("created.bin", new Uint8Array([1, 2, 3]));
         expect(await storage.getFileNames()).toContain("created.bin");

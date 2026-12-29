@@ -11,6 +11,10 @@ import type { IStorageEventWatchHandlers } from "@vrtmrz/livesync-commonlib/comp
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLIFileNameSource } from "./CLIFileNameSource";
 import { ObservedNodeStorageAdapter } from "./ObservedNodeStorageAdapter";
+import { storesSeparately } from "../test-support/storesSeparately";
+
+const storesCaseVariants = storesSeparately("note.md", "NOTE.MD");
+const storesUnicodeVariants = storesSeparately("café.md".normalize("NFC"), "café.md".normalize("NFD"));
 
 type TestWatcher = {
     readonly eventEmitter: EventEmitter;
@@ -114,7 +118,8 @@ describe("CLIFileNameSource", () => {
         }
     });
 
-    it("finds an NFC alias created before its watcher notification", async () => {
+    it("finds an NFC alias created before its watcher notification", async (context) => {
+        context.skip(!storesUnicodeVariants);
         const root = makeRoot();
         let currentPolicy = policy();
         const watcher = makeWatcher();
@@ -135,7 +140,8 @@ describe("CLIFileNameSource", () => {
         }
     });
 
-    it("retains a failed fresh NFC validation until a fresh scan repairs the unrelated scope", async () => {
+    it("retains a failed fresh NFC validation until a fresh scan repairs the unrelated scope", async (context) => {
+        context.skip(!storesUnicodeVariants);
         const root = makeRoot();
         fs.mkdirSync(path.join(root, "unrelated"), { recursive: true });
         fs.writeFileSync(path.join(root, "safe.md"), "safe");
@@ -173,7 +179,8 @@ describe("CLIFileNameSource", () => {
         }
     });
 
-    it("collects equivalent parent branches and every matching file in Legacy case-insensitive mode", async () => {
+    it("collects equivalent parent branches and every matching file in Legacy case-insensitive mode", async (context) => {
+        context.skip(!storesCaseVariants);
         const root = makeRoot();
         fs.mkdirSync(path.join(root, "Docs"), { recursive: true });
         fs.mkdirSync(path.join(root, "docs"), { recursive: true });
@@ -193,7 +200,8 @@ describe("CLIFileNameSource", () => {
         }
     });
 
-    it("blocks all NFC lookups on a known unrelated alias and clears it after that directory is repaired", async () => {
+    it("blocks all NFC lookups on a known unrelated alias and clears it after that directory is repaired", async (context) => {
+        context.skip(!storesUnicodeVariants);
         const root = makeRoot();
         fs.mkdirSync(path.join(root, "unrelated"), { recursive: true });
         fs.writeFileSync(path.join(root, "safe.md"), "safe");
@@ -225,7 +233,8 @@ describe("CLIFileNameSource", () => {
         }
     });
 
-    it("revalidates parent aliases when the active Unicode or case policy changes", async () => {
+    it("revalidates parent aliases when the active Unicode or case policy changes", async (context) => {
+        context.skip(!storesCaseVariants);
         const root = makeRoot();
         fs.mkdirSync(path.join(root, "Notes"));
         fs.mkdirSync(path.join(root, "notes"));
@@ -787,7 +796,8 @@ describe("CLIFileNameSource", () => {
         }
     });
 
-    it("retries a target read superseded by a watched alias before choosing candidates", async () => {
+    it("retries a target read superseded by a watched alias before choosing candidates", async (context) => {
+        context.skip(!storesCaseVariants);
         const root = makeRoot();
         fs.writeFileSync(path.join(root, "note.md"), "original");
         const watcher = makeWatcher();

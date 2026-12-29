@@ -10,6 +10,12 @@ import { PathServiceCompat } from "@vrtmrz/livesync-commonlib/compat/services/im
 import { ServiceContext } from "@vrtmrz/livesync-commonlib/compat/services/base/ServiceBase";
 import { AmbiguousNormalisedPathError } from "./UnicodeResolvingNodeStorageAdapter";
 import { NodeFileSystemAdapter } from "./NodeFileSystemAdapter";
+import { storesSeparately } from "../test-support/storesSeparately";
+
+const storesCaseVariants = storesSeparately("note.md", "NOTE.MD");
+const storesUnicodeVariants = storesSeparately("café.md".normalize("NFC"), "café.md".normalize("NFD"));
+// These names differ in both case and normalisation, so either kind of sensitivity keeps them apart.
+const storesMixedVariants = storesSeparately("Café.md", "café.md".normalize("NFD"));
 
 describe("NodeFileSystemAdapter file enumeration", () => {
     const tempDirs: string[] = [];
@@ -474,7 +480,8 @@ describe("NodeFileSystemAdapter Unicode path resolution", () => {
         expect(adapter["fileCache"].has("late-directory/later.md")).toBe(false);
     });
 
-    it("uses one comparison policy snapshot for the whole NFC scan", async () => {
+    it("uses one comparison policy snapshot for the whole NFC scan", async (context) => {
+        context.skip(!storesCaseVariants);
         const directory = await createVault();
         await fs.mkdir(path.join(directory, "Folder"));
         await fs.writeFile(path.join(directory, "Folder/Note.md"), "upper");
@@ -563,7 +570,8 @@ describe("NodeFileSystemAdapter Unicode path resolution", () => {
         });
     });
 
-    it("rejects an NFC-equivalent file and directory before scanning or writing a child", async () => {
+    it("rejects an NFC-equivalent file and directory before scanning or writing a child", async (context) => {
+        context.skip(!storesUnicodeVariants);
         const directory = await createVault();
         const composed = "café";
         const decomposed = composed.normalize("NFD");
@@ -650,7 +658,8 @@ describe("NodeFileSystemAdapter Unicode path resolution", () => {
         await expect(fs.readFile(path.join(directory, nfdFolder, "note.md"), "utf8")).resolves.toBe("content");
     });
 
-    it("rejects an NFC/NFD file collision for lookup and vault mutations", async () => {
+    it("rejects an NFC/NFD file collision for lookup and vault mutations", async (context) => {
+        context.skip(!storesUnicodeVariants);
         const directory = await createVault();
         const nfcName = "café.md";
         const nfdName = nfcName.normalize("NFD");
@@ -671,7 +680,8 @@ describe("NodeFileSystemAdapter Unicode path resolution", () => {
         expect((await fs.readdir(directory)).sort()).toEqual([nfcName, nfdName].sort());
     });
 
-    it("rejects an NFC/NFD directory collision before creating a child", async () => {
+    it("rejects an NFC/NFD directory collision before creating a child", async (context) => {
+        context.skip(!storesUnicodeVariants);
         const directory = await createVault();
         const nfcFolder = "café";
         const nfdFolder = nfcFolder.normalize("NFD");
@@ -690,7 +700,8 @@ describe("NodeFileSystemAdapter Unicode path resolution", () => {
         await expect(fs.readFile(path.join(directory, nfdFolder, "inside.md"), "utf8")).resolves.toBe("NFD");
     });
 
-    it("rejects enumeration when NFC-equivalent directories contain different files", async () => {
+    it("rejects enumeration when NFC-equivalent directories contain different files", async (context) => {
+        context.skip(!storesUnicodeVariants);
         const directory = await createVault();
         const nfcFolder = "café";
         const nfdFolder = nfcFolder.normalize("NFD");
@@ -707,7 +718,8 @@ describe("NodeFileSystemAdapter Unicode path resolution", () => {
         await expect(fs.readFile(path.join(directory, nfdFolder, "b.md"), "utf8")).resolves.toBe("NFD");
     });
 
-    it("rechecks the directory after a unique file is cached", async () => {
+    it("rechecks the directory after a unique file is cached", async (context) => {
+        context.skip(!storesUnicodeVariants);
         const directory = await createVault();
         const nfcName = "café.md";
         const nfdName = nfcName.normalize("NFD");
@@ -722,10 +734,11 @@ describe("NodeFileSystemAdapter Unicode path resolution", () => {
         await expect(fs.readFile(path.join(directory, nfdName), "utf8")).resolves.toBe("NFD");
     });
 
-    it.each([
+    it.for([
         ["Foo", "foo"],
         ["Café", "café".normalize("NFD")],
-    ])("rejects case-insensitive parent aliases %s and %s containing different files", async (first, second) => {
+    ])("rejects case-insensitive parent aliases %s and %s containing different files", async ([first, second], context) => {
+        context.skip(!storesSeparately(first, second));
         const directory = await createVault();
         for (const [parent, name] of [
             [first, "one.md"],
@@ -742,12 +755,13 @@ describe("NodeFileSystemAdapter Unicode path resolution", () => {
         await expect(fs.readFile(path.join(directory, second, "two.md"), "utf8")).resolves.toBe("two.md");
     });
 
-    it.each([
+    it.for([
         { version: 0, caseInsensitive: true },
         { version: 1, caseInsensitive: false },
     ])(
         "compatibility: retains distinct case paths in mode $version with case-insensitive matching $caseInsensitive",
-        async ({ version, caseInsensitive }) => {
+        async ({ version, caseInsensitive }, context) => {
+            context.skip(!storesMixedVariants);
             const directory = await createVault();
             const names = ["Café/one.md", "café/two.md".normalize("NFD")];
             for (const name of names) {
@@ -766,7 +780,8 @@ describe("NodeFileSystemAdapter Unicode path resolution", () => {
         }
     );
 
-    it("refuses reconstruction before starting remote activity when parent aliases are ambiguous", async () => {
+    it("refuses reconstruction before starting remote activity when parent aliases are ambiguous", async (context) => {
+        context.skip(!storesMixedVariants);
         const directory = await createVault();
         for (const name of ["Café/one.md", "café/two.md".normalize("NFD")]) {
             await fs.mkdir(path.dirname(path.join(directory, name)));
@@ -798,7 +813,8 @@ describe("NodeFileSystemAdapter Unicode path resolution", () => {
         expect(runBoundedRemoteActivity).not.toHaveBeenCalled();
     });
 
-    it("uses fresh listings after external additions, renames, deletions, and collisions", async () => {
+    it("uses fresh listings after external additions, renames, deletions, and collisions", async (context) => {
+        context.skip(!storesUnicodeVariants);
         const directory = await createVault();
         const nfdName = "café.md".normalize("NFD");
         await fs.writeFile(path.join(directory, nfdName), "original");
@@ -830,7 +846,8 @@ describe("NodeFileSystemAdapter Unicode path resolution", () => {
         await expect(fs.readFile(path.join(outside, "note.md"), "utf8")).resolves.toBe("outside");
     });
 
-    it("detects NFC and case collisions when lookup is case-insensitive", async () => {
+    it("detects NFC and case collisions when lookup is case-insensitive", async (context) => {
+        context.skip(!storesMixedVariants);
         const directory = await createVault();
         const upperName = "Café.md";
         const lowerNfdName = "café.md".normalize("NFD");
@@ -845,7 +862,8 @@ describe("NodeFileSystemAdapter Unicode path resolution", () => {
         await expect(fs.readFile(path.join(directory, lowerNfdName), "utf8")).resolves.toBe("lower");
     });
 
-    it("retains exact-path behaviour when path normalisation is disabled", async () => {
+    it("retains exact-path behaviour when path normalisation is disabled", async (context) => {
+        context.skip(!storesUnicodeVariants);
         const directory = await createVault();
         const nfcName = "café.md";
         const nfdName = nfcName.normalize("NFD");

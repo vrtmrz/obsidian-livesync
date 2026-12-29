@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appendFile, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as chokidar from "chokidar";
@@ -60,7 +60,8 @@ describe("CLI database preparation", () => {
     beforeEach(async () => {
         vi.mocked(chokidar.watch).mockClear();
         vi.mocked(offlineScanner.useOfflineScanner).mockClear();
-        directory = await mkdtemp(join(tmpdir(), "livesync-cli-bootstrap-"));
+        // On macOS, the temporary directory is reached through a symbolic link.
+        directory = await realpath(await mkdtemp(join(tmpdir(), "livesync-cli-bootstrap-")));
         vaultPath = join(directory, "vault");
         settingsPath = join(directory, "settings.json");
         await mkdir(join(vaultPath, "notes"), { recursive: true });

@@ -13,6 +13,7 @@ import { StorageEventManagerCLI } from "@/apps/cli/managers/StorageEventManagerC
 import type { NodeFile, NodeFolder } from "@/apps/cli/adapters/NodeTypes";
 import { IgnoreRules } from "./IgnoreRules";
 import { initialiseServiceModulesCLI } from "./CLIServiceModules";
+import { storesSeparately } from "../test-support/storesSeparately";
 
 type StorageEventDeliveryObserver = {
     watchVaultCreate(file: NodeFile | NodeFolder): void;
@@ -114,9 +115,10 @@ describe("CLI shared watcher policy composition", () => {
             );
     }, 15_000);
 
-    it.each(["", "state"])(
+    it.for(["", "state"])(
         "protects configured database entries at '%s' while retaining ignored names as collision candidates",
-        async (databaseRoot) => {
+        async (databaseRoot, context) => {
+            context.skip(!storesSeparately("report.md", "REPORT.MD"));
             const { root, start, created, modules } = await composition((root) => ({
                 includeDbLikeDirs: true,
                 databaseRoot: toVaultRelativePath(root, join(root, databaseRoot)),
