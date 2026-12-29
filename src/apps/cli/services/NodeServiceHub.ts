@@ -30,7 +30,10 @@ import { NODE_KV_STATE_FILE, NodeKeyValueDBService } from "./NodeKeyValueDBServi
 import { createNodeLocalStorage } from "./NodeLocalStorage";
 import { isStorageCaseInsensitive } from "./storageCaseSensitivity";
 import { DatabaseService } from "@vrtmrz/livesync-commonlib/compat/services/base/DatabaseService";
-import type { ObsidianLiveSyncSettings } from "@vrtmrz/livesync-commonlib/compat/common/types";
+import {
+    SETTING_KEY_JOINED_DEVICE_NAME,
+    type ObsidianLiveSyncSettings,
+} from "@vrtmrz/livesync-commonlib/compat/common/types";
 import { fs, path as nodePath } from "@vrtmrz/livesync-commonlib/node";
 import type { KeyValueDBService } from "@vrtmrz/livesync-commonlib/compat/services/base/KeyValueDBService";
 import { PouchDB } from "@/apps/cli/lib/pouchdb-node";
@@ -141,10 +144,13 @@ class NodeSettingService<T extends NodeServiceContext> extends InjectableSetting
         super(context, dependencies);
         const databaseConfig = this.config;
         const vaultScope = nodePath.basename(runtimeScopeDirectory(context.databasePath, "", context.runtimeVaultPath));
+        // The joined-device name describes the device ID, which belongs to the database. A Vault-scoped name could be
+        // saved by one command and never found by a daemon which shares that ID but selects another Vault path.
+        const scopedKey = (key: string) => (key === SETTING_KEY_JOINED_DEVICE_NAME ? key : `${key}-${vaultScope}`);
         this.config = createDeletableValueStore({
-            get: (key) => databaseConfig.getValue(`${key}-${vaultScope}`),
-            set: (key, value) => databaseConfig.setValue(`${key}-${vaultScope}`, value),
-            delete: (key) => databaseConfig.delete(`${key}-${vaultScope}`),
+            get: (key) => databaseConfig.getValue(scopedKey(key)),
+            set: (key, value) => databaseConfig.setValue(scopedKey(key), value),
+            delete: (key) => databaseConfig.delete(scopedKey(key)),
         });
     }
 }

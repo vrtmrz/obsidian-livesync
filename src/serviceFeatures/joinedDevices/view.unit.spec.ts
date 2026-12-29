@@ -36,6 +36,36 @@ describe("joined device presentation", () => {
     });
 });
 
+describe("joined device names", () => {
+    const self = { id: "self", pluginVersion: "1.0.0" };
+    const withRecord = (name?: string): JoinedDevicesSnapshot => ({
+        ...empty,
+        milestonePresent: true,
+        devices: [
+            { id: "other", accepted: true, name: "Server" },
+            { id: "self", accepted: true, ...(name === undefined ? {} : { name }) },
+        ],
+    });
+
+    it.each([
+        ["a matching name", "Laptop", "Laptop", false],
+        ["a new name", undefined, "Laptop", true],
+        ["a changed name", "Old", "Laptop", true],
+        ["a removed name", "Old", undefined, true],
+        ["no name", undefined, undefined, false],
+    ])("prefers the local value and reports whether it is pending for %s", (_label, recorded, name, namePending) => {
+        const view = joinedDevicesView(withRecord(recorded), { ...self, name });
+        expect(view.devices[0].name).toBe(name);
+        expect(view.devices[0].namePending).toBe(namePending);
+        expect(view.devices[1]).toMatchObject({ id: "other", name: "Server", namePending: false });
+    });
+
+    it("keeps the recorded name when the local value could not be read", () => {
+        const view = joinedDevicesView(withRecord("Laptop"), self);
+        expect(view.devices[0]).toMatchObject({ name: "Laptop", namePending: false });
+    });
+});
+
 describe("version advisories", () => {
     it.each([
         ["1.10.0", "1.9.9", 1],

@@ -16,7 +16,7 @@ import { withLock } from "octagonal-wheels/concurrency/lock_v2";
 import { arrayToChunkedArray } from "octagonal-wheels/collection";
 import { EVENT_REQUEST_PERFORM_GC_V3, eventHub } from "@/common/events";
 import type { LiveSyncCouchDBReplicator } from "@vrtmrz/livesync-commonlib/compat/replication/couchdb/LiveSyncReplicator";
-import type { ReplicatorInstance } from "@vrtmrz/livesync-commonlib/replication";
+import { normaliseJoinedDeviceName, type ReplicatorInstance } from "@vrtmrz/livesync-commonlib/replication";
 import { delay } from "@vrtmrz/livesync-commonlib/compat/common/utils";
 import { isNotFoundError } from "@vrtmrz/livesync-commonlib/compat/common/utils.doc";
 import { ensureLocalDatabaseMaintenancePrerequisites } from "./maintenancePrerequisites";
@@ -708,7 +708,7 @@ It is preferable to update all devices if possible. If you have any devices that
 ${Object.entries(node_info)
     .map(
         ([nodeId, nodeData]) =>
-            `> - Device: ${nodeData.device_name} (Node ID: ${nodeId})
+            `> - Device: ${normaliseJoinedDeviceName(nodeData.display_name) || nodeData.device_name} (Node ID: ${nodeId})
 >   - Obsidian version: ${nodeData.app_version}
 >   - Plug-in version: ${nodeData.plugin_version}
 >   - Progress: ${nodeData.progress.split("-")[0]}`

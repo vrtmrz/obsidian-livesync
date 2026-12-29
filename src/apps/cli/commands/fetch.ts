@@ -6,7 +6,7 @@ import {
 } from "@vrtmrz/livesync-commonlib/compat/serviceFeatures/offlineScanner";
 import { UnresolvedErrorManager } from "@vrtmrz/livesync-commonlib/compat/services/base/UnresolvedErrorManager";
 import { createInstanceLogFunction } from "@vrtmrz/livesync-commonlib/compat/services/lib/logUtils";
-import { UnsupportedEncryptedDocumentFormatError } from "@vrtmrz/livesync-commonlib/replication";
+import { keepJoinedDeviceName, UnsupportedEncryptedDocumentFormatError } from "@vrtmrz/livesync-commonlib/replication";
 import { writeStderrLine } from "@/apps/cli/cliOutput";
 import type { CLICommandContext, FetchCommand } from "./types";
 
@@ -17,10 +17,12 @@ async function runFastFetch(core: CLICommandContext["core"], deleteRemoteDeleted
 
     // The Rebuilder selects the app ID during reset. Use that same scope before its first
     // checkpoint lookup, but leave the settings file untouched until reconstruction succeeds.
-    await setting.applyPartial({
-        additionalSuffixOfDatabaseName: API.getAppID() || "",
-        doNotSuspendOnFetching: false,
-    });
+    await keepJoinedDeviceName(setting.config, () =>
+        setting.applyPartial({
+            additionalSuffixOfDatabaseName: API.getAppID() || "",
+            doNotSuspendOnFetching: false,
+        })
+    );
     try {
         // Each invocation starts fresh. Transport retries still use this run's durable progress.
         await rebuilder.clearFastFetchCheckpoint();

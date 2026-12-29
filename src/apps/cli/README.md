@@ -119,6 +119,11 @@ livesync-cli [database-path] [command] [args...]
 - `unlock-remote [remote-id]`: Unlock the remote database.
 - `lock-remote [remote-id]`: Lock the remote database.
 - `remote-status [remote-id]`: Show remote database status.
+- `device-name [name]`: Show or set the name listed for this device under **Joined devices**. Pass `""` to remove it.
+    - Stop a running daemon first, use the same database path and settings file as that daemon, then start it again. While the daemon is running, the command stops with `[Error] Failed to initialize LiveSync` and exits with code `1`, because only one process can open the local database.
+    - The name belongs to the local database, as the device ID does, so `--vault` does not need to match. It is kept when `fetch`, `fetch-fast`, or `rebuild` replaces that database. After `fetch` or `fetch-fast`, the device has a new ID, and its earlier record remains under the same name until it is forgotten in **Joined devices**.
+    - The name is recorded on a CouchDB or Object Storage remote the next time synchronisation starts.
+    - The remote stores the name as plain text, even when end-to-end encryption is enabled.
 - `init-settings [file]`: Create a default settings file.
 
 Remote-administration commands verify the resulting milestone state through the selected provider. The existing `[Verification]` lines remain suitable for scripts which inspect command output, while the default exit code now reflects whether that verification succeeded.
@@ -637,6 +642,7 @@ Commands:
   info <path>             Show file metadata including current and past revisions, conflicts, and chunk list
   rm <path>               Mark file as deleted in local database
   resolve <path> <rev>    Resolve conflict by keeping the specified revision
+  device-name [name]      Show or set the name listed for this device under Joined devices ("" removes it)
   mirror [vaultPath]      Mirror database contents to the local file system
                            (vaultPath positional arg > --vault flag > database-path)
 ```

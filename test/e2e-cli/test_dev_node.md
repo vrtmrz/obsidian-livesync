@@ -34,7 +34,7 @@ Node executes erasable TypeScript syntax directly. The scoped `test/e2e-cli/tsco
 - `test-mirror.ts` covers seven mirror scenarios, including unknown revision provenance, conflict preservation, deduplication, and resolution.
 - `test-daemon.ts` and `test-daemon-startup.ts` cover daemon ignore rules and startup behaviour.
 - `test-push-pull.ts`, `test-sync-two-local-databases.ts`, and `test-sync-locked-remote.ts` cover remote synchronisation and locking.
-- `test-decoupled-vault.ts` covers a vault directory which is separate from the database directory.
+- `test-decoupled-vault.ts` covers a vault directory which is separate from the database directory, including a device name which is set without `--vault`, recorded by a daemon, and retained after Fast Fetch.
 - `test-remote-commands.ts`, `test-remote-administration-exit-codes.ts`, and `test-settings-writeback.ts` cover remote management and settings behaviour.
 - P2P tests cover host startup, peer discovery, synchronisation, automatic host policy, replacement, relay disconnection, multi-node conflicts, and upload/download. The Compose suite runs the canonical synchronisation, replacement, and relay-disconnection scenarios.
 - `test-e2e-two-vaults-couchdb.ts` and `test-e2e-two-vaults-matrix.ts` cover two-vault CouchDB and CouchDB/Object Storage cases.
