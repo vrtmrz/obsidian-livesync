@@ -9,9 +9,9 @@ This guide prepares hosted CouchDB, then leads to [first-device setup](quick_set
 
 ## Costs before deployment
 
-Fly.io provides cloud infrastructure on which you run your own CouchDB container. A valid credit or debit card is required upon registration. A time-limited trial or sign-up credit does not provide ongoing free hosting.
+Fly.io provides cloud infrastructure on which you run your own CouchDB container. In November 2026, Fly.io introduced a **Free plan** for personal organisations; new personal organisations created on or after 1 December 2026 start on it. With a valid payment card accepted by Fly.io on file, a personal organisation on the Free plan receives a **USD 5** monthly usage allowance covering eligible resources such as Machines, persistent volumes, volume snapshots, and outbound data transfer; exhausting that allowance moves the organisation to pay-as-you-go Developer billing for the entire month from the first cent.[^fly-pricing]
 
-For an example calculation, assume one Machine and a 1 GB persistent volume in Ashburn (`iad`), running continuously for 30 days. Applying the rates below gives a subtotal of approximately **USD 2.34**, with outbound data transfer and optional resources charged separately:[^fly-pricing]
+For an example calculation, assume one Machine and a 1 GB persistent volume in Ashburn (`iad`), running continuously for 30 days (~**USD 2.34 / month**, which fits within the Free plan's USD 5 monthly allowance when your personal organisation's combined usage stays within that allowance):[^fly-pricing]
 
 | Resource | Basis of calculation | Monthly cost in this example |
 | --- | --- | --- |
@@ -19,9 +19,18 @@ For an example calculation, assume one Machine and a 1 GB persistent volume in A
 | One 1 GB persistent volume | Provisioned storage (~USD 0.15/GB-month) | ~USD 0.15 |
 | **Calculated subtotal** | Compute and persistent storage | **~USD 2.34 / month** |
 
-*Note: Rates vary depending on the chosen Fly.io region, outbound network bandwidth, and optional dedicated IP addresses. The template configuration enables automatic machine suspension (`auto_stop_machines = true`), which may reduce running hours and compute costs when synchronisation is idle, though provisioned storage volumes continue to be billed. Check the current official pricing and recalculate costs for your chosen configuration before deploying.*
+> [!NOTE]
+> **Free plan limits, billing transitions, and cost notes**
+>
+> - **Free plan limits and trial without a card**: The Free plan covers eligible resources within plan limits (including up to 3 shared-CPU Machines and volumes up to 5 GB each; optional paid resources such as dedicated IPv4 addresses are unavailable on the Free plan). Without a payment card on file, only a one-time USD 1 trial credit lasting 7 days is available, and Machines stop after 5 minutes of continuous runtime.
+> - **Older personal organisations**: Personal organisations created before 1 December 2026 remain on the Developer plan unless switched (check Fly.io's [legacy under-USD 5 waiver](https://docs.fly.io/about/free-waiver) documentation for eligibility). Adding a payment card alone does not change an existing Developer organisation's plan.
+> - **Switching back from Developer to Free**: According to Fly.io's documentation, a personal organisation on the Developer plan can switch back to the Free plan from the **Billing** page in the Fly.io Dashboard once its resources fit within Free plan limits (for example, volumes of 5 GB or less, a single member, and no unsupported extensions). *(Note: the maintainer uses an older personal organisation on the Developer plan and has not verified switching back to the Free plan after an automatic move to Developer first-hand; feedback from users who have tried this is welcome.)*
+> - **Regions and egress**: Rates vary depending on the chosen Fly.io region (for example, the template defaults to Tokyo `nrt`, where compute rates are higher than Ashburn), outbound network bandwidth, and optional resources. Eligible outbound data transfer counts towards the same USD 5 allowance, while optional paid resources are counted separately. For outbound data transfer (egress), choosing a region close to where you use your devices may reduce cross-region data transfer charges; see [Fly.io Resource Pricing](https://docs.fly.io/about/pricing) for details.
+> - **Automatic Machine stopping**: The template configuration enables automatic Machine stopping (`auto_stop_machines = true`), which may reduce running hours and compute usage when synchronisation is idle, though stopped Machines still incur root filesystem storage charges (USD 0.15/GB-month, prorated) and provisioned persistent volumes continue to count towards monthly usage.
+>
+> These details reflect Fly.io's published terms at the time of writing and may change. Please check the current official pricing and Free plan terms and recalculate costs for your chosen configuration before deploying.
 
-[^fly-pricing]: November 2026 ([Fly.io resource pricing](https://docs.fly.io/about/pricing)); Ashburn (`iad`), with 30 days of continuous Machine operation.
+[^fly-pricing]: December 2026 ([Fly.io resource pricing](https://docs.fly.io/about/pricing); [Free plan](https://docs.fly.io/about/free-plan)); Ashburn (`iad`), with 30 days of continuous Machine operation, and the Free plan terms for personal organisations.
 
 > [!WARNING]
 > Before replacing or deleting an existing CouchDB instance, back up every available Vault and the remote database, then [choose the authoritative copy](recovery.md#first-choose-the-authoritative-copy). Stop or suspend synchronisation on other devices while reviewing recovery options. Local files alone do not establish that every needed edit or revision has been preserved.
@@ -32,7 +41,7 @@ For an example calculation, assume one Machine and a 1 GB persistent volume in A
 
 ## Required materials
 
-- A valid credit or debit card.
+- A valid payment card accepted by Fly.io to receive the Free plan's recurring USD 5 monthly allowance (prepaid cards cannot be saved as the default payment method; without a card, Fly.io provides only a 7-day USD 1 trial credit with a 5-minute continuous runtime limit, while paid hosting also supports purchased credits).
 
 ## Setup CouchDB instance
 
