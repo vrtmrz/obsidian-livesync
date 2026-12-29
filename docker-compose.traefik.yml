@@ -12,6 +12,9 @@ services:
     volumes:
       - ./data:/opt/couchdb/data
       - ./local.ini:/opt/couchdb/etc/local.ini
+      # Prepare ./couchdb-etc with write access for 1000:1000.
+      # When adding this mount, copy the old container's local.d contents there first.
+      - ./couchdb-etc:/opt/couchdb/etc/local.d
     # Ports not needed when already passed to Traefik
     #ports:
     #  - 5984:5984

@@ -26,6 +26,9 @@ test/e2e-cli/bench-results/
 *.env
 .test.env
 
+# CouchDB runtime configuration may contain credentials
+/couchdb-etc/
+
 # local config files
 *.local
 

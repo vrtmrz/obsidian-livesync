@@ -27,6 +27,12 @@
 ---
 
 ## 1. Prepare CouchDB
+
+For Docker installations, persist both `/opt/couchdb/data` and `/opt/couchdb/etc/local.d`. CouchDB can store its server UUID in `local.d/docker.ini`. If the UUID changes when Docker recreates the container, PouchDB can no longer find the previous replication checkpoints and may compare every document again, even when there is nothing to upload.
+
+> [!IMPORTANT]
+> If your existing container stores settings in `local.d` without a persistent mount, please copy the contents of `/opt/couchdb/etc/local.d` from that container into `./couchdb-etc` **before** removing or recreating it. Mounting an empty directory does not transfer the old settings. Keep the copy private as it can contain credentials.
+
 ### A. Using Docker
 
 #### 1. Prepare
@@ -246,6 +252,8 @@ And, be sure to check the server log and be careful of malicious access.
 
 If you are using Traefik, this [docker-compose.yml](https://github.com/vrtmrz/obsidian-livesync/blob/main/docker-compose.traefik.yml) file (also pasted below) has all the right CORS parameters set. It assumes you have an external network called `proxy`.
 
+Keep the `local.ini` file and the `couchdb-etc` directory alongside the Compose file. For a new installation, create `./couchdb-etc` before starting CouchDB. For an existing installation, [copy the current settings first](#1-prepare-couchdb). Make sure the container user (`1000:1000` in this example) can write to the directory and its files.
+
 ```yaml
 services:
   couchdb:
@@ -258,6 +266,9 @@ services:
     volumes:
       - ./data:/opt/couchdb/data
       - ./local.ini:/opt/couchdb/etc/local.ini
+      # Prepare ./couchdb-etc with write access for 1000:1000.
+      # When adding this mount, copy the old container's local.d contents there first.
+      - ./couchdb-etc:/opt/couchdb/etc/local.d
     # Ports not needed when already passed to Traefik
     #ports:
     #  - 5984:5984

@@ -22,6 +22,9 @@ data.json
 # environment variables
 .env
 
+# CouchDB runtime configuration may contain credentials
+/couchdb-etc/
+
 # local config files
 *.local
 
