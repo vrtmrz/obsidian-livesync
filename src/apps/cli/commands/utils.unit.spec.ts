@@ -44,4 +44,13 @@ describe("toDatabaseRelativePath", () => {
             "outside of the local database directory"
         );
     });
+
+    it("accepts names that only start with two dots", () => {
+        expect(toDatabaseRelativePath("..notes/a.md", databasePath)).toBe("..notes/a.md");
+        expect(toDatabaseRelativePath("sub/..hidden.md", databasePath)).toBe("sub/..hidden.md");
+    });
+
+    it("still rejects bare parent traversal", () => {
+        expect(() => toDatabaseRelativePath("..", databasePath)).toThrow("outside of the local database directory");
+    });
 });
