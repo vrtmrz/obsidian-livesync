@@ -1662,9 +1662,8 @@ Offline Changed files: ${files.length}`;
             p.log(`Started: Database --> Storage ${onlyNew ? "(Only New)" : ""}`);
             const updatedEntries = await this.rebuildFromDatabase(showChildNotices, targetFiles, onlyNew);
             const updatedFiles = updatedEntries.map((e) => stripAllPrefixes(this.getPath(e)));
-            // making doubly sure, No more losing files.
+            // Extraction marks database revisions individually. Keep failed reads and writes eligible for retry.
             await this.adoptCurrentStorageFilesAsProcessed(updatedFiles);
-            await this.adoptCurrentDatabaseFilesAsProcessed(updatedFiles);
             // And, scan other changes on the database (i.e. files which are on only other devices)
             p.log("Checking for remaining database and storage changes...");
             await this.scanAllDatabaseChanges(showChildNotices, true, false);
