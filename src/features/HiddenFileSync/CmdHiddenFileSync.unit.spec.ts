@@ -507,10 +507,60 @@ describe("HiddenFileSync configuration-change notices", () => {
                 expect(rebuildFromDatabase).not.toHaveBeenCalled();
             }
             expect(adoptStorage).toHaveBeenCalledExactlyOnceWith(files);
-            expect(adoptDatabase).toHaveBeenCalledExactlyOnceWith(files);
+            if (direction === "pullForce") {
+                expect(adoptDatabase).not.toHaveBeenCalled();
+            } else {
+                expect(adoptDatabase).toHaveBeenCalledExactlyOnceWith(files);
+            }
             expect(progress.done).toHaveBeenCalledOnce();
         }
     );
+
+    it.each(["pull", "pullForce"] as const)("retries only failed hidden files after %s", async (direction) => {
+        const files = [".obsidian/plugins/example/main.js", ".obsidian/themes/example/theme.css", ".obsidian/app.json"];
+        const entries = files.map((path) => ({ path: `i:${path}`, mtime: 10000, size: 10, _rev: "1-example" }));
+        const writes: string[] = [];
+        let failing = true;
+        const hiddenFileSync = Object.create(HiddenFileSync.prototype) as HiddenFileSync;
+        Object.assign(hiddenFileSync, {
+            core: {
+                settings: { syncInternalFiles: true },
+                storageAccess: { statHidden: async () => null },
+                services: { vault: { isIgnoredByIgnoreFile: () => false }, path: { markChangesAreSame: vi.fn() } },
+            },
+            _progress: () => ({ log: vi.fn(), once: vi.fn(), done: vi.fn() }),
+            _log: vi.fn(),
+            _verbose: vi.fn(),
+            _databaseInfoLastProcessed: new Map(),
+            _fileInfoLastProcessed: new Map(),
+            _fileInfoLastKnown: new Map(),
+            getAllDatabaseFiles: async () => entries,
+            getPath: (entry: MetaEntry) => entry.path,
+            isTargetFile: async () => true,
+            isAutomaticHiddenTarget: async () => true,
+            isAutomaticHiddenOwner: () => true,
+            serializedForEvent: async (_path: string, operation: () => Promise<unknown>) => await operation(),
+            localDatabase: {
+                getDBEntryFromMeta: async (entry: MetaEntry) => (failing && entry.path === entries[0].path ? false : entry),
+            },
+            __writeFile: async (path: string) => {
+                if (failing && path === files[1]) return false;
+                writes.push(path);
+                return { mtime: 10000, size: 10 };
+            },
+            queueNotification: vi.fn(),
+            adoptCurrentStorageFilesAsProcessed: vi.fn(),
+            scanAllStorageChanges: vi.fn(),
+        });
+
+        await hiddenFileSync.initialiseInternalFileSync(direction, false);
+        expect(writes).toEqual([files[2]]);
+        failing = false;
+        await hiddenFileSync.scanAllDatabaseChanges();
+        expect(writes.sort()).toEqual([...files].sort());
+        await hiddenFileSync.scanAllDatabaseChanges();
+        expect(writes).toHaveLength(3);
+    });
 
     it("does not report completion when the initialisation entry point refuses to start", async () => {
         vi.mocked(configureHiddenFileSyncMode).mockImplementation(async (_mode, handlers) => {
