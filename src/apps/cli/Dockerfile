@@ -77,8 +77,8 @@ FROM ${CLI_BUNDLE_STAGE} AS cli-bundle
 # ─────────────────────────────────────────────────────────────────────────────
 #  Stage 4 — runtime-deps
 #  Install only the external (unbundled) packages that the CLI requires at
-#  runtime.  Native addons are compiled here against the same base image that
-#  the final runtime stage uses.
+#  runtime.  Native addons are resolved/compiled against Debian 12 glibc to
+#  match the distroless Debian 12 runtime stage.
 # ─────────────────────────────────────────────────────────────────────────────
 FROM node:22-slim AS runtime-deps
 
@@ -90,39 +90,32 @@ RUN apt-get update \
 WORKDIR /deps
 
 # Remove build-only and Vite-bundled dependencies before resolving the standalone runtime tree.
-# npm --omit=dev omits devDependencies from disk, but still resolves their peer graph.
+# Keep transform-pouch: its transitive pouchdb-wrappers is marked external by Vite's pouchdb-* rule.
 COPY src/apps/cli/package.json ./package.json
-RUN node -e ' \
-      const fs = require("fs"); \
-      const pkg = JSON.parse(fs.readFileSync("package.json", "utf8")); \
-      delete pkg.devDependencies; \
-      for (const k of ["octagonal-wheels", "@aws-crypto/sha256-js", "minimatch"]) { \
-        delete pkg.dependencies?.[k]; \
-      } \
-      fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2)); \
-    ' \
+RUN npm pkg delete \
+      devDependencies \
+      dependencies.octagonal-wheels \
+      'dependencies.@aws-crypto/sha256-js' \
+      dependencies.minimatch \
     && npm install --omit=dev --no-audit --no-fund
 
+# Prune off-platform leveldown prebuilds, C++ build sources, and non-runtime files.
 ARG TARGETARCH
-RUN case "$TARGETARCH" in \
-      amd64) KEEP_PREBUILD="linux-x64" ;; \
-      arm64) KEEP_PREBUILD="linux-arm64" ;; \
-      *) KEEP_PREBUILD="" ;; \
-    esac \
-    && if [ -n "$KEEP_PREBUILD" ]; then \
-      for dir in /deps/node_modules/leveldown/prebuilds /deps/node_modules/level/node_modules/leveldown/prebuilds; do \
-        [ -d "$dir" ] || continue; \
-        for p in "$dir"/*; do \
-          [ "$(basename "$p")" = "$KEEP_PREBUILD" ] || rm -rf "$p"; \
-        done; \
-      done; \
-    fi \
-    && rm -rf \
-      /deps/node_modules/leveldown/deps \
-      /deps/node_modules/level/node_modules/leveldown/deps \
-      /deps/node_modules/mediabunny/src \
-      /deps/node_modules/.cache \
-    && find /deps/node_modules -type f \( \
+RUN set -eu; \
+    case "${TARGETARCH:-}" in \
+      amd64) keep_prebuild="linux-x64" ;; \
+      arm64) keep_prebuild="linux-arm64" ;; \
+      *) keep_prebuild="" ;; \
+    esac; \
+    if [ -n "$keep_prebuild" ]; then \
+      find /deps/node_modules -type d -path '*/leveldown/prebuilds/*' \
+        ! -path "*/leveldown/prebuilds/$keep_prebuild" \
+        ! -path "*/leveldown/prebuilds/$keep_prebuild/*" \
+        -prune -exec rm -rf {} +; \
+    fi; \
+    find /deps/node_modules -type d -path '*/leveldown/deps' -prune -exec rm -rf {} +; \
+    rm -rf /deps/node_modules/mediabunny/src /deps/node_modules/.cache; \
+    find /deps/node_modules -type f \( \
       -name '*.ts' -o -name '*.cts' -o -name '*.mts' \
       -o -name '*.map' -o -name '*.md' -o -name '*.markdown' \
     \) -delete
