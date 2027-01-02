@@ -28,7 +28,7 @@ describe("CLI Dockerfile bundle stages", () => {
 
     it("builds source on the host platform and native dependencies in the target stages", () => {
         expect(stageLine("runtime-deps")).toBe("FROM node:22-slim AS runtime-deps");
-        expect(dockerfileLines).toContain("FROM node:22-slim");
+        expect(dockerfileLines).toContain("FROM gcr.io/distroless/nodejs22-debian12");
     });
 
     it("ignores the temporary prebuilt bundle directory", () => {

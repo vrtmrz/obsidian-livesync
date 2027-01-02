@@ -77,8 +77,8 @@ FROM ${CLI_BUNDLE_STAGE} AS cli-bundle
 # ─────────────────────────────────────────────────────────────────────────────
 #  Stage 4 — runtime-deps
 #  Install only the external (unbundled) packages that the CLI requires at
-#  runtime.  Native addons are compiled here against the same base image that
-#  the final runtime stage uses.
+#  runtime.  Native addons are resolved/compiled against Debian 12 glibc to
+#  match the distroless Debian 12 runtime stage.
 # ─────────────────────────────────────────────────────────────────────────────
 FROM node:22-slim AS runtime-deps
 
@@ -97,10 +97,9 @@ RUN npm pkg delete devDependencies \
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  Stage 5 — runtime
-#  Minimal image: pre-compiled native modules + CLI bundle only.
-#  No build tools are included, keeping the image small.
+#  Minimal distroless glibc image: Node.js + pre-compiled native modules + CLI bundle.
 # ─────────────────────────────────────────────────────────────────────────────
-FROM node:22-slim
+FROM gcr.io/distroless/nodejs22-debian12
 
 WORKDIR /app
 
@@ -110,11 +109,10 @@ COPY --from=runtime-deps /deps/node_modules ./node_modules
 # Copy the built CLI bundle from the selected stage
 COPY --from=cli-bundle /build/src/apps/cli/dist ./dist
 
-# Install the entrypoint wrapper with a deterministic mode, regardless of
-# source checkout permissions.
-COPY --chmod=755 src/apps/cli/docker-entrypoint.sh /usr/local/bin/livesync-cli
+# Install the Node entrypoint wrapper (no /bin/sh required in distroless)
+COPY --chmod=644 src/apps/cli/docker-entrypoint.cjs /app/docker-entrypoint.cjs
 
 # Mount your vault / local database directory here
 VOLUME ["/data"]
 
-ENTRYPOINT ["livesync-cli"]
+ENTRYPOINT ["/nodejs/bin/node", "/app/docker-entrypoint.cjs"]

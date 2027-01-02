@@ -70,7 +70,7 @@ export default defineConfig({
     build: {
         outDir: "dist",
         emptyOutDir: true,
-        minify: false,
+        minify: process.env.LIVESYNC_CLI_COVERAGE !== "1",
         sourcemap: process.env.LIVESYNC_CLI_COVERAGE === "1",
         rollupOptions: {
             output: {
