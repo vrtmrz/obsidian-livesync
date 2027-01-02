@@ -89,36 +89,11 @@ RUN apt-get update \
 
 WORKDIR /deps
 
-# Remove build-only and Vite-bundled dependencies before resolving the standalone runtime tree.
-# Keep transform-pouch: its transitive pouchdb-wrappers is marked external by Vite's pouchdb-* rule.
+# Remove build-only dependencies before resolving the standalone runtime tree.
+# npm --omit=dev omits them from disk, but still resolves their peer graph.
 COPY src/apps/cli/package.json ./package.json
-RUN npm pkg delete \
-      devDependencies \
-      dependencies.octagonal-wheels \
-      'dependencies.@aws-crypto/sha256-js' \
-      dependencies.minimatch \
-    && npm install --omit=dev --no-audit --no-fund
-
-# Prune off-platform leveldown prebuilds, C++ build sources, and non-runtime files.
-ARG TARGETARCH
-RUN set -eu; \
-    case "${TARGETARCH:-}" in \
-      amd64) keep_prebuild="linux-x64" ;; \
-      arm64) keep_prebuild="linux-arm64" ;; \
-      *) keep_prebuild="" ;; \
-    esac; \
-    if [ -n "$keep_prebuild" ]; then \
-      find /deps/node_modules -type d -path '*/leveldown/prebuilds/*' \
-        ! -path "*/leveldown/prebuilds/$keep_prebuild" \
-        ! -path "*/leveldown/prebuilds/$keep_prebuild/*" \
-        -prune -exec rm -rf {} +; \
-    fi; \
-    find /deps/node_modules -type d -path '*/leveldown/deps' -prune -exec rm -rf {} +; \
-    rm -rf /deps/node_modules/mediabunny/src /deps/node_modules/.cache; \
-    find /deps/node_modules -type f \( \
-      -name '*.ts' -o -name '*.cts' -o -name '*.mts' \
-      -o -name '*.map' -o -name '*.md' -o -name '*.markdown' \
-    \) -delete
+RUN npm pkg delete devDependencies \
+    && npm install --omit=dev
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  Stage 5 — runtime
