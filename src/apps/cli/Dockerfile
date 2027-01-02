@@ -89,18 +89,49 @@ RUN apt-get update \
 
 WORKDIR /deps
 
-# Remove build-only dependencies before resolving the standalone runtime tree.
-# npm --omit=dev omits them from disk, but still resolves their peer graph.
+# Remove build-only and Vite-bundled dependencies before resolving the standalone runtime tree.
+# npm --omit=dev omits devDependencies from disk, but still resolves their peer graph.
 COPY src/apps/cli/package.json ./package.json
-RUN npm pkg delete devDependencies \
-    && npm install --omit=dev
+RUN node -e ' \
+      const fs = require("fs"); \
+      const pkg = JSON.parse(fs.readFileSync("package.json", "utf8")); \
+      delete pkg.devDependencies; \
+      for (const k of ["octagonal-wheels", "@aws-crypto/sha256-js", "minimatch"]) { \
+        delete pkg.dependencies?.[k]; \
+      } \
+      fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2)); \
+    ' \
+    && npm install --omit=dev --no-audit --no-fund
+
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+      amd64) KEEP_PREBUILD="linux-x64" ;; \
+      arm64) KEEP_PREBUILD="linux-arm64" ;; \
+      *) KEEP_PREBUILD="" ;; \
+    esac \
+    && if [ -n "$KEEP_PREBUILD" ]; then \
+      for dir in /deps/node_modules/leveldown/prebuilds /deps/node_modules/level/node_modules/leveldown/prebuilds; do \
+        [ -d "$dir" ] || continue; \
+        for p in "$dir"/*; do \
+          [ "$(basename "$p")" = "$KEEP_PREBUILD" ] || rm -rf "$p"; \
+        done; \
+      done; \
+    fi \
+    && rm -rf \
+      /deps/node_modules/leveldown/deps \
+      /deps/node_modules/level/node_modules/leveldown/deps \
+      /deps/node_modules/mediabunny/src \
+      /deps/node_modules/.cache \
+    && find /deps/node_modules -type f \( \
+      -name '*.ts' -o -name '*.cts' -o -name '*.mts' \
+      -o -name '*.map' -o -name '*.md' -o -name '*.markdown' \
+    \) -delete
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  Stage 5 — runtime
-#  Minimal image: pre-compiled native modules + CLI bundle only.
-#  No build tools are included, keeping the image small.
+#  Minimal distroless glibc image: Node.js + pre-compiled native modules + CLI bundle.
 # ─────────────────────────────────────────────────────────────────────────────
-FROM node:22-slim
+FROM gcr.io/distroless/nodejs22-debian12
 
 WORKDIR /app
 
@@ -110,11 +141,10 @@ COPY --from=runtime-deps /deps/node_modules ./node_modules
 # Copy the built CLI bundle from the selected stage
 COPY --from=cli-bundle /build/src/apps/cli/dist ./dist
 
-# Install the entrypoint wrapper with a deterministic mode, regardless of
-# source checkout permissions.
-COPY --chmod=755 src/apps/cli/docker-entrypoint.sh /usr/local/bin/livesync-cli
+# Install the Node entrypoint wrapper (no /bin/sh required in distroless)
+COPY --chmod=644 src/apps/cli/docker-entrypoint.cjs /app/docker-entrypoint.cjs
 
 # Mount your vault / local database directory here
 VOLUME ["/data"]
 
-ENTRYPOINT ["livesync-cli"]
+ENTRYPOINT ["/nodejs/bin/node", "/app/docker-entrypoint.cjs"]
